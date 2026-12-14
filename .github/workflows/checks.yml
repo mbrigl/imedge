@@ -362,6 +362,10 @@ jobs:
       # anonymisation is tested here with the python3 of the runner image.
       - name: Self-test the capture and anonymisation of walks
         run: bash scripts/test-walks.sh
+      # The release archives of the edge node and the hub (OPS-node-and-hub-released-apart);
+      # release.yml builds them from a tag and runs this self-test again before it does.
+      - name: Self-test the release script
+        run: bash scripts/test-release.sh
 
   # The installation of the README, packaging/install.sh, in a container of each distribution the
   # specification names, with the release binary of the build job: one image per family where

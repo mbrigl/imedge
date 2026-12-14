@@ -24,6 +24,7 @@
 # install.sh that reword their messages. Whether the real distributions accept the installation,
 # the install job of CI decides.
 #
+# Verifies: OPS-node-and-hub-released-apart
 # Inputs: scripts/check-install.sh scripts/fixtures/check-install.txt packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/
 #
 # Usage:
@@ -252,7 +253,10 @@ fact() {
     '!logged~') ! grep -qxE -- "$rest" "$d/log" 2> /dev/null ;;
     mode) read -r a b <<< "$rest"; at "$d" "$a"; [[ "$(stat -c '%a' "$AT" 2> /dev/null)" == "$b" ]] ;;
     same) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/packaging/$a" "$AT" ;;
-    copied) read -r a b <<< "$rest"; at "$d" "$b"; cmp -s "$TREE/$a" "$AT" ;;
+    copied)
+      read -r a b <<< "$rest"
+      at "$d" "$b"
+      if [[ "$a" == /* ]]; then cmp -s "$a" "$AT"; else cmp -s "$TREE/$a" "$AT"; fi ;;
     absent) at "$d" "$rest"; [[ ! -e "$AT" && ! -L "$AT" ]] ;;
     ping) grep -qxF -- "net.ipv4.ping_group_range = $rest" "$d/dest/etc/sysctl.d/60-imedge-ping.conf" 2> /dev/null ;;
     php-untouched) [[ "$(php_files "$d" 2> /dev/null)" == "$(< "$d/php-files")" ]] ;;

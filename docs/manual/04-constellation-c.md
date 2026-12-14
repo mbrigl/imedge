@@ -51,10 +51,12 @@ flowchart LR
 
 - A hub host and edge hosts of the supported distributions with systemd
   ([overview](01-overview.md#the-parts)).
-- The release binaries for each architecture: `imedge`, `imedge-shadow-compare` (which
-  `install.sh` expects even where it does not install it), and `imedge-hub`. A hub of
-  Constellation C needs no build with the feature `mysql`, but `imedge-hub import` and the
-  comparison need it; `install.sh --hub` documents the `mysql` build.
+- The archives of a hub release and an edge node release for each architecture
+  ([overview, *Releases and versions*](01-overview.md#releases-and-versions)):
+  `imedge-hub-<version>-<arch>.tar.gz` for the hub host, and
+  `imedge-node-<version>-<arch>.tar.gz` for each edge host. A hub that imports a PHP hub's
+  database, or runs `imedge-hub compare`, takes `imedge-hub-mysql-<version>-<arch>.tar.gz`
+  instead; it runs in SQLite mode alike.
 - A certificate and key for the REST listener, from the operator's CA, unless REST listens on a
   loopback address alone.
 - The hub link's port open from every edge host to the hub, and the REST port from the clients.
@@ -62,28 +64,31 @@ flowchart LR
 
 ## Installation
 
-On the hub host, as root, in the copy of the repository:
+On the hub host, as root, in the unpacked hub archive:
 
 ```console
-# packaging/install.sh --hub
+# tar -xzf imedge-hub-<version>-<arch>.tar.gz && cd imedge-hub-<version>-<arch>
+# packaging/install.sh --release bin --hub
 ```
 
-It installs the edge node's files ([chapter 2](02-constellation-a.md#installation)), which a hub
-host does not have to run, and the hub's: the user `imedge-hub` with `/var/lib/imedge-hub`, mode
-0700, `/etc/imedge-hub`, mode 0750 of root and the group `imedge-hub`, `/usr/bin/imedge-hub`,
+It installs the hub alone: the user `imedge-hub` with `/var/lib/imedge-hub`, mode 0700,
+`/etc/imedge-hub`, mode 0750 of root and the group `imedge-hub`, `/usr/bin/imedge-hub`,
 `imedge-hub.service`, the comparison's service and timer, and `/run/imedge-hub` for the admin
-socket. It enables no unit.
+socket. It enables no unit. A hub host that also polls devices installs the edge node archive as
+well, as an edge host does.
 
-On each edge host, as root:
+On each edge host, as root, in the unpacked edge node archive:
 
 ```console
-# packaging/install.sh
+# tar -xzf imedge-node-<version>-<arch>.tar.gz && cd imedge-node-<version>-<arch>
+# packaging/install.sh --release bin
 ```
 
 ## Configuration of the hub
 
 `/etc/imedge-hub/hub.toml`, mode 0640 of root and the group `imedge-hub`. Write the UUID with
-`uuidgen`; the hub has no `init` command.
+`cat /proc/sys/kernel/random/uuid`, or `uuidgen`, which Debian and Ubuntu ship in the package
+`uuid-runtime`; the hub has no `init` command.
 
 ```toml
 [node]
@@ -363,11 +368,13 @@ node over its hub link, for the tenant the hub recorded for the RRD file:
 A node that is not linked answers 503, a failure on the node 502, no answer in time 504.
 
 Grafana reaches this with a data source that reads JSON over HTTP with a static header, such as
-the community plugin Infinity: the URL `https://hub.example.net:8443/api/v1/measurements`, the
-header `Authorization: Bearer <read token>`, the rows under `rows`, and `time` as a time in
-seconds. Give Grafana a token of the role `read` of the tenant whose targets it shows. **Not
-verified:** this repository contains no Grafana configuration and no test with Grafana; the
-interface above is what the hub serves, tested by `crates/imedge-hub/tests/calls.rs`.
+the plugin Infinity: the URL `https://hub.example.net:8443/api/v1/measurements`, the header
+`Authorization: Bearer <read token>`, the rows under `rows`, and `time` as a time in seconds.
+Give Grafana a token of the role `read` of the tenant whose targets it shows. The
+[quick start](quick-start.md#14-grafana) gives a provisioning file of the data source and the
+settings of a query, verified by hand with Grafana 13.4.0 and Infinity 4.1.9. No automated test
+of this repository runs Grafana; the interface above is what the hub serves, tested by
+`crates/imedge-hub/tests/calls.rs`.
 
 ## Traps
 
@@ -553,10 +560,13 @@ it first.
 
 ## Upgrade
 
-Build the new release binaries, run `packaging/install.sh --hub` on the hub host and
-`packaging/install.sh` on each edge host, and restart `imedge-hub` and `imedge`. The scripts keep
-the configuration and the state. Edge nodes link again by themselves; each keeps its changes
-while the hub is down, 72 hours at least
+The hub and the edge nodes upgrade apart, each from the archive of its own release. Check first
+that the new build shares a `hub-link` version with the others
+([overview, *Releases and versions*](01-overview.md#releases-and-versions)). Run
+`packaging/install.sh --release bin --hub` in the unpacked hub archive on the hub host, or
+`packaging/install.sh --release bin` in the unpacked edge node archive on an edge host, and
+restart `imedge-hub` or `imedge`. The script keeps the configuration and the state. Edge nodes
+link again by themselves; each keeps its changes while the hub is down, 72 hours at least
 ([specification, Q-6](../SPECIFICATION.md#quality-goals)).
 
 ## Troubleshooting

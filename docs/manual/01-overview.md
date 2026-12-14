@@ -1,6 +1,7 @@
 # 1. Overview
 
-[Manual](README.md) · next: [Constellation A](02-constellation-a.md)
+[Manual](README.md) · previous: [Quick start](quick-start.md) ·
+next: [Constellation A](02-constellation-a.md)
 
 IMEdge collects measurements, inventory, status, and discovery results from network devices at
 the edge of a network and feeds them to a central hub. This repository rebuilds the PHP programs
@@ -180,7 +181,7 @@ SQLite mode to the Icinga API (HTTPS, such as 5665) and to ClickHouse (HTTPS) wh
 | Path | Owner, mode | Content |
 | --- | --- | --- |
 | `/usr/bin/imedge` | root, 0755 | The edge node |
-| `/usr/bin/imedge-hub` | root, 0755 | The hub, built with the Cargo feature `mysql` |
+| `/usr/bin/imedge-hub` | root, 0755 | The hub, from the archive `imedge-hub` (SQLite mode) or `imedge-hub-mysql` (both modes) |
 | `/usr/bin/imedge-shadow-compare`, `/usr/sbin/imedge-rollback-php` | root, 0755 | Comparison and rollback of an edge node; RHEL family only |
 | `/usr/sbin/imedge-hub-rollback` | root, 0755 | Rollback of the hub's switch |
 | `/usr/lib/systemd/system/imedge.service`, `imedge-traps.socket` | root, 0644 | Units of the edge node |
@@ -194,3 +195,53 @@ SQLite mode to the Icinga API (HTTPS, such as 5665) and to ClickHouse (HTTPS) wh
 | `/var/lib/imedge-hub/` | `imedge-hub`, 0700 | State of the hub: CA, database, tokens, reports |
 
 [Chapter 7](07-reference.md#files-and-permissions) lists every file with its details.
+
+## Releases and versions
+
+The edge node and the hub are released apart, each with a version of its own
+([OPS-node-and-hub-released-apart](../adr/OPS-node-and-hub-released-apart.md)). A release of the
+edge node is the tag `node-v<version>`, a release of the hub `hub-v<version>`. Each release on
+GitHub carries static archives for x86_64 and aarch64, a `.sha256` file beside each, and
+`SHA256SUMS`:
+
+| Archive | Programs | Install on | Constellation |
+| --- | --- | --- | --- |
+| `imedge-node-<version>-<arch>.tar.gz` | `imedge`, `imedge-shadow-compare` | each edge host, and a hub host that also polls | A, B, C |
+| `imedge-hub-<version>-<arch>.tar.gz` | `imedge-hub` without the MySQL mode | the hub host | C |
+| `imedge-hub-mysql-<version>-<arch>.tar.gz` | `imedge-hub` with the MySQL mode and the SQLite mode | the hub host | B; C where the hub imports a PHP hub's database or runs `imedge-hub compare` |
+
+`<arch>` is `x86_64` or `aarch64`, as `uname -m` prints it. Each archive holds one directory:
+`bin/` with the programs, `packaging/` with `install.sh` and the units, `LICENSE`,
+`THIRD-PARTY-NOTICES.md`, `licenses/` with the licence texts of every crate the programs link,
+the notices of the Rust standard library, and the licences of musl and libunwind, and `VERSION`.
+Download, check, and unpack:
+
+```console
+$ sha256sum -c imedge-node-1.0.0-x86_64.tar.gz.sha256
+imedge-node-1.0.0-x86_64.tar.gz: OK
+$ tar -xzf imedge-node-1.0.0-x86_64.tar.gz
+$ cat imedge-node-1.0.0-x86_64/VERSION
+product imedge-node 1.0.0
+target x86_64-unknown-linux-musl
+commit 3f2a…
+hub-link 1
+roles-oid-base 1.3.6.1.4.1.32473 (the test base of RFC 5612: not for production use)
+```
+
+Then, as root in that directory, `packaging/install.sh --release bin` installs the edge node, and
+`packaging/install.sh --release bin --hub` the hub alone. A host that runs both installs each
+from its own archive. Where no release fits, the archives build from a copy of the repository
+with `packaging/release.sh <tag> <arch>-unknown-linux-musl <directory>`
+([chapter 7](07-reference.md#other-programs)).
+
+Two lines of `VERSION` decide whether builds fit together:
+
+- **`hub-link`**: the major versions of the hub link the build speaks. An edge node and a hub
+  link up when they share one. A release that drops a major version raises its own major version,
+  so within one major version every edge node and hub fit.
+- **`roles-oid-base`**: the base of the roles extension of the node certificates. Every edge node
+  and the hub of an installation must have the same base, or a certificate's roles are not read.
+  A release built with the test base is marked as a pre-release and is not for production use.
+
+`imedge --version` and `imedge-hub --version` print the version of the archive. Upgrade the hub
+and the edge nodes independently; read the notes of both releases first.

@@ -1,0 +1,146 @@
+name: Release
+
+# Builds the release of one tag and drafts it on GitHub (OPS-node-and-hub-released-apart). The
+# edge node and the hub are released apart: the tag node-v<version> releases the edge node,
+# hub-v<version> the hub, each at the version of its crate's Cargo.toml. packaging/release.sh
+# builds and packs the archives of a target and refuses a tag whose version is not the crate's;
+# scripts/test-release.sh is its self-test, which checks.yml runs.
+#
+# It publishes rather than checks: scripts/check-all.sh names it on a '# Not a gate:' line, and no
+# required check of CONTRIBUTING.md waits for it. The tag must name a commit of main, which the
+# required checks passed before it merged; the verify job refuses any other.
+#
+# The build job runs once per release target, on the toolchain and with the packages of the build
+# job of checks.yml that the release builds need: clang, musl-tools, and musl-dev:arm64
+# (OPS-devcontainer-carries-arm64-musl-headers). The repository variable IMEDGE_ROLES_OID_BASE
+# gives the base of the roles extension, which every node and hub of an installation must share
+# (README, Build, Test & Run). Without it the build takes the test base 1.3.6.1.4.1.32473, and the
+# release is marked a pre-release whose notes say so, by the maintainer's decision of 2026-12-14.
+#
+# The publish job alone may write: it creates the release as a draft, with the archives, their
+# checksums, and SHA256SUMS. A maintainer reads the draft and publishes it.
+#
+# Every job is bounded by a timeout, and every checkout runs with 'persist-credentials: false', as
+# in checks.yml.
+
+on:
+  push:
+    tags:
+      - "node-v*"
+      - "hub-v*"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# One run per tag at a time; a run once started is never cancelled, so that no release is left
+# half drafted.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The whole history, so that the commit of the tag can be found on main.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Refuse a tag on a commit that is not on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::the tag $GITHUB_REF_NAME names $GITHUB_SHA, which is not on main"
+            exit 1
+          }
+
+  build:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    env:
+      CARGO_INCREMENTAL: 0
+      TARGET: ${{ matrix.target }}
+      IMEDGE_ROLES_OID_BASE: ${{ vars.IMEDGE_ROLES_OID_BASE }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      # As in the build job of checks.yml.
+      - name: Add the architecture arm64 and the archive of its packages
+        run: |
+          sudo dpkg --add-architecture arm64
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -q '^Architectures:' "$sources" \
+            || sudo sed -i '/^Types: deb$/a Architectures: amd64' "$sources"
+          . /etc/os-release
+          printf '%s\n' 'Types: deb' 'URIs: http://ports.ubuntu.com/ubuntu-ports' \
+            "Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security" \
+            'Components: main universe' 'Architectures: arm64' \
+            'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
+            | sudo tee /etc/apt/sources.list.d/ubuntu-ports-arm64.sources > /dev/null
+      - name: Install clang, musl-tools, and musl-dev:arm64
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
+          clang musl-tools musl-dev:arm64
+      - name: Self-test the release script
+        run: bash scripts/test-release.sh
+      - name: Build and pack the release of the tag for the target
+        run: bash packaging/release.sh "$GITHUB_REF_NAME" "$TARGET" dist
+      - name: Keep the archives for the publish job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Gather the archives of every target
+        uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OID_BASE: ${{ vars.IMEDGE_ROLES_OID_BASE }}
+        run: |
+          cd dist
+          cat ./*.sha256 > SHA256SUMS
+          case "$GITHUB_REF_NAME" in
+            node-v*) product="edge node" ;;
+            hub-v*) product="hub" ;;
+          esac
+          version="${GITHUB_REF_NAME#*-v}"
+          flags=(--draft --verify-tag --title "IMEdge $product $version")
+          notes="The IMEdge $product $version, static for x86_64 and aarch64."
+          notes+=$'\n\n'"Install: docs/manual/quick-start.md, and the chapters of docs/manual/"
+          notes+=" for each constellation."
+          if [[ -z "$OID_BASE" ]]; then
+            flags+=(--prerelease)
+            notes+=$'\n\n'"**Not for production use:** built with the test base 1.3.6.1.4.1.32473"
+            notes+=" of the roles extension, since the repository variable IMEDGE_ROLES_OID_BASE"
+            notes+=" is not set."
+          elif [[ "$version" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+            --notes "$notes" ./*.tar.gz ./*.sha256 SHA256SUMS

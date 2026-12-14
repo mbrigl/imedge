@@ -1723,7 +1723,8 @@ golden path and the test pattern an agent copies from are named here.
   node's package without `--hub`, installs rrdtool by dnf, apt, or zypper and the unit and the
   tmpfiles entry at the paths of the PHP node's package under `/usr/lib` on every named
   distribution, and the comparison and the rollback on the dnf family alone, and the repository's
-  `LICENSE` and `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one. Where
+  `LICENSE` and `THIRD-PARTY-NOTICES.md` in `/usr/share/doc/imedge` on every one, and from a
+  release archive its `licenses/` in `/usr/share/doc/imedge/node`, or `hub` with `--hub`. Where
   `net.ipv4.ping_group_range` leaves the group `imedge` out, it writes and applies
   `/etc/sysctl.d/60-imedge-ping.conf`, which widens the range to the group, so the ICMP collector
   opens its unprivileged socket. Beside `imedge.conf` it installs
@@ -1734,9 +1735,12 @@ golden path and the test pattern an agent copies from are named here.
   user its only member, refusing the user `imedge`, an unknown user, and a group that holds
   another member already
   ([API-mysql-hub-serves-local-socket §5](adr/API-mysql-hub-serves-local-socket.md)); it leaves
-  the restart of the web server to the operator. With `--hub` it installs the hub: the service
+  the restart of the web server to the operator. With `--hub` it installs the hub alone, never a
+  file of the edge
+  ([OPS-node-and-hub-released-apart §5](adr/OPS-node-and-hub-released-apart.md)): the service
   user `imedge-hub` with its home `/var/lib/imedge-hub` (0700), `/etc/imedge-hub` (0750, root and
-  the group `imedge-hub`), `/usr/bin/imedge-hub` of the build with the feature `mysql`, the units
+  the group `imedge-hub`), `/usr/bin/imedge-hub` of the archive it runs from, with or without the
+  feature `mysql`, the units
   `imedge-hub.service` (type notify, user `imedge-hub`, `StateDirectory=imedge-hub`),
   `imedge-hub-compare.service` and its timer `imedge-hub-compare.timer` (`OnCalendar=daily`), which
   run `imedge-hub compare` on `/etc/imedge-hub/php.toml` with the PHP hub's metric store of
@@ -1745,11 +1749,10 @@ golden path and the test pattern an agent copies from are named here.
   ships no `imedge-hub.socket`, so a hub in shadow operation serves no `/run/imedge/node.sock`
   ([API-mysql-hub-serves-local-socket §4, §7](adr/API-mysql-hub-serves-local-socket.md)); the
   switch of the hub adds that unit. On the PHP hub's host, where the PHP node's package is
-  installed, `--hub` installs the hub alone, for the shadow operation and the switch: rrdtool, the
-  licence, the hub's files above, and the group of `--web-user`, and no file of the edge, so that
-  the PHP node's files stay as its package installed them; without `--hub` the script refuses
-  that host. The switch and the hub's rollback run no file of the edge; `imedge-hub migrate-php`
-  runs the edge's release binary there, by `--edge-program`. The operator's socket unit must
+  installed, `--hub` says so in a note, and the PHP node's files stay as its package installed
+  them; without `--hub` the script refuses that host. The switch and the hub's rollback run no
+  file of the edge; `imedge-hub migrate-php` runs the edge's release binary there, by
+  `--edge-program`. The operator's socket unit must
   take these values of `[Socket]`, which `scripts/check-install.sh` checks where the unit is
   installed, by `systemctl show` where systemd runs and else from the unit and its drop-ins, the
   last assignment winning, and the hub checks the mode and the owners of the socket and its
@@ -1765,6 +1768,18 @@ golden path and the test pattern an agent copies from are named here.
   Service=imedge-hub.service
   ```
   `scripts/check-install.sh` runs it in a container of each distribution in the install job of CI.
+- **Releases** — [`packaging/release.sh`](../packaging/release.sh) builds the archives of a tag,
+  and [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs it on the push of
+  the tag and drafts the release on GitHub
+  ([OPS-node-and-hub-released-apart](adr/OPS-node-and-hub-released-apart.md)). The edge node and
+  the hub have versions of their own, in `crates/imedge-node/Cargo.toml` and
+  `crates/imedge-hub/Cargo.toml`; the tag `node-v<version>` packs `imedge` and
+  `imedge-shadow-compare`, the tag `hub-v<version>` the hub without and with the feature `mysql`,
+  each archive per musl target with `packaging/`, the licence, `licenses/` with the licence texts
+  of the linked crates from [`packaging/notices.py`](../packaging/notices.py), the toolchain's
+  notices of the Rust library, and the licences of musl and libunwind from `packaging/licenses/`,
+  and a `VERSION` that names the hub link versions and the base of the roles extension.
+  `scripts/test-release.sh` is its self-test.
 - **Build script** — [`scripts/check-build.sh`](../scripts/check-build.sh) runs the commands of
   [OPS-cargo-tests-name-all-failures](adr/OPS-cargo-tests-name-all-failures.md) and the gates of
   [SEC-no-system-libraries](adr/SEC-no-system-libraries.md): cargo deny with its bans, only `ring`

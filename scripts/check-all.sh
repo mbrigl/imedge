@@ -272,6 +272,10 @@ run "Install check self-test" scripts/test-check-install.sh
 # The installation changes the system it runs on: here it skips itself with a notice, and the
 # install job of CI runs it in a container of each distribution the specification names.
 run "Install check" scripts/check-install.sh
+# The release archives of a tag: release.yml builds them and drafts the release on GitHub; it
+# publishes rather than checks (OPS-node-and-hub-released-apart).
+# Not a gate: .github/workflows/release.yml
+run "Release self-test" scripts/test-release.sh
 # The baseline benchmark runs for minutes against the PHP node, on a human's instruction only.
 # On instruction: scripts/bench-baseline.sh
 run "Benchmark self-test" scripts/test-bench-baseline.sh

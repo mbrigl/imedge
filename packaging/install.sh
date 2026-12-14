@@ -1,25 +1,27 @@
 #!/usr/bin/env bash
 #
-# Installs the edge node on a host of one of the distributions the specification names: RHEL,
-# Alma Linux, and Rocky Linux 8 and 9 (dnf), Debian 12 and Ubuntu 22.04 and 24.04 (apt), and
-# SUSE Linux Enterprise and openSUSE Leap 15 (zypper). The README's "Installing the node" runs it,
-# and the install job of CI runs it in a container of each (scripts/check-install.sh), so the
-# README and the check cannot drift apart.
+# Installs the edge node, or with --hub the hub alone, on a host of one of the distributions the
+# specification names: RHEL, Alma Linux, and Rocky Linux 8 and 9 (dnf), Debian 12 and Ubuntu 22.04
+# and 24.04 (apt), and SUSE Linux Enterprise and openSUSE Leap 15 (zypper). The README's
+# "Installing the node" runs it, and the install job of CI runs it in a container of each
+# (scripts/check-install.sh), so the README and the check cannot drift apart. Each release archive
+# of the edge node and of the hub carries it (OPS-node-and-hub-released-apart), and a host that
+# runs both installs each from its own archive.
 #
 # On the dnf family, without --hub, it first refuses a host where the PHP node's package
 # imedge-node is installed ('rpm -q imedge-node'): its files have the same paths. The switch of the
 # README removes the package in step 5 of 2. before it runs this script.
 #
-# With --hub on such a host, the PHP hub's, it installs the hub alone, beside the PHP hub, as the
-# README's runbook "Shadow operation of the hub" needs: step 1, the licence of step 4, the hub's
-# tmpfiles entry of step 6 and the daemon-reload, and steps 8 and 9. It leaves out steps 2, 3, 5,
-# and 7 and the edge's programs of step 4, so that the PHP node's user, home, program, unit, and
-# tmpfiles entry stay as its package installed them, and no file of the edge is written. The host
-# decides this, not an option: the edge's files cannot go there while the package is installed.
-# The edge's program, which 'imedge-hub migrate-php --edge-program' runs on a PHP node of the role
-# all-in-one, stays in the directory of --release, and the README's runbook makes /etc/imedge,
-# into which that command writes; the switch and the hub's rollback run none of the edge's files.
-# Once the package is removed, a run without --hub installs the edge.
+# With --hub it installs the hub alone (OPS-node-and-hub-released-apart §5): step 1, the licence of
+# step 4, the hub's tmpfiles entry of step 6 and the daemon-reload, and steps 8 and 9. It leaves
+# out steps 2, 3, 5, and 7 and the edge's programs of step 4, so that on the PHP hub's host the PHP
+# node's user, home, program, unit, and tmpfiles entry stay as its package installed them, as the
+# README's runbook "Shadow operation of the hub" needs, and no file of the edge is written; it says
+# so there in a note. The edge's program, which 'imedge-hub migrate-php --edge-program' runs on a
+# PHP node of the role all-in-one, stays in the directory of the edge's release archive, and the
+# README's runbook makes /etc/imedge, into which that command writes; the switch and the hub's
+# rollback run none of the edge's files. Once the package is removed, a run without --hub installs
+# the edge.
 #
 # It puts in place, in this order:
 #   1. rrdtool and rrdcached from the distribution's packages, which the node runs for its metric
@@ -42,6 +44,8 @@
 #      MIT License asks to come with copies of the work; Debian and Ubuntu keep a program's
 #      licence in /usr/share/doc/<name>, RHEL and SUSE under /usr/share/licenses, which Debian and
 #      Ubuntu do not use, while all of them keep a program's documents under /usr/share/doc;
+#      from a release archive also the licences of the crates its programs link, its licenses/,
+#      into /usr/share/doc/imedge/node, or with --hub /usr/share/doc/imedge/hub;
 #   5. the unit /usr/lib/systemd/system/imedge.service and the tmpfiles entry
 #      /usr/lib/tmpfiles.d/imedge.conf, at the paths of the PHP node's package, and the entry
 #      /usr/lib/tmpfiles.d/imedge-edge.conf of the socket directory of an edge node beside a hub
@@ -67,9 +71,10 @@
 #      (API-mysql-hub-serves-local-socket §1): the service user imedge-hub with a group of its
 #      name and the home /var/lib/imedge-hub, mode 0700, where neither exists yet; the directory
 #      /etc/imedge-hub, mode 0750, of root and the group imedge-hub, since its configuration
-#      holds credentials the edge's user must not read; the program /usr/bin/imedge-hub, the
-#      build with the feature mysql, whose command compare the comparison of the shadow operation
-#      runs and whose command switch the switch from the PHP hub; the rollback of that switch
+#      holds credentials the edge's user must not read; the program /usr/bin/imedge-hub of
+#      --release, from the archive imedge-hub (SQLite mode alone) or imedge-hub-mysql (both
+#      modes), the latter's command compare the comparison of the shadow operation runs and its
+#      command switch the switch from the PHP hub; the rollback of that switch
 #      /usr/sbin/imedge-hub-rollback; the units /usr/lib/systemd/system/imedge-hub.service,
 #      imedge-hub-compare.service, and imedge-hub-compare.timer, which runs the comparison once a
 #      day; and the tmpfiles entry /usr/lib/tmpfiles.d/imedge-hub.conf of /run/imedge-hub, the
@@ -94,12 +99,13 @@
 #                         and of the file written (written)
 #   packaging/install     the notes of the node (edge) and of the hub (hub) installed
 #
-# Usage, as root, from a copy of this repository:
+# Usage, as root, from a release archive or a copy of this repository:
 #     packaging/install.sh [--release <dir>] [--dest <dir>] [--no-sysctl-apply]
 #                          [--web-user <user>] [--hub]
 #
-#   --release          the directory of the release binaries
-#                      (target/<arch>-unknown-linux-musl/release, <arch> of uname -m)
+#   --release          the directory of the release binaries: bin of a release archive, or
+#                      target/<arch>-unknown-linux-musl/release of a build, <arch> of uname -m,
+#                      the default
 #   --dest             the directory the files go below instead of /, for
 #                      scripts/test-check-install.sh; systemd-tmpfiles gets it as --root; the
 #                      package manager, rpm, useradd, groupadd, chown, sysctl, and systemctl still
@@ -145,17 +151,17 @@ if [[ -n "$web_user" ]]; then
   done
 fi
 
-# The PHP node's package, on the dnf family alone: without --hub a refusal, with --hub the hub
-# alone (hub_only), before anything is installed.
-hub_only=0
+# The edge without --hub, the hub alone with it (OPS-node-and-hub-released-apart §5). The PHP
+# node's package, on the dnf family alone: without --hub a refusal, with --hub a note, before
+# anything is installed.
+edge=$((!hub))
 if command -v dnf > /dev/null && rpm -q imedge-node > /dev/null 2>&1; then
   ((hub)) || fail "the PHP node's package imedge-node is installed, whose files have the same paths; remove it first (README, Switching an edge node from PHP to Rust, 2., step 5), or install the hub alone beside the PHP hub with --hub [packaging/php-node:installed]"
-  hub_only=1
   echo "install.sh: the PHP node's package imedge-node is installed: the hub alone, beside the PHP hub; no file of the edge, and the PHP node's files untouched [packaging/php-node:hub]"
 fi
 
 bins=()
-if ((!hub_only)); then bins+=(imedge imedge-shadow-compare); fi
+if ((edge)); then bins+=(imedge imedge-shadow-compare); fi
 if ((hub)); then bins+=(imedge-hub); fi
 for bin in "${bins[@]}"; do
   [[ -f "$release/$bin" ]] || fail "no release binary $release/$bin — build it first (README, Build, Test & Run) [packaging/release:absent]"
@@ -185,8 +191,8 @@ for program in rrdtool rrdcached; do
   command -v "$program" > /dev/null || fail "the packages of $family put no $program on the PATH [packaging/packages:missing]"
 done
 
-# 2. to 5., the edge's parts: none on the PHP hub's host (hub_only), whose PHP node has them.
-if ((!hub_only)); then
+# 2. to 5., the edge's parts, without --hub alone.
+if ((edge)); then
   # 2. The service user and its home.
   if ! id imedge > /dev/null 2>&1; then
     nologin=/sbin/nologin
@@ -233,6 +239,20 @@ fi
 # owns no file below /usr/share/doc/imedge.
 install -D -m 0644 "$here/../LICENSE" "$dest/usr/share/doc/imedge/LICENSE"
 install -D -m 0644 "$here/../THIRD-PARTY-NOTICES.md" "$dest/usr/share/doc/imedge/THIRD-PARTY-NOTICES.md"
+# The licences of what the programs link, which a release archive keeps in licenses/ beside bin;
+# a build of the repository has none. The edge and the hub keep a directory each, so that the one
+# archive leaves the other's alone, and a new installation takes away the files of the last.
+licences="$release/../licenses"
+if [[ -d "$licences" ]]; then
+  role=node
+  if ((hub)); then role=hub; fi
+  rm -rf "$dest/usr/share/doc/imedge/$role"
+  for file in "$licences"/*; do
+    if [[ -f "$file" && ! -L "$file" ]]; then
+      install -D -m 0644 "$file" "$dest/usr/share/doc/imedge/$role/${file##*/}"
+    fi
+  done
+fi
 
 if ((hub)); then
   # 9. The hub: its service user, home, configuration directory, program, units, and tmpfiles
@@ -265,10 +285,10 @@ if ((hub)); then
 fi
 
 # 6. The socket directories, and systemd told of the unit.
-# The entries of the edge, none on the PHP hub's host (hub_only), and the hub's with --hub; each
-# names the directory it creates.
+# The entries of the edge without --hub, and the hub's with it; each names the directory it
+# creates.
 entries=()
-if ((!hub_only)); then entries+=(imedge imedge-edge); fi
+if ((edge)); then entries+=(imedge imedge-edge); fi
 if ((hub)); then entries+=(imedge-hub); fi
 for entry in "${entries[@]}"; do
   if [[ -n "$dest" ]]; then
@@ -285,9 +305,9 @@ if [[ -d "$dest/run/systemd/system" ]]; then
   systemctl daemon-reload
 fi
 
-# 7. The group admitted to unprivileged ICMP sockets; on the PHP hub's host (hub_only) the edge
-# runs no ICMP collector.
-if ((!hub_only)); then
+# 7. The group admitted to unprivileged ICMP sockets, for the edge's ICMP collector; not with
+# --hub, which installs no edge.
+if ((edge)); then
   gid="$(getent group imedge | cut -d: -f3)"
   [[ "$gid" =~ ^[0-9]+$ ]] || fail "found no gid of the group imedge [packaging/ping-range:group]"
   read -r low high < <(sysctl -n net.ipv4.ping_group_range) \
@@ -324,7 +344,7 @@ if [[ -n "$web_user" ]]; then
   fi
   echo "install.sh: the group imedge-web holds the web server's user $web_user alone; restart the web server, so that it takes the group up [packaging/web-group:restart]"
 fi
-if ((!hub_only)); then
+if ((edge)); then
   echo "install.sh: the node is installed ($family); write its configuration with imedge init or imedge import-php [packaging/install:edge]"
 fi
 if ((hub)); then

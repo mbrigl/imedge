@@ -89,7 +89,10 @@ scenarios/            # the scenario definitions, checked when the domain crate 
 profiles/             # the device profiles, checked against the scenarios when the domain crate
                       # builds
 packaging/            # the installation (install.sh) and the files it puts in place: the
-                      # systemd unit, the tmpfiles entry, and the rollback script
+                      # systemd units, the tmpfiles entries, and the rollback scripts; and
+                      # release.sh, which builds the release archives of a tag, with the
+                      # licences of the linked crates from notices.py, and in licenses/ those
+                      # of musl and libunwind, which the musl targets link
 bench/                # the baseline benchmark of the PHP node (scripts/bench-baseline.sh runs it)
                       # and golden.py, which takes the golden files of the SNMP scenarios from it
 lab/                  # a compose lab of the PHP hub, a PHP edge node, and Icinga Web 2, run on
@@ -346,6 +349,29 @@ Doubts, in the field "A derived project acts on".
 The sensor reads GitHub through `gh` and runs on a human's instruction
 ([NUC-checks-are-bash §7](docs/adr/NUC-checks-are-bash.md)). A derived project that ships
 releases of its own may run the sensor for their notes.
+
+### Releases of the edge node and the hub
+
+The steps above release the template. The programs of this repository are released apart, the
+edge node by the tag `node-v<version>` and the hub by `hub-v<version>`
+([OPS-node-and-hub-released-apart](docs/adr/OPS-node-and-hub-released-apart.md)):
+
+1. Open a pull request into `main` that raises `version` in `crates/imedge-node/Cargo.toml` or
+   `crates/imedge-hub/Cargo.toml`. A release that drops a major version of the hub link, a
+   number of `VERSIONS` in `crates/imedge-link/src/lib.rs`, raises the major version.
+2. Once it has merged, tag its merge commit and push the tag:
+   `git tag -a node-v1.2.3 -m "IMEdge edge node 1.2.3" <merge>`, then
+   `git push origin node-v1.2.3`.
+3. [`release.yml`](.github/workflows/release.yml) refuses a tag off `main`, builds the archives for
+   x86_64 and aarch64 with [`packaging/release.sh`](packaging/release.sh), and drafts the release
+   with the archives, their checksums, and `SHA256SUMS`. `release.sh` refuses a tag whose version
+   is not the crate's.
+4. Read the draft, add what changed to its notes, and publish it.
+
+The repository variable `IMEDGE_ROLES_OID_BASE` (Settings, Secrets and variables, Actions,
+Variables) gives the base of the roles extension. Without it, the build takes the test base, and
+the draft is a pre-release whose notes say that it is not for production use. Keep the variable
+unchanged once releases are in use: every node and hub of an installation must share the base.
 
 ## Repository settings
 
