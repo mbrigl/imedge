@@ -244,10 +244,11 @@ commands give the files they write to `imedge` and refuse a directory `imedge` c
 as `imedge enroll` does. They also refuse a directory every user may write to without the sticky
 bit, such as one of mode 0777 for `hub-ca.pem`, naming it and the `chmod`. They refuse a directory
 that a user other than root and `imedge` owns, such as `/home/alice/pki`, naming it; name another
-path there. These commands, with or without `--hub-link`, and `imedge rpc` without `--socket`,
-read `--config` as `imedge enroll` does: no link, no `..`, no second hard link, at most 1 MiB, and
-run as root no directory others may replace it in; run as root, they also refuse where the user
-`imedge` does not exist. A certificate that
+path there. These commands, and `imedge rpc` without `--socket`, read `--config` as
+`imedge enroll` does: no link, no `..`, no second hard link, at most 1 MiB, and run as root no
+directory others may replace it in; run as root, they also refuse where the user `imedge` does not
+exist. Without `--hub-link`, for the PHP mesh, the three refuse to run as root
+([chapter 2](02-constellation-a.md#certificates-and-the-mesh-peers)). A certificate that
 `imedge-hub ca sign` issues for a node's UUID replaces the CA's record of it, so the node's
 certificate of the hub link cannot renew. Prefer the enrollment.
 

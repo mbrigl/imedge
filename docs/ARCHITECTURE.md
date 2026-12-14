@@ -1066,7 +1066,9 @@ golden path and the test pattern an agent copies from are named here.
   certificate commands the command line keeps from the PHP node: `csr`, which makes the key where it
   has none, `certificate`, which stores a certificate of this node alone, and `trust`, which refuses
   a second CA while the transition mode is on and `transition-ca` is not set, and prints the SHA-256
-  fingerprint of each CA it adds. With `--hub-link`, run as root, the three give the files they
+  fingerprint of each CA it adds. Without `--hub-link`, `main.rs` refuses the three run as root
+  before they read anything, since they reach the files of `[mesh]` by path
+  (SEC-mesh-commands-refuse-root). With `--hub-link`, run as root, the three give the files they
   write to the service user `imedge` and refuse a directory that user cannot write to, through the
   walk of `enroll`. `enrollment.rs` serves the command `enroll`, in any build: it
   reads the token from standard input and enrolls at the address `--address` or `[hub-link]` names,
@@ -1110,7 +1112,8 @@ golden path and the test pattern an agent copies from are named here.
   through it of another node, over the local socket, or over one `--socket` names without reading
   the configuration. Without `--socket`, it reads the configuration through the walk
   (`Config::load_named`), as `csr`, `certificate`, and `trust` do, with or without `--hub-link`;
-  run as root, `main.rs` looks up `imedge` (`owner_as`) for the walk to trust beside root
+  run as root, `main.rs` looks up `imedge` (`owner_as`) for the walk to trust beside root, for
+  `rpc` and the three with `--hub-link`
   (SEC-root-walks-to-the-configuration).
   The composition root builds the node's `NodeInfo` once and hands it to the
   compat RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries its access

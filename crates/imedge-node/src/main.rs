@@ -270,12 +270,14 @@ macro_rules! mesh {
 /// `--hub-link`, for the hub link, whose files they give to the service user where they run as
 /// root, their effective uid `euid` being 0, as `enroll` does. Each reads `--config` through the
 /// walk first, trusting that user beside root, as `read` reads /etc/passwd and /etc/group
-/// (SEC-root-walks-to-the-configuration §1, §2).
+/// (SEC-root-walks-to-the-configuration §1, §2). Without `--hub-link`, run as root, each refuses
+/// before it reads anything (SEC-mesh-commands-refuse-root).
 fn certificate_command(
     command: Command,
     euid: u32,
     read: &dyn Fn(&str) -> std::io::Result<String>,
 ) -> Result<(), String> {
+    refuse_mesh_as_root(&command, euid)?;
     let owner = owner_as(euid, read)?;
     let load = |config: &Path| Config::load_named(config, euid, owner);
     match command {
@@ -321,6 +323,26 @@ fn certificate_command(
             Ok(())
         }
         _ => Ok(()),
+    }
+}
+
+/// Refuses `csr`, `certificate`, and `trust` without `--hub-link` where they run as root, their
+/// effective uid `euid` being 0 ([`given_as`]): they write the files of `[mesh]` by path, so the
+/// operator runs them as the service user (SEC-mesh-commands-refuse-root).
+fn refuse_mesh_as_root(command: &Command, euid: u32) -> Result<(), String> {
+    let name = match command {
+        Command::Csr { hub_link, .. } if !hub_link => "csr",
+        Command::Certificate { hub_link, .. } if !hub_link => "certificate",
+        Command::Trust { hub_link, .. } if !hub_link => "trust",
+        _ => return Ok(()),
+    };
+    match given_as(euid, || Ok::<_, String>(()))? {
+        Some(()) => Err(format!(
+            "imedge {name} without --hub-link writes the files of [mesh] by path and does not run \
+             as root: run it as the service user, as `runuser -u {SERVICE_USER} -- imedge {name}` \
+             with the same options"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -1318,13 +1340,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// `csr`, `certificate`, and `trust` of the configuration `config`, each with and without
-    /// `--hub-link`.
-    fn config_commands(config: &std::path::Path) -> Vec<super::Command> {
+    /// `csr`, `certificate`, and `trust` of the configuration `config`, each with `--hub-link`
+    /// where `hub_links` holds true, and without it where it holds false.
+    fn config_commands(config: &std::path::Path, hub_links: &[bool]) -> Vec<super::Command> {
         let config = config.to_owned();
-        [true, false]
-            .into_iter()
-            .flat_map(|hub_link| {
+        hub_links
+            .iter()
+            .flat_map(|&hub_link| {
                 [
                     super::Command::Csr {
                         hub_link,
@@ -1345,9 +1367,69 @@ mod tests {
             .collect()
     }
 
-    // Review r1 of item C, S2: where imedge is missing, `csr`, `certificate`, `trust`, `rpc`, and
-    // `enroll` run as root refuse before they read anything, and say why they need that user: they
-    // trust it on the way to --config.
+    // SEC-mesh-commands-refuse-root and the maintainer's decision D58 of 2026-12-14: `csr`,
+    // `certificate`, and `trust` without `--hub-link` refuse to run as root, the effective uid 0
+    // passed down, before they read anything: a reader of /etc/passwd that panics and a link at
+    // `--config` would fail the test where a command read either. Run as another uid, they go on
+    // and read the configuration, whose link the walk refuses. With `--hub-link`, run as root,
+    // they go on to look up the service user.
+    // Verifies: SEC-mesh-commands-refuse-root
+    #[test]
+    fn the_commands_of_the_php_mesh_refuse_to_run_as_root() {
+        let own = nix::unistd::geteuid().as_raw();
+        let dir = temp("mesh-as-root");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let link = dir.join("link.toml");
+        std::os::unix::fs::symlink(dir.join("node.toml"), &link).unwrap();
+        let unread = |_: &str| -> std::io::Result<String> { panic!("a table was read") };
+        let runuser = |name: &str| {
+            format!(
+                "imedge {name} without --hub-link writes the files of [mesh] by path and does not \
+                 run as root: run it as the service user, as `runuser -u imedge -- imedge {name}` \
+                 with the same options"
+            )
+        };
+        for (command, name) in
+            config_commands(&link, &[false])
+                .into_iter()
+                .zip(["csr", "certificate", "trust"])
+        {
+            assert_eq!(
+                super::certificate_command(command, 0, &unread),
+                Err(runuser(name))
+            );
+        }
+        let refused = format!(
+            "{} is a symbolic link; the command follows no link in place of the file it reads: \
+             name the file it leads to",
+            link.display()
+        );
+        for command in config_commands(&link, &[false]) {
+            assert_eq!(
+                super::certificate_command(command, own + 1, &unread),
+                Err(refused.clone())
+            );
+        }
+        let no_table = |_: &str| -> std::io::Result<String> { Err(std::io::Error::other("none")) };
+        for command in config_commands(&link, &[true]) {
+            assert_eq!(
+                super::certificate_command(command, 0, &no_table),
+                Err("cannot read /etc/passwd: none".to_owned())
+            );
+        }
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "nothing written beside the link"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Review r1 of item C, S2: where imedge is missing, `csr`, `certificate`, and `trust` with
+    // `--hub-link`, `rpc`, and `enroll` run as root refuse before they read anything, and say why
+    // they need that user: they trust it on the way to --config. Without `--hub-link`, the three
+    // refuse to run as root at all (SEC-mesh-commands-refuse-root).
     // Verifies: SEC-root-walks-to-the-configuration
     #[test]
     fn the_commands_that_read_the_configuration_as_root_name_why_they_need_imedge() {
@@ -1360,7 +1442,7 @@ mod tests {
         let no_user = "the user imedge does not exist; run as root, the command trusts the service \
                        user beside root on the way to --config or --output, and gives it the files \
                        it writes for the node: make it with packaging/install.sh";
-        for command in config_commands(&config) {
+        for command in config_commands(&config, &[true]) {
             assert_eq!(
                 super::certificate_command(command, 0, &missing),
                 Err(no_user.to_owned())
@@ -1377,14 +1459,15 @@ mod tests {
     }
 
     // SEC-root-walks-to-the-configuration §1, §2, and the maintainer's decision D51 of
-    // 2026-12-14: `csr`, `certificate`, and `trust`, with or without `--hub-link`, and `rpc`
-    // without `--socket`, run as root, read `--config` through the walk and trust the service
-    // user imedge, read from /etc/passwd, beside root. Here another uid is imedge, so the
-    // directory of the test's user that holds `--config` is a third user's: each command refuses
-    // it, and so does `enroll`, which takes the same reader. Run as another user, a command looks
-    // no user up, and still refuses a link; `rpc` with `--socket` reads neither the configuration
-    // nor a table.
-    // Verifies: SEC-root-walks-to-the-configuration
+    // 2026-12-14: `csr`, `certificate`, and `trust` with `--hub-link`, and `rpc` without
+    // `--socket`, run as root, read `--config` through the walk and trust the service user
+    // imedge, read from /etc/passwd, beside root. Here another uid is imedge, so the directory of
+    // the test's user that holds `--config` is a third user's: each command refuses it, and so
+    // does `enroll`, which takes the same reader. Without `--hub-link`, the three refuse to run as
+    // root before that (SEC-mesh-commands-refuse-root, D58). Run as another user, a command, with
+    // or without `--hub-link`, looks no user up, and still refuses a link; `rpc` with `--socket`
+    // reads neither the configuration nor a table.
+    // Verifies: SEC-root-walks-to-the-configuration, SEC-mesh-commands-refuse-root
     #[test]
     fn the_commands_that_read_the_configuration_as_root_trust_the_service_user_imedge() {
         let own = nix::unistd::geteuid().as_raw();
@@ -1416,7 +1499,7 @@ mod tests {
              user, as `chown {imedge} {path}`",
             path = dir.display()
         );
-        for command in config_commands(&config) {
+        for command in config_commands(&config, &[true]) {
             assert_eq!(
                 super::certificate_command(command, 0, &read),
                 Err(third.clone())
@@ -1441,7 +1524,7 @@ mod tests {
              name the file it leads to",
             link.display()
         );
-        for command in config_commands(&link) {
+        for command in config_commands(&link, &[true, false]) {
             assert_eq!(
                 super::certificate_command(command, own + 1, &unread),
                 Err(refused.clone())
