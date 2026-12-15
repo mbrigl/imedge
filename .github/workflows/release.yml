@@ -89,10 +89,13 @@ jobs:
             'Components: main universe' 'Architectures: arm64' \
             'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' \
             | sudo tee /etc/apt/sources.list.d/ubuntu-ports-arm64.sources > /dev/null
+      # As in checks.yml: the runner image may carry a newer binutils or gcc than its archive
+      # serves, and the cross toolchain musl-dev:arm64 pulls in needs the archive's version: apt
+      # then downgrades them, which the ephemeral runner allows.
       - name: Install clang, musl-tools, and musl-dev:arm64
         run: >-
-          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
-          clang musl-tools musl-dev:arm64
+          sudo apt-get update -q && sudo apt-get install -y -q --allow-downgrades
+          --no-install-recommends clang musl-tools musl-dev:arm64
       - name: Self-test the release script
         run: bash scripts/test-release.sh
       - name: Build and pack the release of the tag for the target
