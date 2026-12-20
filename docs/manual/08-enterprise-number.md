@@ -47,7 +47,7 @@ of charge.
 | Contact | Phone, fax | no |
 | Contact | Mail address | yes |
 
-Who submits the form agrees to IANA's privacy policy and to the terms of service of its website.
+Whoever submits the form agrees to IANA's privacy policy and to the terms of service of its website.
 
 The registry shows the number, the organisation, the contact's name, and the contact's mail
 address.
