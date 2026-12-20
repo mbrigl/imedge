@@ -6,10 +6,10 @@ name: Checks
 # scripts/host/github/check-github.sh holds that each job of a workflow calls it and runs no script
 # itself, and that the required checks named in CONTRIBUTING.md name this job. On a pull request
 # that changes a path under scripts/, .agents/skills/, or .githooks/, and on main, the runner
-# runs every self-test; on any other pull request it runs a self-test by its inputs
-# (NUC-checks-are-bash §6). It shows all each check and sensor printed, with --verbose, for the
-# reviewer. Each script's header says what it checks
-# and which ADR it holds.
+# runs every self-test; on any other pull request it runs a self-test by its inputs. A
+# self-test that repeats the others runs by its inputs on every pull request (NUC-checks-are-bash
+# §6). The runner shows all each check and sensor printed, with --verbose, for the reviewer. Each
+# script's header says what it checks and which ADR it holds.
 #
 # The job sets up the Rust toolchain that rust-toolchain.toml pins, cargo-deny
 # (OPS-cargo-tests-name-all-failures), and the packages the tests of the workspace need. By

@@ -282,7 +282,8 @@ entries.
 ## Another host
 
 The core of the template is its scripts and their library, the git hooks, and the scripts of the
-skills. It needs git and bash, `nuc` for its hooks, and no host. The host adapter is what the host
+skills. It needs git and bash, and no host. Its hooks hand their work to `nuc` where it is installed
+([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)). The host adapter is what the host
 reads and the scripts that call it. The template's is GitHub's, `.github/` and
 `scripts/host/github/`
 ([NUC-host-is-an-adapter](docs/adr/NUC-host-is-an-adapter.md)). A project on GitHub keeps it.
