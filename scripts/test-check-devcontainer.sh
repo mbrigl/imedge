@@ -11,7 +11,10 @@
 # its format, so that a port of the check is held to them: the baseline passes, what binds when
 # the project has no Dev Container or no VS Code settings, and the cases that break one clause of
 # NUC-container-hides-host-daemon each, a socket mount also in a config longer than a pipe holds,
-# and a Dev Container without the nuc Feature (NUC-hooks-run-nuc §4).
+# a Dev Container without the nuc Feature (NUC-hooks-run-nuc §4), and a lock that pins the nuc
+# Feature at no version or one older than the minimum of nuc.toml (NUC-hooks-run-nuc §3), and a
+# file of the three that is no JSON.
+# One case stays here, files that start with a byte-order mark, which no row of the table shows.
 # The table is read twice, the second time against a copy of the check that rewords its messages,
 # and the reader of the table is checked on fields of its own.
 #
@@ -61,16 +64,20 @@ config() {
   } > "$dir/.devcontainer/devcontainer.json"
 }
 
-# lock <dir> <feature ids...> — write devcontainer-lock.json resolving the given Features.
+# lock <dir> <feature ids...> — write devcontainer-lock.json resolving the given Features, each at
+# version 1.0.0, or at the version after an '=' in '<id>=<version>', and with no version field
+# after an '=' alone.
 lock() {
   local dir="$1"; shift
-  local id
+  local id spec version
   {
     echo '{'
     echo '  "features": {'
-    for id in "$@"; do
+    for spec in "$@"; do
+      id="${spec%%=*}" version=1.0.0
+      [[ "$spec" != *=* ]] || version="${spec#*=}"
       echo "    \"$id\": {"
-      echo '      "version": "1.0.0",'
+      [[ -z "$version" ]] || echo "      \"version\": \"$version\","
       echo '      "resolved": "example@sha256:0000",'
       echo '      "integrity": "sha256:0000"'
       echo '    },'
@@ -225,6 +232,16 @@ printf 'pass | - | a case | -\n3 | pass | - | an old row | -\n' > "$work/stale.t
 out="$(TABLE="$work/stale.txt" table_cases stale 2>&1)"
 check "the table's reader stops on a row of an older format and names it" \
   test "$?" -eq 2 -a -n "$(grep -F '3 | pass | - | an old row' <<< "$out")"
+
+# --- a case no row can show ----------------------------------------------------------------
+
+# A byte-order mark is no character a row of the table shows: each file the check reads, saved
+# with one as an editor may save it, still reads as JSON.
+d="$(repo bom)"
+for f in .devcontainer/devcontainer.json .devcontainer/devcontainer-lock.json .vscode/settings.json; do
+  printf '\xEF\xBB\xBF%s' "$(cat "$d/$f")" > "$d/$f"
+done
+check "files that start with a byte-order mark pass" bash "$CHECK" --root "$d"
 
 # --- summary -------------------------------------------------------------------------------
 

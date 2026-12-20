@@ -109,7 +109,7 @@ command that starts each agent without a human.
 ## 5. The remaining steps
 
 Steps 5 to 7 as the setup file says, asking only what the human has to decide: the commands of
-the README, the toolchain's job and its place among the required checks of the ruleset. The
+the README, the toolchain's setup steps in the CI job, and any matrix. The
 golden path of step 7 is a session of its own; in a complex project it is the tracer bullet of
 the first spec, planned through [`plan-feature`](../plan-feature/SKILL.md).
 

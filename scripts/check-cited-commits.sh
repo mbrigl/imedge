@@ -34,7 +34,7 @@
 #
 # The check binds where the repository holds the commit cited. A clone holds no commit that a
 # rebase left behind on another machine, and git drops a local one once no reflog keeps it: the
-# local hooks catch a citation of a rewritten commit while its branch is worked on. The docs job of
+# local hooks catch a citation of a rewritten commit while its branch is worked on. The job of
 # checks.yml fetches every branch of the remote, so CI catches a citation of a commit that another
 # branch holds.
 #

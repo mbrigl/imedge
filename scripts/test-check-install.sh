@@ -22,7 +22,7 @@
 # pki, and imedge init. Each case expects the exit code and the key and the data of a line, never
 # its wording. The table is read twice, the second time against copies of the check and of
 # install.sh that reword their messages. Whether the real distributions accept the installation,
-# the install job of CI decides.
+# scripts/check-build.sh --install decides in CI.
 #
 # Verifies: OPS-node-and-hub-released-apart
 # Inputs: scripts/check-install.sh scripts/fixtures/check-install.txt packaging/install.sh packaging/imedge.service packaging/imedge-traps.socket packaging/imedge-hub.service packaging/imedge-hub-compare.service packaging/imedge-hub-compare.timer packaging/imedge-hub.tmpfiles packaging/imedge.tmpfiles packaging/imedge-edge.tmpfiles packaging/imedge-rollback-php.sh packaging/imedge-hub-rollback.sh LICENSE THIRD-PARTY-NOTICES.md scripts/lib/

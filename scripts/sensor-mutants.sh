@@ -22,7 +22,7 @@
 # tree, at least 20 seconds.
 #
 # It needs git, cargo, and cargo-mutants, and the tools the tests of the mutated packages need,
-# as the build job of .github/workflows/checks.yml installs them. It runs on a human's instruction
+# as the checks job of .github/workflows/checks.yml installs them. It runs on a human's instruction
 # or where a ticket asks for it before a hand-off, not in scripts/check-all.sh or checks.yml: a
 # run builds the workspace anew and runs the tests of a package once per mutant
 # (NUC-checks-are-bash §7). The weekly run of .github/workflows/mutants.yml runs it on the commits

@@ -9,7 +9,7 @@
 # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax). A step of
 # mutants.yml passed so when its sensor failed (ticket 03 of the revision of 2026-12-09). The rule
 # stands here alone, as this check decides it (NUC-documents-are-fixed §6), by the maintainer's
-# decision of 2026-12-09: every workflow, the template's checks.yml and review-binding.yml among
+# decision of 2026-12-09: every workflow, the template's checks.yml among
 # them, sets 'defaults.run.shell: bash', and no job or step sets a shell without pipefail. Each
 # finding names the file and ends in its key:
 #
@@ -34,19 +34,19 @@
 # not ignore, so that a workflow is read before it is added.
 #
 # Pure bash + coreutils/git/awk. Usage:
-#     scripts/check-workflow-shell.sh [--root <dir>]
+#     scripts/host/github/check-workflow-shell.sh [--root <dir>]
 # The root defaults to this repository. Exit code 0 when the check passes, 1 otherwise, and 2 on
 # an argument it does not read or a root that is no directory.
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
-# shellcheck source-path=SCRIPTDIR source=lib/check.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/check.sh"
-# shellcheck source-path=SCRIPTDIR source=lib/root.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/check-workflow-shell.sh [--root <dir>]"
+# shellcheck source-path=SCRIPTDIR source=../../lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/bash.sh"
+# shellcheck source-path=SCRIPTDIR source=../../lib/check.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/check.sh"
+# shellcheck source-path=SCRIPTDIR source=../../lib/root.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/root.sh"
+usage="scripts/host/github/check-workflow-shell.sh [--root <dir>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
@@ -102,12 +102,12 @@ for rel in "${files[@]}"; do
       defaults.run.shell) top="shell" ;&
       jobs.*.defaults.run.shell | jobs.*.steps.shell)
         [[ "$value" == bash || "$value" =~ ^bash[[:blank:]].*-[A-Za-z]*o[[:blank:]]+pipefail ]] \
-          || add_error "$rel:$ln: 'shell: $value' runs without pipefail — use 'bash' (scripts/check-workflow-shell.sh) [pipefail/shell:without]" ;;
+          || add_error "$rel:$ln: 'shell: $value' runs without pipefail — use 'bash' (scripts/host/github/check-workflow-shell.sh) [pipefail/shell:without]" ;;
     esac
   done < <(read_shells "$ROOT/$rel")
   case "$top" in
-    "") add_error "$rel: no 'defaults.run.shell: bash' — its steps run without pipefail (scripts/check-workflow-shell.sh) [pipefail/defaults:absent]" ;;
-    run:*) add_error "$rel:${top#run:}: 'defaults.run' sets no shell — its steps run without pipefail (scripts/check-workflow-shell.sh) [pipefail/shell:without]" ;;
+    "") add_error "$rel: no 'defaults.run.shell: bash' — its steps run without pipefail (scripts/host/github/check-workflow-shell.sh) [pipefail/defaults:absent]" ;;
+    run:*) add_error "$rel:${top#run:}: 'defaults.run' sets no shell — its steps run without pipefail (scripts/host/github/check-workflow-shell.sh) [pipefail/shell:without]" ;;
   esac
 done
 

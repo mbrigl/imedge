@@ -135,6 +135,27 @@ table_case() {
   while IFS= read -r line; do printf '    %s\n' "$line"; done <<< "$5" >&2
 }
 
+# path_without <command> — a PATH that finds every command of this one but <command>: each
+# directory that holds it is replaced by one under $work of links to its other commands. A core
+# script runs on it to show it needs no host CLI (NUC-host-is-an-adapter §1).
+path_without() {
+  local dir path="" i=0 f
+  local -a dirs
+  IFS=: read -r -a dirs <<< "$PATH"
+  for dir in "${dirs[@]}"; do
+    if [[ -n "$dir" && ( -e "$dir/$1" || -e "$dir/$1.exe" ) ]]; then
+      i=$((i + 1))
+      mkdir -p "$work/without-$1-$i"
+      for f in "$dir"/*; do
+        [[ "${f##*/}" == "$1" || "${f##*/}" == "$1.exe" ]] || ln -s "$f" "$work/without-$1-$i/" 2>/dev/null
+      done
+      dir="$work/without-$1-$i"
+    fi
+    path="${path:+$path:}$dir"
+  done
+  echo "$path"
+}
+
 # check <name> <condition...> — count one assertion.
 check() {
   local name="$1"; shift

@@ -3,10 +3,16 @@
 # Self-test of scripts/check-all.sh, its --changed mode and its output in particular.
 #
 # Each case runs a copy of this repository's check-all.sh in a throwaway git repository whose
-# scripts are stubs: every script the copy runs is replaced by one that prints its own name, so
-# the test sees which ran. The self-test stubs declare their inputs in an '# Inputs:' line — a
-# file, a directory, a path that does not exist, or no line at all — and the cases change one
-# path on a branch and assert which self-tests ran. The checks themselves run in every case.
+# scripts are stubs: every script the copy runs is replaced by one that prints its own name, and
+# the arguments it was given where it was given any, so the test sees which ran and with what.
+# The self-test stubs declare their inputs in an '# Inputs:' line — a file, a directory, a path
+# that does not exist, or no line at all — and the cases change one path on a branch and assert
+# which self-tests ran. The checks themselves run in every case.
+# A host subdirectory of stubs, and one with the headers of the template's own host scripts, show
+# which of its scripts the runner finds. The inputs leave scripts/host/ out: a project without the
+# adapter has none, and an input that does not exist runs this self-test on every --changed run.
+# A change of a host script, its header or its name, reruns it in CI, which runs every self-test
+# of a pull request that changes a path under scripts/.
 #
 # Inputs: scripts/check-all.sh scripts/lib/
 #
@@ -49,11 +55,14 @@ fi
 by_file="${tests[0]}" no_line="${tests[1]}" by_dir="${tests[2]}" missing="${tests[3]}"
 others="${tests[*]:4}"
 
-# stub <dir> <script> <inputs or empty> — a script that prints its name, with an Inputs line.
+# stub <dir> <script> <inputs or empty> — a script that prints the arguments it was given, where
+# it was given any, and then its name, with an Inputs line.
 stub() {
   {
     printf '#!/usr/bin/env bash\n'
     [[ -n "$3" ]] && printf '# Inputs: %s\n' "$3"
+    # shellcheck disable=SC2016 # the stub's arguments, not this script's
+    printf '(($#)) && echo "ARGS %s: $*"\n' "$2"
     printf 'echo "RAN %s"\n' "$2"
   } > "$1/$2"
 }
@@ -64,7 +73,7 @@ repo() {
   local dir="$work/$1" s
   mkdir -p "$dir/scripts" "$dir/src" "$dir/lib"
   cp "$RUNNER" "$dir/scripts/check-all.sh"
-  mkdir -p "$dir/scripts/lib" && cp "$ROOT/scripts/lib/git.sh" "$ROOT/scripts/lib/bash.sh" "$dir/scripts/lib/"
+  mkdir -p "$dir/scripts/lib" && cp "$ROOT/scripts/lib/git.sh" "$ROOT/scripts/lib/bash.sh" "$ROOT/scripts/lib/host.sh" "$dir/scripts/lib/"
   for s in "${checks[@]}"; do stub "$dir" "$s" ""; done
   for s in "${tests[@]}"; do
     case "$s" in
@@ -190,16 +199,186 @@ d="$(repo on-main)"
 git -C "${d:?}" switch -q main
 expect "--changed on main runs everything" "$d" "${scripts[*]}" "" --changed
 
+# Discovery (NUC-host-is-an-adapter §3): the runner runs each self-test, check, and sensor of a
+# subdirectory of scripts/host/, but a sensor whose header says it runs on instruction and a
+# script of no such kind, and it names no host. A host's sensor reports as a sensor does, and a
+# host's self-test runs in changed mode only where its inputs changed. Without the directory the
+# runner runs none of them and is green.
+# Verifies: NUC-host-is-an-adapter
+host="scripts/host/acme"
+host_ran="$host/test-acme.sh $host/check-acme.sh $host/sensor-acme.sh"
+d="$(repo host)"
+mkdir -p "$d/$host"
+for s in $host_ran; do stub "$d" "$s" "src/by-file.sh"; done
+printf '#!/usr/bin/env bash\n#\n# Sensor: acme.\n#\n# On instruction: it reads the host.\n\necho "RAN %s"\n' \
+  "$host/sensor-acme-by-hand.sh" > "$d/$host/sensor-acme-by-hand.sh"
+printf '#!/usr/bin/env bash\necho "RAN %s"\n' "$host/helper.sh" > "$d/$host/helper.sh"
+g "$d" add -A
+g "$d" commit -q -m host
+git -C "${d:?}" branch -f main feature
+expect "the runner runs a host subdirectory's self-test, check, and sensor" \
+  "$d" "$host_ran" "$host/sensor-acme-by-hand.sh $host/helper.sh"
+out="$(bash "$d/scripts/check-all.sh" 2>&1)"
+check "a host's sensor shows as a sensor" \
+  grep -q "^sensor: .*sensor-acme.sh ([0-9][0-9]* s) — RAN $host/sensor-acme.sh" <<< "$out"
+check "the runner names no host subdirectory" test -z "$(grep -E 'acme|scripts/host/[A-Za-z0-9]' "$RUNNER")"
+expect "--changed skips a host self-test whose inputs did not change" \
+  "$d" "$host/check-acme.sh $host/sensor-acme.sh" "$host/test-acme.sh" --changed
+echo change > "$d/src/by-file.sh"
+expect "--changed runs a host self-test whose input changed" "$d" "$host/test-acme.sh" "" --changed
+rm -rf "${d:?}/scripts/host"
+expect "without a host directory the runner runs none of its scripts and is green" \
+  "$d" "" "$host_ran $host/sensor-acme-by-hand.sh"
+
+# The template's GitHub adapter: the repository-settings self-test runs from its subdirectory,
+# and the sensor, on instruction by its header, does not. Each script of the template's host
+# directories stands in the fixture with its header as it is. A project that removed the adapter
+# (NUC-host-is-an-adapter §6) has nothing here to hold.
+if [[ -d "$ROOT/scripts/host/github" ]]; then
+  d="$(repo template-host)"
+  for f in "$ROOT"/scripts/host/*/*.sh; do
+    [[ -f "$f" ]] || continue
+    rel="${f#"$ROOT"/}"
+    mkdir -p "$d/${rel%/*}"
+    { awk '!/^#/ { exit } { print }' "$f"; printf 'echo "RAN %s"\n' "$rel"; } > "$d/$rel"
+  done
+  expect "the template's repository-settings self-test runs from the GitHub subdirectory, and the sensor does not" \
+    "$d" "scripts/host/github/test-sensor-repo-settings.sh" "scripts/host/github/sensor-repo-settings.sh"
+fi
+
+# The CI option (NUC-host-is-an-adapter §4): '--ci <target> <base> <head>' hands the pull
+# request's range to each script that reads one, in the form that script takes, and no other
+# script gets an argument. An empty target is no pull request, as on a push or the weekly run:
+# the runner reads as it does without the option. The option wants its three values.
+# Verifies: NUC-host-is-an-adapter
+declare -A ranged=(
+  [scripts/sensor-tests-kept.sh]="B0"
+  [scripts/sensor-binding-adrs.sh]="B0"
+  [scripts/sensor-plain-rules.sh]="--require B0"
+  [scripts/sensor-review-binding.sh]="B0 H0"
+  [scripts/check-fixups.sh]="T0 B0 H0"
+)
+d="$(repo ci)"
+out="$(bash "$d/scripts/check-all.sh" --ci T0 B0 H0 --verbose 2>&1)"; rc=$?
+check "--ci passes" test "$rc" -eq 0
+for s in "${!ranged[@]}"; do
+  check "--ci hands $s '${ranged[$s]}'" grep -qxF "ARGS $s: ${ranged[$s]}" <<< "$out"
+done
+check "--ci hands no other script an argument" \
+  test "$(grep -c '^ARGS ' <<< "$out")" -eq "${#ranged[@]}"
+out="$(bash "$d/scripts/check-all.sh" --verbose 2>&1)"
+check "without --ci only the plain rules get an argument, --require" \
+  test "$(grep '^ARGS ' <<< "$out")" = "ARGS scripts/sensor-plain-rules.sh: --require"
+out="$(bash "$d/scripts/check-all.sh" --ci "" "" "" --verbose 2>&1)"
+check "--ci with an empty target reads as without it" \
+  test "$(grep '^ARGS ' <<< "$out")" = "ARGS scripts/sensor-plain-rules.sh: --require"
+expect_exit "--ci without its three values exits 2" 2 "$d" --ci T0 B0
+expect "--ci with a base that names no commit runs everything" "$d" "${scripts[*]}" "" --ci T0 B0 H0 --verbose
+out="$(bash "$d/scripts/check-all.sh" --ci T0 B0 H0 2>&1)"
+check "--ci with a base that names no commit says that every self-test runs" \
+  grep -qF "check-all: the base 'B0' names no commit here, so every self-test runs" <<< "$out"
+
+# On a pull request a self-test runs by the paths the pull request changes, from its merge base
+# with the target to the head; one that changes a path under scripts/, .agents/skills/, or
+# .githooks/ runs every self-test, and so does a run that names no pull request.
+# Verifies: NUC-checks-are-bash
+d="$(repo ci-untouched)"
+: > "$d/README.md"
+g "$d" add -A
+g "$d" commit -q -m docs
+expect "a pull request that changes no input runs the checks and the self-tests without a line or with a missing input" \
+  "$d" "${checks[*]} $no_line $missing" "$by_file $by_dir $others" --ci main main H0 --verbose
+out="$(bash "$d/scripts/check-all.sh" --ci main main H0 2>&1)"
+check "a self-test skipped on a pull request says that the run on main runs it" \
+  grep -qE "skipped — neither it nor its inputs changed in the pull request; the run on main runs it" <<< "$out"
+expect "a run that names no pull request runs everything" "$d" "${scripts[*]}" "" --ci "" "" "" --verbose
+
+d="$(repo ci-input)"
+echo change > "$d/lib/x.sh"
+g "$d" commit -q -am change
+expect "a pull request runs a self-test whose input it changes" \
+  "$d" "$by_dir" "$by_file $others" --ci main main H0 --verbose
+echo change > "$d/src/by-file.sh"
+expect "a pull request counts no change left uncommitted" \
+  "$d" "$by_dir" "$by_file $others" --ci main main H0 --verbose
+
+d="$(repo ci-target-moved)"
+git -C "${d:?}" switch -q main
+echo change > "$d/lib/x.sh"
+g "$d" commit -q -am "the target moves"
+git -C "${d:?}" switch -q feature
+: > "$d/README.md"
+g "$d" add -A
+g "$d" commit -q -m docs
+expect "a pull request counts no change the target made after the merge base" \
+  "$d" "" "$by_file $by_dir $others" --ci main main H0 --verbose
+# CI checks out the merge of the head into the target, and may name a base older than the target
+# it merged: the first parent of the merge is the target, so its later change does not count.
+old="$(git -C "$d" merge-base main feature)"
+head="$(git -C "$d" rev-parse feature)"
+git -C "${d:?}" switch -q --detach main
+g "$d" merge -q --no-ff -m "the merge CI checks out" feature
+expect "a pull request checked out as its merge counts no change of the target, with a base that lags it" \
+  "$d" "" "$by_file $by_dir $others" --ci main "$old" "$head" --verbose
+
+d="$(repo ci-quote)"
+printf x > "$d/lib/a \"b\".sh"
+g "$d" add -A
+g "$d" commit -q -m quote
+expect "a pull request reads a changed path with a quote" "$d" "$by_dir" "$by_file $others" --ci main main H0 --verbose
+expect "--changed beside --ci reads the pull request" "$d" "$by_dir" "$by_file $others" --changed --ci main main H0 --verbose
+
+d="$(repo ci-deleted)"
+g "$d" rm -q src/by-file.sh
+g "$d" commit -q -m "an input goes"
+expect "a pull request that deletes an input runs its self-test" "$d" "$by_file" "$by_dir $others" --ci main main H0 --verbose
+
+for path in scripts/new.sh .agents/skills/x/SKILL.md .githooks/pre-push; do
+  d="$(repo "ci-all-$(basename "$path")")"
+  mkdir -p "$d/$(dirname "$path")"
+  : > "$d/$path"
+  g "$d" add -A
+  g "$d" commit -q -m "$path"
+  expect "a pull request that changes $path runs every self-test" "$d" "${scripts[*]}" "" --ci main main H0 --verbose
+done
+
 # The checks run side by side; their output follows the order of the list, the first check
-# finishing last included, and one at a time on CHECK_ALL_JOBS=1.
+# finishing last included, and one at a time on CHECK_ALL_JOBS=1,
+# and on CHECK_ALL_JOBS=2, where blocks are shown while the runner still starts checks.
 d="$(repo order)"
 echo "sleep 0.5" >> "$d/${scripts[0]}"
 want="$(printf 'RAN %s\n' "${scripts[@]}")"
-for jobs in "" 1; do
+for jobs in "" 1 2; do
   got="$(CHECK_ALL_JOBS="$jobs" bash "$d/scripts/check-all.sh" 2>&1 | grep -oE 'RAN [^ ]+')"
   check "the output follows the order of the list${jobs:+ on CHECK_ALL_JOBS=$jobs}" \
     test "$got" = "$want"
 done
+
+# A check's block stands in the output as soon as it and every check before it have ended, not
+# once the slowest has (hivevm/nuc#115). The second check fails at once; the last waits for a file
+# the case writes once it reads the second check's block in the runner's output, or after five
+# seconds, and gives up after ten seconds with a word of its own. With two checks at once the
+# block is printed while the runner still starts checks, with one at a time between them, and
+# with a job for every check after the last has started.
+early() {
+  local d="$1" jobs="$2" runner seen=0
+  printf 'echo "EARLY %s"\nexit 1\n' "${scripts[1]}" >> "$d/${scripts[1]}"
+  # shellcheck disable=SC2016 # the stub's loop, not this script's
+  printf 'for _ in $(seq 100); do [[ -e "%s/release" ]] && exit 0; sleep 0.1; done; echo "GAVE UP"\n' \
+    "$d" >> "$d/${scripts[-1]}"
+  CHECK_ALL_JOBS="$jobs" bash "$d/scripts/check-all.sh" > "$d/out" 2>&1 &
+  runner=$!
+  for _ in $(seq 50); do
+    grep -qF "EARLY ${scripts[1]}" "$d/out" 2>/dev/null && { seen=1; break; }
+    sleep 0.1
+  done
+  touch "$d/release"
+  wait "$runner"
+  check "a check that fails at once is shown before the last check ends (CHECK_ALL_JOBS=$jobs)" \
+    test "$seen" -eq 1
+  check "the last check ran to its end (CHECK_ALL_JOBS=$jobs)" test -z "$(grep -F 'GAVE UP' "$d/out")"
+}
+for jobs in 2 1 $((${#scripts[@]} + 1)); do early "$(repo "early-$jobs")" "$jobs"; done
 
 # A passing check shows its last line and what it skipped, a sensor its first line and how many
 # more it has, one that fails all it prints, and --verbose everything.
@@ -273,25 +452,68 @@ check "the checks run side by side" test "$(at_once "$d" "${#scripts[@]}")" -gt 
 d="$(repo jobs-zero)"
 CHECK_ALL_JOBS=0 expect_exit "CHECK_ALL_JOBS=0 exits 2" 2 "$d"
 
-# A runner stopped by TERM stops the checks it started and waits for them: none finishes after
-# it, and one that cleans up on TERM has done so when the runner returns.
-d="$(repo stopped)"
-# shellcheck disable=SC2016 # the stub's variable, not this script's
-printf 'trap '\''sleep 0.3; touch "%s/cleaned"; exit 1'\'' TERM; sleep 5 & wait $!\n' "$d" \
-  >> "$d/${scripts[0]}"
-for s in "${scripts[@]}"; do
-  printf 'touch "%s/started"; sleep 1; touch "%s/finished"\n' "$d" "$d" >> "$d/$s"
+# stopped <name> <dir> — a runner stopped by TERM stops the checks it started and waits for them:
+# none outlives it, and one that cleans up on TERM has done so when the runner returns. Each check
+# notes its process id first and then sleeps far longer than the case runs, so a check left
+# running is found alive, however long a loaded machine takes to pass the TERM on, and a runner
+# that waited for them instead of stopping them would take a minute. A second after the runner
+# returns, a check it orphaned has noted its id too. Only the first check, the one that cleans up,
+# notes its start, once its trap stands, so the TERM never finds it without the trap.
+stopped() {
+  local name="$1" d="$2" s runner rc took started_at pid
+  local -a alive=()
+  # shellcheck disable=SC2016 # the stub's variables, not this script's
+  printf 'echo $$ >> "%s/pids"; trap '\''kill $!; sleep 0.3; touch "%s/cleaned"; exit 1'\'' TERM; touch "%s/started"; sleep 60 & wait $!\n' \
+    "$d" "$d" "$d" >> "$d/${scripts[0]}"
+  for s in "${scripts[@]:1}"; do
+    # shellcheck disable=SC2016 # the stub's variable, not this script's
+    printf 'echo $$ >> "%s/pids"; exec sleep 60\n' "$d" >> "$d/$s"
+  done
+  started_at=$SECONDS
+  bash "$d/scripts/check-all.sh" > /dev/null 2>&1 &
+  runner=$!
+  for _ in $(seq 100); do [[ -e "$d/started" ]] && break; sleep 0.1; done
+  kill -TERM "$runner"
+  wait "$runner"; rc=$? took=$((SECONDS - started_at))
+  sleep 1
+  while read -r pid; do kill -0 "$pid" 2>/dev/null && alive+=("$pid"); done < <(cat "$d/pids" 2>/dev/null)
+  ((${#alive[@]})) && kill "${alive[@]}" 2>/dev/null
+  check "$name exits 143" test "$rc" -eq 143
+  check "$name had started a check" test -e "$d/started"
+  check "$name returns once a check that cleans up on TERM has done so" test -e "$d/cleaned"
+  check "$name: no check it started outlives it" test "${#alive[@]}" -eq 0
+  check "$name stops its checks rather than waiting for them to end" test "$took" -lt 30
+}
+stopped "a runner stopped by TERM" "$(repo stopped)"
+
+# A TERM that reaches a job after it started its check and before it holds the check's id is not
+# lost. A copy of the runner sleeps a second at that point of each job, so the TERM lands there.
+d="$(repo stopped-early)"
+sed 's|^    bash "\$ROOT/\$script" "\$@" > "\$out/\$i" 2>&1 &$|&\n    sleep 1|' "$RUNNER" > "$d/scripts/check-all.sh"
+check "a copy of the runner waits between starting a check and taking its id" \
+  test "$(grep -c '^    sleep 1$' "$d/scripts/check-all.sh")" -eq "$(($(grep -c '^    sleep 1$' "$RUNNER") + 1))"
+stopped "a runner stopped by TERM before a job holds its check's id" "$d"
+
+# A runner stopped while checks still run keeps the blocks it showed and shows nothing more: the
+# first check ends at once, every other sleeps, and the TERM comes once its block stands.
+d="$(repo stopped-shown)"
+for s in "${scripts[@]:1}"; do
+  # shellcheck disable=SC2016 # the stub's variable, not this script's
+  printf 'echo $$ >> "%s/pids"; exec sleep 60\n' "$d" >> "$d/$s"
 done
-bash "$d/scripts/check-all.sh" > /dev/null 2>&1 &
+bash "$d/scripts/check-all.sh" > "$d/out" 2>&1 &
 runner=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -e "$d/started" ]] && break; sleep 0.1; done
+shown=0
+for _ in $(seq 100); do grep -qF "RAN ${scripts[0]}" "$d/out" && { shown=1; break; }; sleep 0.1; done
 kill -TERM "$runner"
-wait "$runner"; rc=$?
-check "a runner stopped by TERM exits 143" test "$rc" -eq 143
-check "and had started a check" test -e "$d/started"
-check "and returns once a check that cleans up on TERM has done so" test -e "$d/cleaned"
-sleep 1.2
-check "and no check it started finishes after it" test ! -e "$d/finished"
+wait "$runner"
+while read -r pid; do kill "$pid" 2>/dev/null; done < <(cat "$d/pids" 2>/dev/null)
+check "a stopped runner had shown the block of the check that ended" test "$shown" -eq 1
+check "a stopped runner keeps that block" grep -qF "RAN ${scripts[0]}" "$d/out"
+check "a stopped runner shows no block of a check that had not ended" \
+  test -z "$(grep -F "RAN ${scripts[1]}" "$d/out")"
+check "a stopped runner names no slowest check and no result" \
+  test -z "$(grep -E '^(Slowest:|All checks passed|FAILED:)' "$d/out")"
 
 d="$(repo unknown)"
 expect_exit "an unknown argument exits 2" 2 "$d" --everything
@@ -336,12 +558,15 @@ mkdir "$work/lock-stale" && echo "$ended" > "$work/lock-stale/pid"
 out="$(locked "$work/lock-stale" "$d")"; rc=$?
 check "a run takes over a lock whose run has ended, says so, and passes" \
   test "$rc" -eq 0 -a -n "$(grep -F "takes over the lock $work/lock-stale of run $ended" <<< "$out")"
-# Whether it waited, it says, not the clock: under the load of the normalize skill's self-test,
-# which runs every self-test at once, a run that waits for nothing can take two seconds.
-mkdir "$work/lock-own" && echo "$$" > "$work/lock-own/pid"
-out="$(locked "$work/lock-own" "$d" CHECK_ALL_LOCK_HOLDER=$$)"; rc=$?
+# The run beneath says by its output that it did not wait, never by the clock, which a loaded
+# runner stretches. Its holder lives a few seconds: a run that waited wrongly would say so and then
+# take the lock over, rather than wait for the self-test itself.
+sleep 3 & holder=$!
+mkdir "$work/lock-own" && echo "$holder" > "$work/lock-own/pid"
+out="$(locked "$work/lock-own" "$d" CHECK_ALL_LOCK_HOLDER=$holder)"; rc=$?
 check "a run beneath the holder neither waits nor removes the lock" \
-  test "$rc" -eq 0 -a -z "$(grep -F 'waits for run' <<< "$out")" -a -e "$work/lock-own/pid"
+  test "$rc" -eq 0 -a -z "$(grep -F -e "waits for run" -e "takes over" <<< "$out")" -a -e "$work/lock-own/pid"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 
 # --- summary -------------------------------------------------------------------------------
 

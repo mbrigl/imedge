@@ -4,7 +4,7 @@
 #
 # scripts/sensor-binding-adrs.sh reads a path of an ADR's '**Applies to:**' line only where it
 # stands in backticks; the rest is prose that a session matches by hand, and may miss. In the
-# takeover hardening a plan missed a clause of OPS-rust-stable-cargo whose Applies to named
+# takeover hardening a plan missed a clause of the toolchain ADR whose Applies to named
 # scripts/check-build.sh bare, and the ADR that superseded it named its paths bare again (ticket
 # 05 of the revision of 2026-12-10). The rule stands here alone, as this check decides it
 # (NUC-documents-are-fixed §6): an ADR names each path of its Applies to in backticks.
@@ -34,8 +34,8 @@
 #
 # Pure bash + git + sed + awk. Usage:
 #     scripts/check-adr-applies-paths.sh [--root <dir>] [base [head]]
-# Without a base, the merge base of head with origin/main (else main) is used; CI passes the pull
-# request's base, and a base of zeros counts as none. Without a head, the change is the working
+# Without a base, the merge base of head with origin/main (else main) is used, in CI too, and
+# a base of zeros counts as none. Without a head, the change is the working
 # tree, untracked files included. With nothing to compare it says so and passes. Exit code 0 when
 # the check passes, 1 otherwise, and 2 on a base or head that does not resolve, an argument it does
 # not read, or a root that is no directory.

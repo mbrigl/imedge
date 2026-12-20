@@ -1,4 +1,4 @@
-# The cases of scripts/check-workflow-shell.sh, read by scripts/test-check-workflow-shell.sh; the
+# The cases of scripts/host/github/check-workflow-shell.sh, read by scripts/host/github/test-check-workflow-shell.sh; the
 # check itself reads no table.
 #
 # A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
@@ -13,7 +13,7 @@
 # 'untracked <path> <line>' writes the line without adding the file, and a step 'empty' builds a
 # repository with no workflow.
 #
-# The rule stands in the header of scripts/check-workflow-shell.sh.
+# The rule stands in the header of scripts/host/github/check-workflow-shell.sh.
 
 pass | - | a workflow whose defaults run every step with bash passes | .github/workflows/x.yml on: push; .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: bash; .github/workflows/x.yml jobs:; .github/workflows/x.yml   a:; .github/workflows/x.yml     runs-on: ubuntu-latest; .github/workflows/x.yml     steps:; .github/workflows/x.yml       - run: false | true
 pass | - | a quoted bash and a trailing comment pass | .github/workflows/x.yml defaults:; .github/workflows/x.yml   run:; .github/workflows/x.yml     shell: "bash" # pipefail

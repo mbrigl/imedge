@@ -2,15 +2,12 @@
 
 > How this project writes code and tests **where no check decides it**: the judgement calls. What
 > a module may know, what a test asserts and never does, the shape of an error, how a thing is
-> named when the glossary has no word for it. Whoever settles a convention updates this file
-> inline, an agent included, in the same change as the review or code that settled it. The
-> reviewer always has it ([NUC-documents-are-fixed §6](adr/NUC-documents-are-fixed.md)).
+> named when the glossary has no word for it. What an entry holds, who adds it when, and where a
+> convention belongs instead is [NUC-documents-are-fixed §6](adr/NUC-documents-are-fixed.md).
 
-An entry says in a sentence or two what is done and why; the why tells a convention from a habit.
-A convention a check can decide is the check, not an entry. One that constrains future choices is
-an ADR. What the golden path already shows needs none. Few entries that hold beat many that are
-skimmed. The design revision drops what prevented nothing
-([`AGENTS.md` §5](../AGENTS.md#5-quality-bar--definition-of-done)).
+The why of an entry tells a convention from a habit. What the golden path already shows needs
+none. Few entries that hold beat many that are skimmed; which go is
+[`AGENTS.md` §5](../AGENTS.md#5-quality-bar--definition-of-done).
 
 - **A rule changes everywhere it is stated** — a change to a rule, a step, or a name searches
   the tree for its old wording and for every citation of its anchor, and corrects them in the
@@ -24,7 +21,8 @@ skimmed. The design revision drops what prevented nothing
   rewording a message breaks no port. The reader of a table refuses every line, field, and word it
   does not read, so that a typo stops the self-test instead of dropping a case unseen. Two reviews
   of ticket 02 of the revision of 2026-11-18 found such cases, and four readers of the project
-  skipped a line they did not read until NUC v0.12.1.
+  skipped a line they did not read until NUC v0.12.1. That a check has a table and its self-test
+  reads it is the rule `docs/check-tables` of `scripts/check-docs.sh`.
 - **Pure utility crates** — `serde`, `sha1`, `thiserror`, `toml`, `uuid`: the only crates the
   domain crate and the application crate depend on besides each other. They compute and perform
   no I/O, so domain tests stay exact and fast. `toml` joined to read the scenario definitions the
@@ -132,3 +130,8 @@ skimmed. The design revision drops what prevented nothing
   [`scripts/sensor-test-hooks.sh`](../scripts/sensor-test-hooks.sh): each `pub fn` under
   `crates/*/src/` that no production path names. The sensor reads the whole tree, so the reviewer
   runs it at the base and at the head of the change and judges each function the head adds.
+- **A skill points at the runner's sensor line** — a skill reads a sensor from its line in
+  `scripts/check-all.sh --verbose`, and names its script only to pass another option, to run it on
+  instruction, to read its report apart from the runner's, as the plain-rules sensor is, or
+  to read it in a loop where a run of the runner costs many times the sensor's, as the dispatcher
+  reads the frontier once per wave.

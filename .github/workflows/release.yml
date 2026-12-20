@@ -10,7 +10,7 @@ name: Release
 # required check of CONTRIBUTING.md waits for it. The tag must name a commit of main, which the
 # required checks passed before it merged; the verify job refuses any other.
 #
-# The build job runs once per release target, on the toolchain and with the packages of the build
+# The build job runs once per release target, on the toolchain and with the packages of the checks
 # job of checks.yml that the release builds need: clang, musl-tools, and musl-dev:arm64
 # (OPS-devcontainer-carries-arm64-musl-headers). The repository variable IMEDGE_ROLES_OID_BASE
 # gives the base of the roles extension, which every node and hub of an installation must share
@@ -76,7 +76,7 @@ jobs:
           persist-credentials: false
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
-      # As in the build job of checks.yml.
+      # As in the checks job of checks.yml.
       - name: Add the architecture arm64 and the archive of its packages
         run: |
           sudo dpkg --add-architecture arm64

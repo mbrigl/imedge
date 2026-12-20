@@ -3,7 +3,7 @@
 # Installs the edge node, or with --hub the hub alone, on a host of one of the distributions the
 # specification names: RHEL, Alma Linux, and Rocky Linux 8 and 9 (dnf), Debian 12 and Ubuntu 22.04
 # and 24.04 (apt), and SUSE Linux Enterprise and openSUSE Leap 15 (zypper). The README's
-# "Installing the node" runs it, and the install job of CI runs it in a container of each
+# "Installing the node" runs it, and scripts/check-build.sh runs it in CI in a container of each
 # (scripts/check-install.sh), so the README and the check cannot drift apart. Each release archive
 # of the edge node and of the hub carries it (OPS-node-and-hub-released-apart), and a host that
 # runs both installs each from its own archive.

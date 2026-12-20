@@ -73,10 +73,10 @@ the built-in patterns miss.
 The workflows run first-party actions referenced by major version tag, and
 [`.github/dependabot.yml`](.github/dependabot.yml) raises a pull request when one publishes a new
 major. A tag is mutable: whoever controls the action's repository can repoint it. Whether to pin
-by commit SHA instead is the project's decision;
-[`scripts/sensor-action-refs.sh`](scripts/sensor-action-refs.sh) reports the forms in use and a
-mix of them to the reviewer. Once the project has decided, the same script run with `--require`
-fails on every reference outside the decided form.
+by commit SHA instead is the project's decision; the sensor
+[`scripts/host/github/sensor-action-refs.sh`](scripts/host/github/sensor-action-refs.sh)
+reports the forms in use and a mix of them to the reviewer. Once the project has decided, the same
+script run with `--require` fails on every reference outside the decided form.
 
 ## Supported versions
 
