@@ -11,7 +11,8 @@
 # its format, so that a port of the check is held to them: the baseline passes, what binds when
 # the project has no Dev Container or no VS Code settings, and the cases that break one clause of
 # NUC-container-hides-host-daemon each, a socket mount also in a config longer than a pipe holds,
-# and a Dev Container without the nuc Feature (NUC-hooks-run-nuc §4).
+# a Dev Container without the nuc Feature (NUC-hooks-run-nuc §4), and a lock that pins the nuc
+# Feature at no version or one older than the minimum of nuc.toml (NUC-hooks-run-nuc §3).
 # The table is read twice, the second time against a copy of the check that rewords its messages,
 # and the reader of the table is checked on fields of its own.
 #
@@ -61,16 +62,20 @@ config() {
   } > "$dir/.devcontainer/devcontainer.json"
 }
 
-# lock <dir> <feature ids...> — write devcontainer-lock.json resolving the given Features.
+# lock <dir> <feature ids...> — write devcontainer-lock.json resolving the given Features, each at
+# version 1.0.0, or at the version after an '=' in '<id>=<version>', and with no version field
+# after an '=' alone.
 lock() {
   local dir="$1"; shift
-  local id
+  local id spec version
   {
     echo '{'
     echo '  "features": {'
-    for id in "$@"; do
+    for spec in "$@"; do
+      id="${spec%%=*}" version=1.0.0
+      [[ "$spec" != *=* ]] || version="${spec#*=}"
       echo "    \"$id\": {"
-      echo '      "version": "1.0.0",'
+      [[ -z "$version" ]] || echo "      \"version\": \"$version\","
       echo '      "resolved": "example@sha256:0000",'
       echo '      "integrity": "sha256:0000"'
       echo '    },'

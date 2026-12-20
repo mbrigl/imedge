@@ -50,20 +50,6 @@ enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "${ARGS[@]}"
 LIST=".githooks/nuc.blobs"
 TOML="nuc.toml"
-VERSION_RE='^([0-9]+)\.([0-9]+)\.([0-9]+)$'
-
-# older <a> <b> — whether the version a is older than b, both X.Y.Z.
-older() {
-  local -a x y
-  local i
-  [[ "$1" =~ $VERSION_RE ]] && x=("${BASH_REMATCH[@]:1}")
-  [[ "$2" =~ $VERSION_RE ]] && y=("${BASH_REMATCH[@]:1}")
-  for i in 0 1 2; do
-    ((10#${x[i]} < 10#${y[i]})) && return 0
-    ((10#${x[i]} > 10#${y[i]})) && return 1
-  done
-  return 1
-}
 
 release="" rules=()
 declare -A listed=()
@@ -107,7 +93,7 @@ fi
 if [[ ! -f "$ROOT/$TOML" ]]; then
   add_error "$TOML: not found — it names the minimum nuc and the hook/ rules the hooks run (NUC-hooks-run-nuc §3) [hooks/toml:absent]"
 else
-  minimum="$(sed -nE 's/^[[:space:]]*minimum[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' "$ROOT/$TOML" | head -n 1)"
+  minimum="$(nuc_minimum "$ROOT")"
   # The quoted strings from 'rules =' to the closing bracket, each comment dropped: a '#' outside a
   # string to the end of its line.
   on="$(awk '
@@ -123,9 +109,9 @@ else
     !open && line ~ /^[[:space:]]*rules[[:space:]]*=/ { open = 1; sub(/^[^=]*=/, "", line) }
     open { text = text " " line; if (index(line, "]")) open = 0 }
     END { print text }' "$ROOT/$TOML" | grep -oE '"[^"]*"' | tr -d '"')"
-  if [[ ! "$minimum" =~ $VERSION_RE ]]; then
+  if [[ ! "$minimum" =~ $NUC_VERSION_RE ]]; then
     add_error "$TOML: names no minimum '<X.Y.Z>' (NUC-hooks-run-nuc §3) [hooks/toml:minimum]"
-  elif [[ -n "$release" ]] && older "$minimum" "$release"; then
+  elif [[ -n "$release" ]] && version_older "$minimum" "$release"; then
     add_error "$TOML: its minimum $minimum is older than nuc-tools v$release, the release of the hooks — a nuc older than its shims decides what no release tested (NUC-hooks-run-nuc §3) [hooks/toml:minimum]"
   fi
   for rule in "${rules[@]}"; do

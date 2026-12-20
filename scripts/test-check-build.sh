@@ -22,7 +22,9 @@
 # the shadow operation as a dynamically linked program, which fails that step. The same cargo,
 # on a copy that is a git repository, holds that a run without --static-release builds the release
 # binaries only after a change to a file they depend on, or to a line of the copy's build script
-# that the step runs, and names the step it skipped. The workspace as it stands passes in the run
+# that the step runs, and names the step it skipped. With it and a docker of the self-test that
+# starts no container, --install installs in each distribution, tries the images after one that
+# failed, and then fails. The workspace as it stands passes in the run
 # of check-build.sh itself.
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
@@ -56,7 +58,7 @@
 # Verifies: SEC-collectors-only-read
 # Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
 # Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-mysql-mode-ends-with-rest
-# Inputs: scripts/check-build.sh scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt scripts/fixtures/check-build-log.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
+# Inputs: scripts/check-build.sh scripts/check-install.sh .cargo/ scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt scripts/fixtures/check-build-log.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -387,6 +389,32 @@ RUST_BACKTRACE=1 HOSTNAME=self-test \
 echo "# A change of the self-test." >> "$dir/crates/imedge-hub/Cargo.toml"
 FAKE_DYNAMIC=imedge-hub release_case "a change to a Cargo.toml builds them, and fails" failed
 release_case "the run after a failed one builds them again" built
+
+# --install installs the release binaries in a container of each distribution, and one that fails
+# fails the step after the others ran. A docker of the self-test names the image and starts none.
+cat > "$work/static-bin/docker" << 'FAKE'
+#!/usr/bin/env bash
+echo "the self-test's docker: $*"
+[[ -z "${FAKE_IMAGE_FAILS:-}" || " $* " != *" $FAKE_IMAGE_FAILS "* ]]
+FAKE
+chmod +x "$work/static-bin/docker"
+# installed <failing image or empty> — the output of a run with --install, its exit code last.
+installed() {
+  FAKE_IMAGE_FAILS="$1" PATH="$work/static-bin:$path" CARGO_TARGET_DIR="$own_target/release" \
+    bash "$dir/scripts/check-build.sh" --root "$dir" --static-release --install 2>&1
+  echo "exit $?"
+}
+images=(debian:12 ubuntu:22.04 ubuntu:24.04 opensuse/leap:15 almalinux:8 almalinux:9)
+out="$(installed "")"
+check "--install passes where each container does" test "${out##*$'\n'}" = "exit 0"
+for image in "${images[@]}"; do
+  check "--install installs in $image" grep -qF "started in $image" \
+    <<< "$(sed -n "s/^the self-test's docker: run .* -w \/src \([^ ]*\) .*/started in \1/p" <<< "$out")"
+done
+out="$(installed debian:12)"
+check "--install fails where one container does" test "${out##*$'\n'}" = "exit 1"
+check "--install tries the images after one that failed" \
+  grep -qF "passed in a container of almalinux:9" <<< "$out"
 
 # A root that is no git repository has no list of the files the build depends on: each run
 # builds the release binaries, the one after a pass too.

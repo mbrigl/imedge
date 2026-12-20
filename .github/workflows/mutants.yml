@@ -25,11 +25,11 @@ name: Mutants
 # sensor runs here, on every pull request that changes the sensor, its self-test, its cases, its
 # libraries, or this workflow (decision 68).
 #
-# The mutants job installs what the tests of the workspace need, as the build job of checks.yml
+# The mutants job installs what the tests of the workspace need, as the checks job of checks.yml
 # does: rrdtool, rrdcached, redis-server, snmp, mariadb-server, and snmpsim with the package
 # cryptography, and the ICMP sockets for the runner's user. It leaves out what only the release
 # builds need there: clang, musl-tools, musl-dev:arm64, cargo-deny, and nuc. The comments of the
-# build job say which test needs which tool.
+# checks job say which test needs which tool.
 #
 # Every job is bounded by a timeout, and every checkout runs with 'persist-credentials: false', as
 # in checks.yml.
@@ -60,7 +60,7 @@ permissions:
   contents: read
 
 # Every run step runs as bash -eo pipefail, so that a command failing inside a pipe fails it
-# (scripts/check-workflow-shell.sh).
+# (scripts/host/github/check-workflow-shell.sh).
 defaults:
   run:
     shell: bash
@@ -183,7 +183,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # As in the build job of checks.yml: without it, the linker can die of a full disk.
+      # As in the checks job of checks.yml: without it, the linker can die of a full disk.
       - name: Free the runner's disk of toolsets the job does not use
         run: |
           df -h /

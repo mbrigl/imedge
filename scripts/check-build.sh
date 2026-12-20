@@ -94,6 +94,11 @@
 # those files, which git tracks or would track, of those definitions, and of those variables, at
 # that pass. A run that skips the step says so on a line that ends in [build/release:skipped]. A
 # root that is no git repository has no such list, and its run builds every time.
+#
+# With --install, as scripts/check-all.sh --ci runs it, a last step installs the x86_64 release
+# binaries with scripts/check-install.sh in a container of each image of INSTALL_IMAGES, the hub
+# built with its feature mysql among them. It needs docker, which the Dev Container has not.
+#
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
 # Verifies: OPS-hub-link-crates-chosen, DAT-mysql-mode-ends-with-rest
@@ -102,7 +107,7 @@
 # musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.
 #
 # Usage:
-#     scripts/check-build.sh [--root <dir>] [--static-release]
+#     scripts/check-build.sh [--root <dir>] [--static-release] [--install]
 # Exit code 0 when every step passes, 1 when one fails, 2 on an unknown argument.
 
 set -uo pipefail
@@ -111,11 +116,12 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/check-build.sh [--root <dir>] [--static-release]"
+usage="scripts/check-build.sh [--root <dir>] [--static-release] [--install]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
-always_release=0
+always_release=0 install=0
 [[ "${1:-}" == --static-release ]] && { always_release=1; shift; }
+[[ "${1:-}" == --install ]] && { install=1; shift; }
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
@@ -169,6 +175,11 @@ MYSQL_CRATES=(sqlx-mysql mysql mysql_async mysql_common imedge-adapter-php-mysql
 # The target directory of the release build of the hub with its feature mysql, apart from the
 # default build's, so that the release binary of the hub stays the one without the feature.
 MYSQL_TARGET_DIR="${CARGO_TARGET_DIR:-target}/mysql"
+# The distributions the specification names, as the images --install installs in: one image per
+# family where the versions do not differ in what the installation uses, both versions where they
+# may. SUSE Linux Enterprise is covered by openSUSE Leap, and RHEL by Alma Linux, which have free
+# images.
+INSTALL_IMAGES=(debian:12 ubuntu:22.04 ubuntu:24.04 opensuse/leap:15 almalinux:8 almalinux:9)
 # The files the static release step depends on, as pathspecs of git (see the header); the
 # functions and the settings of this script it runs, kept by hand, whose definitions its digest
 # takes in place of the whole script; the names of the exported variables a build reads, those of
@@ -644,6 +655,24 @@ static_binary() {
   echo "$bin links no shared library and offers no node.wait"
 }
 
+# installations — the release binaries installed in a container of each image. Each image is tried,
+# also after one that failed. The hub is the one built with its feature mysql, whose command compare
+# the daily comparison of the shadow operation runs.
+installations() {
+  local dir image failed=0 target=x86_64-unknown-linux-musl
+  dir="$(mktemp -d)" && chmod 755 "$dir" || return 1
+  cp "${CARGO_TARGET_DIR:-target}/$target/release/imedge" \
+    "${CARGO_TARGET_DIR:-target}/$target/release/imedge-shadow-compare" \
+    "$MYSQL_TARGET_DIR/$target/release/imedge-hub" "$dir/" || failed=1
+  if ((!failed)); then
+    for image in "${INSTALL_IMAGES[@]}"; do
+      bash scripts/check-install.sh --image "$image" --release "$dir" || failed=1
+    done
+  fi
+  rm -rf "$dir"
+  return "$failed"
+}
+
 step "C headers of musl for aarch64" musl_headers
 step "Formatting" cargo fmt --all --check
 step "Dependency gates (cargo deny)" cargo deny check
@@ -656,4 +685,5 @@ step "Build" cargo build --workspace --locked
 step "Tests" cargo_test --workspace
 step "Tests of each role" role_tests
 step "Static release binaries" static_release
+if ((install)); then step "Installation in each distribution" installations; fi
 echo "Build, tests, lints, and dependency gates passed."

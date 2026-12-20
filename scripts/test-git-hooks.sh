@@ -17,7 +17,7 @@
 # minimum of this repository's nuc.toml, and refuses to run without it.
 #
 # Verifies: NUC-main-only-via-pr NUC-checks-are-bash NUC-hooks-run-nuc
-# Inputs: .githooks/ scripts/lib/ nuc.toml
+# Inputs: .githooks/ scripts/lib/ nuc.toml .gitattributes
 #
 # Usage:
 #     scripts/test-git-hooks.sh

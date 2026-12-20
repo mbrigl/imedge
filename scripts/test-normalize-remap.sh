@@ -18,10 +18,11 @@
 # The identifiers in the fixtures are assembled at run time: a literal one would be a reference
 # that check-docs.sh and check-traceability.sh hold against this repository.
 #
-# Inputs: .agents/skills/normalize/ scripts/lib/pin.sh
+# Inputs: .agents/skills/normalize/ scripts/lib/pin.sh docs/adr/ docs/SPECIFICATION.md
 # The move of the real tree runs every other self-test again, the costliest case of the local
-# gate. Before a push it runs only when the map script changes; a self-test that took up a
-# literal identifier fails it in CI, which runs it on every pull request.
+# gate. Before a push it runs only when the map script, an ADR, or the specification changes,
+# which the move reads; a self-test that took up a literal identifier fails it in CI, which runs
+# it on every pull request that changes a path under scripts/, .agents/skills/, or .githooks/.
 #
 # Usage:
 #     scripts/test-normalize-remap.sh

@@ -269,7 +269,7 @@ fail | packaging/ping-range:garbled | a range that is no two numbers | install |
 pass | install/check:skipped | without --in-container or --image: skipped, nothing run | bare | - | !logged~ .*
 usage | - | an unknown argument | bare --verbose | - | -
 usage | - | --image without a value | bare --image | - | -
-pass | install/image:passed @ debian:12 | --image: the container of the install job, nothing installed on the runner | bare --image debian:12 --release <release> | - | logged docker run --rm --sysctl net.ipv4.ping_group_range=1 0 -v <root>:/src:ro -v <release>:/release:ro -w /src debian:12 bash scripts/check-install.sh --in-container --release /release; !logged dnf
+pass | install/image:passed @ debian:12 | --image: a container of the image, nothing installed on the runner | bare --image debian:12 --release <release> | - | logged docker run --rm --sysctl net.ipv4.ping_group_range=1 0 -v <root>:/src:ro -v <release>:/release:ro -w /src debian:12 bash scripts/check-install.sh --in-container --release /release; !logged dnf
 fail | install/image:failed @ debian:12 | --image: a container that fails | bare --image debian:12 --release <release> | exits docker 1 | -
 
 # --- the PHP node's package (README, Switching an edge node from PHP to Rust) ---------------

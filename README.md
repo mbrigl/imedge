@@ -49,7 +49,8 @@ coding agents who carry out the migration. The problem statement and goals live 
 > `gh repo create <owner>/<name> --template hivevm/nuc --public --clone`. A private repository
 > needs a paid GitHub plan for the rulesets of
 > [Repository settings](CONTRIBUTING.md#repository-settings).
-> The one-time steps are in [`TEMPLATE-SETUP.md`](TEMPLATE-SETUP.md); the close of the setup
+> The one-time steps are in [`TEMPLATE-SETUP.md`](TEMPLATE-SETUP.md), on a host other than GitHub
+> with its section *Another host*; the close of the setup
 > removes this paragraph with that file.
 
 1. Open the repository in VS Code and choose **Reopen in Container**. The Dev Container and the
@@ -221,7 +222,7 @@ It installs, and its header says each step:
   hub serves no `/run/imedge/node.sock`
   ([Shadow operation of the hub](#shadow-operation-of-the-hub)).
 
-The install job of CI runs the script in a container of each distribution, on x86_64, and checks
+The build script in CI runs the script in a container of each distribution, on x86_64, and checks
 the unit, the tmpfiles entry, the directory `pki`, the ICMP range, `imedge --version`,
 `imedge init` as the service user, the licence, and the hub of `--hub`, which it starts as
 `imedge-hub` ([`scripts/check-install.sh`](scripts/check-install.sh)); SUSE Linux Enterprise is
@@ -1251,7 +1252,7 @@ each, in a BGP session, inside the Dev Container, with its credentials in
 
 ## Template
 
-- **Template release:** v0.12.1 — the release of [NUC](https://github.com/hivevm/nuc) this
+- **Template release:** v0.13.3 — the release of [NUC](https://github.com/hivevm/nuc) this
   repository carries; a project moves the line when it takes up a later one
   ([NUC-releases-are-semver-tags §5](docs/adr/NUC-releases-are-semver-tags.md)).
 

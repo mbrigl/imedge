@@ -3,7 +3,7 @@
 - **Status:** 🟢 accepted
 - **Date:** 2026-11-17
 - **Deciders:** NUC maintainer
-- **Applies to:** the git hooks under `.githooks/` and the blob list beside them, `nuc.toml`, the installation of `nuc` in `.devcontainer/` and in the jobs of `.github/workflows/` that run a hook, `scripts/check-hooks.sh` and `scripts/lib/pin.sh`, the rule of `scripts/check-devcontainer.sh` on the nuc Feature, and the self-tests `scripts/test-git-hooks.sh` and `scripts/test-check-hooks.sh`
+- **Applies to:** the git hooks under `.githooks/` and the blob list beside them, `nuc.toml`, the installation of `nuc` in `.devcontainer/` and in the CI job that runs a hook (`.github/workflows/checks.yml` on GitHub), `scripts/check-hooks.sh` and `scripts/lib/pin.sh`, the rule of `scripts/check-devcontainer.sh` on the nuc Feature, and the self-tests `scripts/test-git-hooks.sh` and `scripts/test-check-hooks.sh`
 
 ## Context
 
@@ -145,7 +145,8 @@ A project may choose:
   a `hook/` rule of that release (clause 3). A self-test with a fixture for each cites this ADR.
 - `scripts/check-devcontainer.sh` fails where a Dev Container definition lacks the Feature
   `ghcr.io/hivevm/features/nuc`, and holds its tag and lock as NUC-container-hides-host-daemon
-  decides (clause 4).
+  decides (clause 4). It also fails where the lock pins that Feature at no X.Y.Z, or at one older
+  than the `minimum` of `nuc.toml` (clauses 3 and 4).
 
 **Not mechanically decidable:** whether each job of CI that runs a hook installs `nuc` before it
 (clause 4); the review holds it.

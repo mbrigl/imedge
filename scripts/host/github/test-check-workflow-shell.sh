@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 #
-# Self-test of scripts/check-workflow-shell.sh.
+# Self-test of scripts/host/github/check-workflow-shell.sh.
 #
-# Each case of scripts/fixtures/check-workflow-shell.txt, which says its format, builds a throwaway
-# git repository, writes the files of its tree, runs the check against it, and asserts the exit
-# code and, for a failing case, the line that names the finding.
+# Each case of scripts/host/github/fixtures/check-workflow-shell.txt, which says its format,
+# builds a throwaway git repository, writes the files of its tree, runs the check against it, and
+# asserts the exit code and, for a failing case, the line that names the finding.
 #
 # Verifies: NUC-checks-are-bash
-# Inputs: scripts/check-workflow-shell.sh scripts/lib/ scripts/fixtures/check-workflow-shell.txt
+# Inputs: scripts/host/github/ scripts/lib/
 #
 # Usage:
-#     scripts/test-check-workflow-shell.sh
+#     scripts/host/github/test-check-workflow-shell.sh
 # Exit code 0 when every case passes, 1 otherwise.
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
-CHECK="$ROOT/scripts/check-workflow-shell.sh"
-TABLE="$ROOT/scripts/fixtures/check-workflow-shell.txt"
+# shellcheck source-path=SCRIPTDIR source=../../lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/selftest.sh"
+CHECK="$ROOT/scripts/host/github/check-workflow-shell.sh"
+TABLE="$ROOT/scripts/host/github/fixtures/check-workflow-shell.txt"
 
 mapfile -t lines < "$TABLE"
 n=0

@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
 #
-# Self-test of scripts/check-width.sh.
+# Self-test of scripts/host/github/check-width.sh.
 #
-# Each case of scripts/fixtures/check-width.txt, which says its format, builds a throwaway git
-# repository with a copy of the table, writes the files of its tree, runs the check against it,
-# and asserts the exit code and, for a failing case, the line that names the finding. A fill of a
-# text is built here and its width asserted, so that a case of 101 columns has 101.
+# Each case of scripts/host/github/fixtures/check-width.txt, which says its format, builds a
+# throwaway git repository with a copy of the table, writes the files of its tree, runs the check
+# against it, and asserts the exit code and, for a failing case, the line that names the finding. A
+# fill of a text is built here and its width asserted, so that a case of 101 columns has 101.
 #
 # Verifies: NUC-checks-are-bash
-# Inputs: scripts/check-width.sh scripts/lib/ scripts/fixtures/check-width.txt
+# Inputs: scripts/host/github/ scripts/lib/
 #
 # Usage:
-#     scripts/test-check-width.sh
+#     scripts/host/github/test-check-width.sh
 # Exit code 0 when every case passes, 1 otherwise.
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
-CHECK="$ROOT/scripts/check-width.sh"
-TABLE="$ROOT/scripts/fixtures/check-width.txt"
+# shellcheck source-path=SCRIPTDIR source=../../lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/selftest.sh"
+CHECK="$ROOT/scripts/host/github/check-width.sh"
+TABLE="$ROOT/scripts/host/github/fixtures/check-width.txt"
 export LC_ALL=C.UTF-8
 
 # filled <text> — sets FILLED to the text with each fill '{words to <n>}' or '{letters to <n>}'
@@ -64,16 +64,16 @@ for line in "${lines[@]}"; do
   tree="${tree//$'\x1f'/ | }"
   n=$((n + 1))
   dir="$work/case-$n"
-  mkdir -p "$dir/scripts/fixtures"
-  cp "$TABLE" "$dir/scripts/fixtures/"
+  mkdir -p "$dir/scripts/host/github/fixtures"
+  cp "$TABLE" "$dir/scripts/host/github/fixtures/"
   git -C "$dir" init -q
   fixture "$dir"
   while IFS= read -r step; do
     word="${step%% *}" rest=""
     [[ "$step" != *" "* ]] || rest="${step#* }"
     case "$word" in
-      notable) rm "$dir/scripts/fixtures/check-width.txt" ;;
-      table) echo "$rest" >> "$dir/scripts/fixtures/check-width.txt" ;;
+      notable) rm "$dir/scripts/host/github/fixtures/check-width.txt" ;;
+      table) echo "$rest" >> "$dir/scripts/host/github/fixtures/check-width.txt" ;;
       untracked)
         filled "${rest#* }" || { echo "fixture table: '$name' has a fill it cannot reach" >&2; exit 2; }
         mkdir -p "$dir/$(dirname "${rest%% *}")" && printf '%s\n' "$FILLED" >> "$dir/${rest%% *}" ;;

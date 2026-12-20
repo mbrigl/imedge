@@ -68,7 +68,9 @@
 #                               ghcr.io/hivevm/features/nuc:0, or no second Feature when no id is
 #                               given
 #   lock <id>...                devcontainer-lock.json written again, resolving each id of the
-#                               space-separated list in order, each as the base resolves its two
+#                               space-separated list in order, each as the base resolves its two;
+#                               '<id>=<version>' resolves it at that version, and '<id>=' with no
+#                               version field
 #   settings <json>             .vscode/settings.json written again, the json as the value of
 #                               remote.extensionKind
 #   write <path> <text>         the file written with exactly the text, each '\n' in it a line break;
@@ -117,3 +119,21 @@ fail | devcontainer/nuc:absent @ ghcr.io/hivevm/features/nuc | a Dev Container w
 pass | devcontainer/check:passed @ 2 | the nuc Feature on another major tag | nuc ghcr.io/hivevm/features/nuc:1; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:1
 fail | devcontainer/lock:tag @ ghcr.io/hivevm/features/nuc:0.2.2 | the nuc Feature on a full version instead of the major tag | nuc ghcr.io/hivevm/features/nuc:0.2.2; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0.2.2
 fail | !devcontainer/nuc:absent | the nuc Feature on a full version still counts as added | nuc ghcr.io/hivevm/features/nuc:0.2.2; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0.2.2
+
+# The version the lock pins for the nuc Feature, held against the minimum of nuc.toml
+# (NUC-hooks-run-nuc §3, §4): a container rebuilt from a lock behind the minimum installs a nuc
+# every hook refuses. The base has no nuc.toml, so the rule says nothing on the cases above.
+fail | devcontainer/nuc:outdated @ 0.2.2 @ 0.4.0 | a lock that pins nuc older than the minimum | write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.2.2
+pass | devcontainer/check:passed | a lock that pins nuc at the minimum | write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.4.0
+pass | devcontainer/check:passed | a lock that pins nuc newer than the minimum | write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.5.1
+pass | devcontainer/check:passed | versions compare by number, so 0.10.0 is newer than 0.9.0 | write nuc.toml minimum = "0.9.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.10.0
+fail | devcontainer/nuc:outdated @ 0.9.0 @ 0.10.0 | 0.9.0 is older than a minimum of 0.10.0 | write nuc.toml minimum = "0.10.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.9.0
+fail | devcontainer/nuc:outdated @ 0.2.2 @ 0.4.0 | a nuc.toml with comments and the rules | write nuc.toml # The nuc the hooks need.\nminimum = "0.4.0" # the floor\nrules = ["hook/commit-docs"]\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.2.2
+fail | devcontainer/nuc:unversioned @ ghcr.io/hivevm/features/nuc:0 | a lock entry for nuc without a version | write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=
+fail | devcontainer/nuc:unversioned @ ghcr.io/hivevm/features/nuc:0 | a lock entry for nuc whose version is no X.Y.Z | write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=latest
+pass | devcontainer/check:passed | without nuc.toml the rule says nothing; check-hooks.sh holds that it exists | lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.0.1
+pass | devcontainer/check:passed | a nuc.toml without a minimum leaves the rule silent | write nuc.toml rules = []\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:0=0.0.1
+fail | devcontainer/lock:missing @ ghcr.io/hivevm/features/nuc:0 | a definition with the nuc Feature and a lock without its entry | write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1
+fail | !devcontainer/nuc:unversioned | a lock without the nuc entry fails on the entry, not on its version | write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1
+fail | devcontainer/nuc:outdated @ 0.2.2 @ 0.4.0 | the nuc Feature on another major tag is held too | nuc ghcr.io/hivevm/features/nuc:1; write nuc.toml minimum = "0.4.0"\n; lock ghcr.io/devcontainers/features/github-cli:1 ghcr.io/hivevm/features/nuc:1=0.2.2
+fail | devcontainer/nuc:outdated @ 0.2.2 @ 0.4.0 | the entry of the nuc Feature, not an earlier one that names it in dependsOn | write nuc.toml minimum = "0.4.0"\n; write .devcontainer/devcontainer-lock.json {\n  "features": {\n    "ghcr.io/devcontainers/features/github-cli:1": { "version": "1.0.0", "resolved": "example@sha256:0000", "integrity": "sha256:0000", "dependsOn": ["ghcr.io/hivevm/features/nuc:0"] },\n    "ghcr.io/hivevm/features/nuc:0": { "version": "0.2.2", "resolved": "example@sha256:0000", "integrity": "sha256:0000" }\n  }\n}\n

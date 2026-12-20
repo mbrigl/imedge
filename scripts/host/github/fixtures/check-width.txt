@@ -1,5 +1,5 @@
-# The table of scripts/check-width.sh: the paths it leaves out, as they are not the project's own,
-# each with its reason. Its cases, read by scripts/test-check-width.sh, stand at the end; the check
+# The table of scripts/host/github/check-width.sh: the paths it leaves out, as they are not the project's own,
+# each with its reason. Its cases, read by scripts/host/github/test-check-width.sh, stand at the end; the check
 # skips them.
 #
 # A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
@@ -8,7 +8,7 @@
 #
 #   exclude | <path> | <why>   a git pathspec glob of files the check does not read
 #
-# The rule stands in the header of scripts/check-width.sh.
+# The rule stands in the header of scripts/host/github/check-width.sh.
 
 # A copy of async-snmp with the change of OPS-async-snmp-patched-locally: its comments are
 # upstream's, and the ADR allows it to differ from the published package only in that change.
@@ -17,42 +17,55 @@ exclude | vendor/** | the patched copy of async-snmp, upstream's code
 # The shell scripts and the TOML file of the template NUC, which the project carries as the
 # template ships them (CONTRIBUTING.md, the layout): a rewrap of their comments would conflict with
 # the take-up of a release. The list is the files of the kinds the check reads at the tag
-# refs/template/v0.12.1; a take-up that adds one adds its line here.
+# refs/template/v0.13.3; a take-up that adds one adds its line here.
 exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
 exclude | .agents/skills/work-tickets/claim.sh | the template's, carried unchanged
 exclude | nuc.toml | the template's, carried unchanged
 exclude | scripts/check-all.sh | the template's, carried unchanged
+exclude | scripts/check-boundary.sh | the template's, carried unchanged
+exclude | scripts/check-budget.sh | the template's, carried unchanged
 exclude | scripts/check-devcontainer.sh | the template's, carried unchanged
 exclude | scripts/check-docs.sh | the template's, carried unchanged
+exclude | scripts/check-fixups.sh | the template's, carried unchanged
 exclude | scripts/check-hooks.sh | the template's, carried unchanged
 exclude | scripts/check-shell.sh | the template's, carried unchanged
 exclude | scripts/check-traceability.sh | the template's, carried unchanged
 exclude | scripts/drop-merged-branch.sh | the template's, carried unchanged
+exclude | scripts/host/github/check-github.sh | the template's, carried unchanged
+exclude | scripts/host/github/sensor-action-refs.sh | the template's, carried unchanged
+exclude | scripts/host/github/sensor-repo-settings.sh | the template's, carried unchanged
+exclude | scripts/host/github/test-check-github.sh | the template's, carried unchanged
+exclude | scripts/host/github/test-sensor-action-refs.sh | the template's, carried unchanged
+exclude | scripts/host/github/test-sensor-repo-settings.sh | the template's, carried unchanged
 exclude | scripts/lib/adr.sh | the template's, carried unchanged
 exclude | scripts/lib/bash.sh | the template's, carried unchanged
 exclude | scripts/lib/check.sh | the template's, carried unchanged
 exclude | scripts/lib/git.sh | the template's, carried unchanged
+exclude | scripts/lib/host.sh | the template's, carried unchanged
+exclude | scripts/lib/issue.sh | the template's, carried unchanged
 exclude | scripts/lib/pin.sh | the template's, carried unchanged
 exclude | scripts/lib/root.sh | the template's, carried unchanged
 exclude | scripts/lib/rules.sh | the template's, carried unchanged
 exclude | scripts/lib/selftest.sh | the template's, carried unchanged
 exclude | scripts/lib/ticket.sh | the template's, carried unchanged
 exclude | scripts/ready-for-main.sh | the template's, carried unchanged
-exclude | scripts/sensor-action-refs.sh | the template's, carried unchanged
 exclude | scripts/sensor-backlog.sh | the template's, carried unchanged
 exclude | scripts/sensor-binding-adrs.sh | the template's, carried unchanged
 exclude | scripts/sensor-plain-rules.sh | the template's, carried unchanged
 exclude | scripts/sensor-plan-frontier.sh | the template's, carried unchanged
 exclude | scripts/sensor-red-commits.sh | the template's, carried unchanged
 exclude | scripts/sensor-release-notes.sh | the template's, carried unchanged
-exclude | scripts/sensor-repo-settings.sh | the template's, carried unchanged
 exclude | scripts/sensor-review-binding.sh | the template's, carried unchanged
 exclude | scripts/sensor-revision-due.sh | the template's, carried unchanged
+exclude | scripts/sensor-rule-load.sh | the template's, carried unchanged
 exclude | scripts/sensor-tests-kept.sh | the template's, carried unchanged
 exclude | scripts/sensor-work-measures.sh | the template's, carried unchanged
 exclude | scripts/test-check-all.sh | the template's, carried unchanged
+exclude | scripts/test-check-boundary.sh | the template's, carried unchanged
+exclude | scripts/test-check-budget.sh | the template's, carried unchanged
 exclude | scripts/test-check-devcontainer.sh | the template's, carried unchanged
 exclude | scripts/test-check-docs.sh | the template's, carried unchanged
+exclude | scripts/test-check-fixups.sh | the template's, carried unchanged
 exclude | scripts/test-check-hooks.sh | the template's, carried unchanged
 exclude | scripts/test-check-shell.sh | the template's, carried unchanged
 exclude | scripts/test-check-traceability.sh | the template's, carried unchanged
@@ -60,16 +73,15 @@ exclude | scripts/test-drop-merged-branch.sh | the template's, carried unchanged
 exclude | scripts/test-git-hooks.sh | the template's, carried unchanged
 exclude | scripts/test-normalize-remap.sh | the template's, carried unchanged
 exclude | scripts/test-ready-for-main.sh | the template's, carried unchanged
-exclude | scripts/test-sensor-action-refs.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-backlog.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-binding-adrs.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-plain-rules.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-plan-frontier.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-red-commits.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-release-notes.sh | the template's, carried unchanged
-exclude | scripts/test-sensor-repo-settings.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-review-binding.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-revision-due.sh | the template's, carried unchanged
+exclude | scripts/test-sensor-rule-load.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-tests-kept.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-work-measures.sh | the template's, carried unchanged
 exclude | scripts/test-template-setup.sh | the template's, carried unchanged
@@ -139,9 +151,9 @@ pass | - | a file under vendor/, which the table leaves out, passes | vendor/x/s
 fail | width/rust:wide @ crates/x/src/new.rs:1 | a new file git does not ignore is read before it is added | untracked crates/x/src/new.rs // A{words to 101}
 pass | - | a file git ignores is not read | untracked .gitignore ignored/; untracked ignored/x.rs // A{words to 120}
 pass | - | an exclusion of the table leaves its path out | table exclude | crates/old/** | a case of the self-test; crates/old/src/lib.rs // A{words to 120}
-fail | width/table:form @ scripts/fixtures/check-width.txt | a line of the table without its reason fails | table exclude | crates/**
-fail | width/table:form @ scripts/fixtures/check-width.txt | a line of the table of no known kind fails | table include | crates/** | a reason
-fail | width/table:absent @ scripts/fixtures/check-width.txt | a missing table fails | notable
+fail | width/table:form @ scripts/host/github/fixtures/check-width.txt | a line of the table without its reason fails | table exclude | crates/**
+fail | width/table:form @ scripts/host/github/fixtures/check-width.txt | a line of the table of no known kind fails | table include | crates/** | a reason
+fail | width/table:absent @ scripts/host/github/fixtures/check-width.txt | a missing table fails | notable
 fail | width/rust:wide @ crates/x/src/lib.rs:2 | a second line past column 100 is named too | crates/x/src/lib.rs // A{words to 101}; crates/x/src/lib.rs // B{words to 102}
 fail | width/shell:wide @ lab/x.sh:2 | a shell comment of 101 columns fails | lab/x.sh #!/usr/bin/env bash; lab/x.sh # A{words to 101}
 pass | - | a shell comment of 100 columns passes | lab/x.sh # A{words to 100}

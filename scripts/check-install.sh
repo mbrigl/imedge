@@ -87,13 +87,13 @@
 #                          is install/image:passed
 #
 # It changes the system it runs on, so it runs only where it is told to:
-#   --image <image>  on the runner of the install job of CI: starts a container of that image
-#                    with docker, net.ipv4.ping_group_range '1 0', and runs this script there with
-#                    --in-container, the repository and the release binaries mounted read-only
+#   --image <image>  on the runner of CI, from check-build.sh --install: starts a container of that
+#                    image with docker, net.ipv4.ping_group_range '1 0', and runs this script there
+#                    with --in-container, the repository and the release binaries mounted read-only
 #   --in-container   inside such a container: runs the steps above against /
-# Without either it skips itself with a notice, as scripts/check-all.sh runs it; the install job
-# of .github/workflows/checks.yml decides it. scripts/test-check-install.sh runs it with --dest
-# and stand-ins for the package manager and systemd's programs.
+# Without either it skips itself with a notice, as scripts/check-all.sh runs it;
+# scripts/check-build.sh --install decides it in CI. scripts/test-check-install.sh runs it with
+# --dest and stand-ins for the package manager and systemd's programs.
 #
 # Usage:
 #     scripts/check-install.sh [--root <dir>] [--image <image>] [--in-container]
@@ -152,7 +152,7 @@ if [[ -n "$image" ]]; then
   exit 0
 fi
 if ((!in_container)); then
-  echo "check-install: skipped — it installs into the system it runs on; the install job of CI runs it in a container of each distribution (--image) [install/check:skipped]"
+  echo "check-install: skipped — it installs into the system it runs on; CI runs it in a container of each distribution (--image) [install/check:skipped]"
   exit 0
 fi
 

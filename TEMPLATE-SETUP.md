@@ -7,7 +7,7 @@ for it: the notes of [`README.md`](README.md), the layout row of
 [`CONTRIBUTING.md`](CONTRIBUTING.md), the
 [`setup-project`](.agents/skills/setup-project/SKILL.md) skill, and the setup's own self-test.
 It also deletes the issue template
-[`template-finding.md`](.github/ISSUE_TEMPLATE/template-finding.md): a finding about the template
+`.github/ISSUE_TEMPLATE/template-finding.md`: a finding about the template
 goes to the template's repository, not to the project's
 ([NUC-template-learns-from-projects §6](docs/adr/NUC-template-learns-from-projects.md)).
 Documents that mention the setup in passing, such as the ADRs, keep their sentence.
@@ -24,6 +24,10 @@ every step in full and grows its harness to tickets worked in parallel, as
 [A complex project](#a-complex-project) says. An agent walks you through the steps one question
 at a time with the `setup-project` skill, and writes the specification of step 3 with you,
 section by section.
+The template ships an adapter for GitHub. A project whose repository lives on another host
+removes it as [Another host](#another-host) says, at any point of the setup, and takes what steps
+1, 4, and 6 say of GitHub's files and settings in the terms of its own host.
+
 
 An **existing project** takes up the template by an adoption, with the
 [`normalize`](.agents/skills/normalize/SKILL.md) skill. Its files are copied into the tree, and
@@ -48,23 +52,25 @@ The steps still open follow.
      `owner/name` (`git remote get-url origin` says it where a remote exists), or delete a badge
      line. The release badge shows a release once the project cuts its first.
    - **Maintainer.** The copyright holder in [`LICENSE`](LICENSE), the code owner in
-     [`.github/CODEOWNERS`](.github/CODEOWNERS) (a GitHub handle or team with write access; then
+     `.github/CODEOWNERS` (a GitHub handle or team with write access; then
      uncomment its two rules and remove the TODO above them), the security contact in
      [`SECURITY.md`](SECURITY.md), and the reporting contact in
      [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
    - **License.** MIT ships in [`LICENSE`](LICENSE) and in the **License** section of the README.
      For another license, replace the text of both.
-   The rule `docs/template-identity` of [`scripts/check-docs.sh`](scripts/check-docs.sh) fails
-   on any of these placeholders still present once this file is gone.
+   The rules `docs/template-identity` of [`scripts/check-docs.sh`](scripts/check-docs.sh) and
+   `github/template-identity` of
+   `scripts/host/github/check-github.sh`, for the code
+   owners, fail on any of these placeholders still present once this file is gone.
 
    Then work through [**Repository settings**](CONTRIBUTING.md#repository-settings), before the
    setup's pull request is opened. They are the rules only the GitHub repository can enforce. Until
    they are set, nothing on GitHub keeps a change from reaching `main` without a pull request and
-   its checks. The jobs they name as required checks exist from the start. Without a second
+   its checks. The job they name as the required check exists from the start. Without a second
    maintainer, the Code Owners review stays off until one joins, as
    [A small project](#a-small-project) says. Then run
-   [`scripts/sensor-repo-settings.sh`](scripts/sensor-repo-settings.sh): it reports what still
-   differs from the list.
+   `scripts/host/github/sensor-repo-settings.sh`:
+   it reports what still differs from the list.
 2. Read the `NUC-` ADRs in [`docs/adr/`](docs/adr/), the base this project inherits: the
    document set, the record, how decisions are verified, the checks, and the skills first,
    because every later one rests on them; the container, integration, planning, the design
@@ -130,9 +136,10 @@ The steps still open follow.
    - **The environment** flips with `scripts/check-devcontainer.sh` and what its ADR adds. A
      project without a Dev Container removes it in a commit after the reviewed ADRs, as
      [A small project](#a-small-project) says, and supersedes nothing.
-   - **The supply chain** flips with
-     [`scripts/sensor-action-refs.sh`](scripts/sensor-action-refs.sh) run as its check, wired as
-     its [catalogue entry](.agents/skills/propose-adr/concepts/action-references.md) says.
+   - **The supply chain** flips with the sensor
+     `scripts/host/github/sensor-action-refs.sh`
+     run as its check, wired as its
+     [catalogue entry](.agents/skills/propose-adr/concepts/action-references.md) says.
    - **The harness and a kept default** usually flip with a `**Not mechanically decidable:**`
      paragraph.
 
@@ -153,14 +160,19 @@ The steps still open follow.
    [`scripts/check-shell.sh`](scripts/check-shell.sh)
    fails on a script that does not. [`scripts/check-all.sh`](scripts/check-all.sh) invokes it
    with a `run` line,
-   beside the other checks at once, so it must write nowhere they read, and a job of
-   [`checks.yml`](.github/workflows/checks.yml) runs it after setting up the toolchain, the job
-   named among the required checks of `CONTRIBUTING.md` and added to those of the ruleset on `main`.
+   beside the other checks at once, so it must write nowhere they read. The one job of
+   `.github/workflows/checks.yml` sets the toolchain up as steps before it calls
+   the runner, and adds no job of its own
+   ([NUC-host-is-an-adapter §4](docs/adr/NUC-host-is-an-adapter.md)); where the toolchain needs a
+   matrix, the job becomes one, and the required checks of `CONTRIBUTING.md` and the ruleset on
+   `main` name its entries. A matrix runs every template check once per entry, so its entries stay
+   on Linux runners, where bash and ShellCheck are at hand, or the project accepts the cost.
    That is what makes the pre-push hook and CI refuse a red change
-   ([`AGENTS.md` §5](AGENTS.md#5-quality-bar--definition-of-done)). The rule `docs/check-lists` of
-   [`scripts/check-docs.sh`](scripts/check-docs.sh) fails on a job whose commands are written
-   inline instead, and while the three lists disagree. What is too slow to gate a push, such as
-   a nightly suite or a long benchmark, is a workflow of its own on a schedule, not a job here.
+   ([`AGENTS.md` §5](AGENTS.md#5-quality-bar--definition-of-done)). The rule `github/check-lists`
+   of `scripts/host/github/check-github.sh` fails on a job
+   that runs a script itself or does not call the runner, and on required checks that do not name
+   the job. What is too slow to gate a push, such as a nightly suite or a long benchmark, is a
+   workflow of its own on a schedule, not a step here.
    The sensors the toolchain ADR names run the same way; their output is what the reviewer of
    [`AGENTS.md` §5](AGENTS.md#5-quality-bar--definition-of-done) is handed, and a sensor that
    runs only in someone's head is a rule in prose.
@@ -205,7 +217,7 @@ README. What can go, and how:
 - **No Dev Container?** Record where the work runs in the environment ADR of step 4, delete
   `.devcontainer/`, and supersede nothing: without it no clause of the Dev Container ADR binds
   ([NUC-container-hides-host-daemon §1](docs/adr/NUC-container-hides-host-daemon.md)).
-  `scripts/check-devcontainer.sh`, its self-test, and the `devcontainer` job stay: the check
+  `scripts/check-devcontainer.sh`, its self-test, and their `run` lines stay: the check
   passes and says that nothing binds, and its self-test is the test that cites the ADR. Remove
   the rest of what the container brings in the change that implements the decision:
   - the `remote.extensionKind` entry of [`.vscode/settings.json`](.vscode/settings.json) and the
@@ -230,7 +242,7 @@ README. What can go, and how:
   when the work does.
 - **A single maintainer** cannot approve their own pull request, so the Code Owners review in
   the repository settings cannot be met; keep the required checks and the force-push block, and
-  let [`.github/CODEOWNERS`](.github/CODEOWNERS) name the owner without the requirement. The
+  let `.github/CODEOWNERS` name the owner without the requirement. The
   status flip and the specification are then guarded by the rule alone; say so where
   [`SECURITY.md`](SECURITY.md) describes the gate.
 
@@ -264,5 +276,57 @@ entries.
   as that spec.
 - **A second maintainer** makes the Code Owners review of the repository settings possible; keep
   it required. With several, a team is the code owner in
-  [`.github/CODEOWNERS`](.github/CODEOWNERS), and the harness ADR says which of them decides the
+  `.github/CODEOWNERS`, and the harness ADR says which of them decides the
   ADRs of which part, so that the proposed ADRs do not all wait on one person.
+
+## Another host
+
+The core of the template is its scripts and their library, the git hooks, and the scripts of the
+skills. It needs git and bash, `nuc` for its hooks, and no host. The host adapter is what the host
+reads and the scripts that call it. The template's is GitHub's, `.github/` and
+`scripts/host/github/`
+([NUC-host-is-an-adapter](docs/adr/NUC-host-is-an-adapter.md)). A project on GitHub keeps it.
+
+A project on another host deletes both directories, with every path in them:
+
+- `.github/workflows/checks.yml`, the CI: one job that installs `nuc` and calls
+  `scripts/check-all.sh`;
+- `.github/CODEOWNERS`, the code owners of step 1;
+- `.github/PULL_REQUEST_TEMPLATE.md`, the form of a pull request's description;
+- `.github/ISSUE_TEMPLATE/bug_report.md` and `.github/ISSUE_TEMPLATE/template-finding.md`, the
+  issue templates;
+- `.github/workflows/mutants.yml`, the weekly run of cargo-mutants, and
+  `.github/workflows/release.yml`, the release archives of a tag;
+- `.github/dependabot.yml`, which moves the actions and the Dev Container Features by a pull
+  request;
+- `scripts/host/github/check-github.sh`, the GitHub adapter's check, with its self-test
+  `scripts/host/github/test-check-github.sh` and its cases
+  `scripts/host/github/fixtures/check-github.txt`;
+- `scripts/host/github/check-width.sh`, which holds the width of comments and workflows, with its
+  self-test `scripts/host/github/test-check-width.sh` and its table
+  `scripts/host/github/fixtures/check-width.txt`;
+- `scripts/host/github/check-workflow-shell.sh`, which holds that every step runs with pipefail,
+  with its self-test `scripts/host/github/test-check-workflow-shell.sh` and its cases
+  `scripts/host/github/fixtures/check-workflow-shell.txt`;
+- `scripts/host/github/sensor-action-refs.sh`, which reads how the workflows reference actions,
+  with its self-test `scripts/host/github/test-sensor-action-refs.sh`;
+- `scripts/host/github/sensor-repo-settings.sh`, which reads the repository settings through
+  `gh`, with its self-test `scripts/host/github/test-sensor-repo-settings.sh`.
+
+Then it sets up what its host needs in their place:
+
+1. One CI file, in the place its host reads, with one job that installs `nuc` and calls
+   `scripts/check-all.sh`. On a pull request it passes `--ci <target> <base> <head>`, the range
+   the runner hands to the scripts that read one. The toolchain of step 6 is set up as steps of
+   that job.
+2. The protection of `main` on its host, as
+   [Repository settings](CONTRIBUTING.md#repository-settings) lists it for GitHub: pull requests
+   only, merged as merge commits, that job required, and no force push. The project rewrites that
+   section for its host. No file of the core can enforce it.
+3. In `CONTRIBUTING.md`, the CI file in the Project Layout in place of the rows of the adapter,
+   and no link to a path it deleted, in `SECURITY.md` neither. The link and layout checks name
+   each one left behind; the prose is the reviewer's to read.
+
+The core stays as it is, and so does every gate but the protection of `main`: the hooks and the
+one job run them. The project needs no ADR of its own for the removal. This file names the
+adapter's paths without linking them, so its own links hold while the adapter goes.

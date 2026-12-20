@@ -45,29 +45,29 @@
 # reads the whole tree, not the lines a change adds, so that no line past column 100 stays to be
 # copied.
 # It reads the files git tracks and the new ones it does not ignore, so that a file is read before
-# it is added. The table scripts/fixtures/check-width.txt names the paths it leaves out, as they
-# are not the project's own, each with its reason; a line of the table that is no exclusion and no
-# case fails [width/table:form], and a missing table [width/table:absent].
+# it is added. The table scripts/host/github/fixtures/check-width.txt names the paths it
+# leaves out, as they are not the project's own, each with its reason; a line of the table that is
+# no exclusion and no case fails [width/table:form], and a missing table [width/table:absent].
 #
 # Pure bash + coreutils/git/awk. Usage:
-#     scripts/check-width.sh [--root <dir>]
+#     scripts/host/github/check-width.sh [--root <dir>]
 # The root defaults to this repository. Exit code 0 when the check passes, 1 otherwise, and 2 on
 # an argument it does not read or a root that is no directory.
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
-# shellcheck source-path=SCRIPTDIR source=lib/check.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/check.sh"
-# shellcheck source-path=SCRIPTDIR source=lib/root.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/check-width.sh [--root <dir>]"
+# shellcheck source-path=SCRIPTDIR source=../../lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/bash.sh"
+# shellcheck source-path=SCRIPTDIR source=../../lib/check.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/check.sh"
+# shellcheck source-path=SCRIPTDIR source=../../lib/root.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/root.sh"
+usage="scripts/host/github/check-width.sh [--root <dir>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
-TABLE="scripts/fixtures/check-width.txt"
+TABLE="scripts/host/github/fixtures/check-width.txt"
 
 if [[ ! -f "$ROOT/$TABLE" ]]; then
   echo "Width check FAILED:" >&2
@@ -201,7 +201,7 @@ if ((${#files[@]})); then
     [[ "$key" == shell && "$rel" == scripts/test-*.sh && "$text" == '# Inputs:'* ]] && continue
     body "$key" "$text"
     [[ "$BODY" == *[[:blank:]]* ]] || continue
-    add_error "$rel:$ln: $COLUMNS_OF columns — wrap it at 100 (scripts/check-width.sh); only a line that cannot break may pass [width/$key:wide]"
+    add_error "$rel:$ln: $COLUMNS_OF columns — wrap it at 100 (scripts/host/github/check-width.sh); only a line that cannot break may pass [width/$key:wide]"
   done < <(cd "$ROOT" && read_lines "${files[@]}")
 fi
 

@@ -26,8 +26,9 @@ title: "[Finding] "
 
 ## Measures
 
-<!-- The measures that show it, such as the times of scripts/check-all.sh, the review rounds and
-     tokens of the Measures lines, or the commits red alone; "none" where nothing measured it. -->
+<!-- The measures that show it, such as the times of scripts/check-all.sh, the review rounds
+     and repeats of the Measures lines, or the commits red alone; "none" where nothing measured
+     it. -->
 
 ## Proposal
 

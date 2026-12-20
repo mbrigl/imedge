@@ -8,7 +8,8 @@
 >
 > **Last design revision:** 2026-12-12, due after 50 changes. The revision that took the count
 > moves the date; the number is this project's to set; a sensor counts the changes outside
-> `docs/` since the commit that set the date and says when the next is due
+> `docs/` since the commit that set the date, leaves out those a closed spec covers, and says when
+> the next is due
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
 
 ## Context
@@ -39,6 +40,11 @@ revision of 2026-12-07 (`docs/plan/hub/spec.md` in the history).
 Outside the system, once built: monitored devices (SNMP and further protocols), PHP nodes of the
 same mesh during the mixed operation, the central MySQL database, rrdcached and rrdtool, Icinga 2
 and its API, Icinga Web 2, ClickHouse, and further clients of the REST interface, such as Grafana.
+
+The host crosses the boundary through its adapter alone: what the host reads and the scripts
+that call it, on GitHub `.github/` and `scripts/host/github/`. The core of the template, its
+scripts and their library, the git hooks, and the scripts of the skills, needs git and bash, and
+`nuc` for its hooks ([NUC-host-is-an-adapter](adr/NUC-host-is-an-adapter.md)).
 
 ## Building blocks
 
@@ -1767,7 +1773,8 @@ golden path and the test pattern an agent copies from are named here.
   SocketMode=0660
   Service=imedge-hub.service
   ```
-  `scripts/check-install.sh` runs it in a container of each distribution in the install job of CI.
+  `scripts/check-install.sh` runs it in a container of each distribution in CI, started by
+  `scripts/check-build.sh --install`.
 - **Releases** — [`packaging/release.sh`](../packaging/release.sh) builds the archives of a tag,
   and [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs it on the push of
   the tag and drafts the release on GitHub

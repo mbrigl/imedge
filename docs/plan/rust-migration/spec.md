@@ -68,7 +68,8 @@ database moves in step 2 was planned in `docs/plan/hub/spec.md`.
 
 ## Implementation decisions
 
-- The structure follows [ARC-hexagonal-ports-adapters](../../adr/ARC-hexagonal-ports-adapters.md)
+- The structure follows
+  [ARC-composition-roots-only-wire](../../adr/ARC-composition-roots-only-wire.md)
   and [ARC-roles-by-composition](../../adr/ARC-roles-by-composition.md).
 - The workspace has a domain crate, an application crate with use cases and port traits, one crate
   per adapter, and the composition root `imedge-node`.
@@ -83,7 +84,7 @@ database moves in step 2 was planned in `docs/plan/hub/spec.md`.
 - Icinga Web 2 is served by the compat RPC adapter of
   [API-icinga-via-compat-adapter](../../adr/API-icinga-via-compat-adapter.md).
 - Measurements follow
-  [DAT-metrics-stay-local-sensor-excepted](../../adr/DAT-metrics-stay-local-sensor-excepted.md);
+  [DAT-metrics-local-sensor-value-travels](../../adr/DAT-metrics-local-sensor-value-travels.md);
   inventory records and change streams follow
   [DAT-embedded-store-replaces-redis](../../adr/DAT-embedded-store-replaces-redis.md).
 - Peer links follow [SEC-mtls-node-identity-roles](../../adr/SEC-mtls-node-identity-roles.md),
@@ -94,7 +95,8 @@ database moves in step 2 was planned in `docs/plan/hub/spec.md`.
 - Dependencies follow [SEC-no-system-libraries](../../adr/SEC-no-system-libraries.md) and
   [OPS-crates-chosen-per-port](../../adr/OPS-crates-chosen-per-port.md).
 - The test environment runs inside the Dev Container as
-  [OPS-rust-devcontainer-image](../../adr/OPS-rust-devcontainer-image.md) decides, the PHP node
+  [OPS-devcontainer-carries-arm64-musl-headers](../../adr/OPS-devcontainer-carries-arm64-musl-headers.md)
+  decides, the PHP node
   of the baseline included.
 
 ## Testing decisions

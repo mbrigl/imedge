@@ -23,7 +23,10 @@
 #      are '/workspaces/${localWorkspaceFolderBasename}', the default of Dev Containers.
 #   nuc: devcontainer.json adds the Feature ghcr.io/hivevm/features/nuc, which installs the nuc the
 #      git hooks hand their work to (NUC-hooks-run-nuc §4); §3 holds its tag and its lock as any
-#      Feature's.
+#      Feature's. Where nuc.toml names a minimum X.Y.Z (NUC-hooks-run-nuc §3), the version the
+#      lock pins for the Feature, which names the release of nuc it installs, is an X.Y.Z no older
+#      than that minimum: a container rebuilt from a lock behind it installs a nuc every hook
+#      refuses. nuc.toml is read as scripts/check-hooks.sh reads it (scripts/lib/pin.sh).
 #   §6 Git settings: the postStartCommand of devcontainer.json runs 'git config core.hooksPath
 #      .githooks', 'git config merge.ff false', 'git config pull.ff only', and 'git config
 #      merge.adr-index.driver' with the driver's command as CONTRIBUTING.md writes it. The value is
@@ -51,6 +54,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 
 # shellcheck source-path=SCRIPTDIR source=lib/check.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/check.sh"
+
+# shellcheck source-path=SCRIPTDIR source=lib/pin.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/pin.sh"
 
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
@@ -116,7 +122,25 @@ top_level_value() {
     }'
 }
 
-features=()
+# locked_entry <lock> <feature id> — the text inside the braces of the Feature's entry in the lock,
+# its lines joined; nothing where the lock has no entry for it. The entry is the quoted id that a
+# colon and an opening brace follow, so the id named as a value, as in a 'dependsOn' list, is
+# skipped. An entry of the lock holds no object of its own, so its first closing brace ends it.
+locked_entry() {
+  uncommented "$1" | tr '\n' ' ' | awk -v key="\"$2\"" '{
+    rest = $0
+    while ((i = index(rest, key))) {
+      rest = substr(rest, i + length(key))
+      if (rest ~ /^[[:space:]]*:[[:space:]]*\{/) {
+        from = index(rest, "{"); to = index(rest, "}")
+        if (to > from) print substr(rest, from + 1, to - from - 1)
+        exit
+      }
+    }
+  }'
+}
+
+features=() locked=()
 if [[ ! -d "$ROOT/.devcontainer" ]]; then
   echo "Dev Container check passed: no .devcontainer/, so nothing binds (NUC-container-hides-host-daemon §1). [devcontainer/check:unbound]"
   exit 0
@@ -155,12 +179,27 @@ else
   fi
 
   # NUC-hooks-run-nuc §4: the nuc Feature, on any tag; §3 above holds the tag.
-  nuc_feature=0
+  nuc_id=""
   for id in "${features[@]}"; do
-    [[ "$id" == ghcr.io/hivevm/features/nuc || "$id" == ghcr.io/hivevm/features/nuc:* ]] && nuc_feature=1
+    [[ "$id" == ghcr.io/hivevm/features/nuc || "$id" == ghcr.io/hivevm/features/nuc:* ]] && nuc_id="$id"
   done
-  ((nuc_feature)) \
+  [[ -n "$nuc_id" ]] \
     || add_error "$CONFIG: adds no Feature 'ghcr.io/hivevm/features/nuc' — the git hooks hand their work to nuc, and a hook without it refuses (NUC-hooks-run-nuc §4) [devcontainer/nuc:absent]"
+
+  # NUC-hooks-run-nuc §3, §4: the version the lock pins for the nuc Feature names the release of
+  # nuc it installs, and is no older than the minimum of nuc.toml. Without a nuc.toml or a minimum
+  # X.Y.Z, scripts/check-hooks.sh fails and this rule says nothing; a lock without the entry fails
+  # §3 above.
+  minimum="$(nuc_minimum "$ROOT")"
+  if [[ -n "$nuc_id" && "$minimum" =~ $NUC_VERSION_RE ]] && _contains "$nuc_id" "${locked[@]}"; then
+    version="$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' \
+      <<< "$(locked_entry "$ROOT/$LOCK" "$nuc_id")")"
+    if [[ ! "$version" =~ $NUC_VERSION_RE ]]; then
+      add_error "$LOCK: its entry for '$nuc_id' names no version X.Y.Z — the version names the release of nuc the Feature installs, which the minimum of nuc.toml bounds; regenerate the lock (NUC-hooks-run-nuc §3, §4) [devcontainer/nuc:unversioned]"
+    elif version_older "$version" "$minimum"; then
+      add_error "$LOCK: pins the nuc Feature at $version, older than the minimum $minimum of nuc.toml — a container rebuilt from it installs a nuc every hook refuses; move the lock with the minimum (NUC-hooks-run-nuc §3, §4) [devcontainer/nuc:outdated]"
+    fi
+  fi
 
   # §6 Git settings: the text from the postStartCommand key to the next top-level key, its
   # whitespace collapsed.

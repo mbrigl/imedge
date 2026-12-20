@@ -219,6 +219,7 @@ while IFS= read -r line; do
           > "$d/docs/adr/$file.md" ;;
       mark) mkdir -p "$(dirname "$d/$id")"; mark "${s#mark "$id" }" > "$d/$id" ;;
       file) mkdir -p "$(dirname "$d/$id")"; echo "text" > "$d/$id" ;;
+      text) mkdir -p "$(dirname "$d/$id")"; arg="${s#text "$id" }"; printf '%s\n' "${arg// ⏎ /$'\n'}" > "$d/$id" ;;
       *) echo "fixture table: unknown step '$op'" >&2; exit 1 ;;
     esac
   done <<< "${tree//; /$'\n'}"
