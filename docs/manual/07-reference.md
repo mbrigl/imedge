@@ -1,6 +1,7 @@
 # 7. Reference
 
-[Manual](README.md) · previous: [Parallel operation](06-parallel-operation.md)
+[Manual](README.md) · previous: [Parallel operation](06-parallel-operation.md) · next:
+[An enterprise number](08-enterprise-number.md)
 
 Taken from the command line definitions (`crates/imedge-node/src/main.rs`,
 `crates/imedge-hub/src/main.rs`), the configuration structures and their defaults

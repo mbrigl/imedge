@@ -32,6 +32,8 @@ they stand in [`AGENTS.md`](../../AGENTS.md).
    an edge node and of the hub, the comparison, the switch, the rollback, and the acceptance.
 7. [Reference](07-reference.md): commands and options, configuration keys, files and permissions,
    ports.
+8. [An enterprise number for production releases](08-enterprise-number.md): for whoever builds the
+   releases; what the application at IANA asks for, the choice of the base, and its use.
 
 ## Which constellation
 
