@@ -29,6 +29,10 @@
 #                                              [build/mysql:default]
 #                                              (DAT-mysql-mode-ends-with-rest §1,
 #                                              ARC-php-schema-in-shared-crate §8)
+#  4c. cargo tree of each release build        no crate of the workspace is built with its feature
+#                                              testing, which holds the hooks for tests alone
+#                                              (docs/CONVENTIONS.md), each named on a line that
+#                                              ends in [build/testing:release]
 #   5. cargo clippy … -D warnings              lints, the maintainability sensors among them, and
 #                                              the calls clippy.toml disallows: a queue or a
 #                                              read without a bound, each named on a line that
@@ -76,7 +80,7 @@
 # tests of the SQLite adapter hold that.
 #
 # The static release step is the slowest of the script, and what it decides of Q-2 moves with the
-# dependencies: the gates of steps 3 to 4b decide most of it from the dependency graph in seconds.
+# dependencies: the gates of steps 3 to 4c decide most of it from the dependency graph in seconds.
 # Its check that no release binary offers node.wait moves with the code; a local run that skips the
 # step leaves that to CI. CI runs the step on every run, by CHECK_BUILD_CI. A run without it and
 # without --static-release, as scripts/check-all.sh makes it locally, builds the release binaries
@@ -395,6 +399,35 @@ hub_without_mysql() {
   echo "$HUB_CRATE without its feature mysql holds no MySQL client"
 }
 
+# no_test_hooks — fails when a release build, as static_release builds each, turns on the feature
+# testing of a crate of the workspace. It reads the features each crate is built with along the
+# normal and build dependencies, for every target; those of the dev-dependencies, which only tests
+# build, do not count.
+no_test_hooks() {
+  local binary tree err rc found=0 build crate
+  local -a builds=("$HUB_CRATE --features=mysql") args
+  for binary in "${RELEASE_BINARIES[@]}"; do builds+=("${binary%%:*}"); done
+  for build in "${builds[@]}"; do
+    read -ra args <<< "$build"
+    # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no features.
+    err="$(mktemp)"
+    tree="$(cargo tree --locked -p "${args[@]}" --target all -e normal,build --prefix none \
+      --format '{p}|{f}' 2> "$err")"; rc=$?
+    ((rc == 0)) || cat "$err" >&2
+    rm -f "$err"
+    ((rc == 0)) || return 1
+    while IFS= read -r crate; do
+      [[ -n "$crate" ]] || continue
+      echo "check-build: the release build of $build turns on the feature testing of $crate" \
+        "[build/testing:release]" >&2
+      found=1
+    done < <(sed -nE 's/^(imedge-[^ ]+) [^|]*\|([^ ]+,)?testing(,[^ ]+)?( \(\*\))?$/\1/p' \
+      <<< "$tree" | sort -u)
+  done
+  ((found == 0)) || return 1
+  echo "no release build turns on a feature testing"
+}
+
 # lints — clippy over the workspace with -D warnings. When it fails, a second run in short form,
 # which goes on past a crate that fails, names each call of a method clippy.toml disallows on a
 # line of its own that ends in a key: a write of async-snmp to a device
@@ -684,6 +717,7 @@ step "Only ring and libsqlite3-sys compile C code" only_ring_compiles_c
 step "SQLite bundled, without extensions" sqlite_bundled
 step "Composition crates apart" roles_apart
 step "The hub without its feature mysql holds no MySQL client" hub_without_mysql
+step "No release build with the hooks for tests" no_test_hooks
 step "Lints (clippy)" lints
 step "Build" cargo build --workspace --locked
 step "Tests" cargo_test --workspace

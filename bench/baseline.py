@@ -550,7 +550,8 @@ class Bench:
     def start_mariadb(self):
         data = os.path.join(self.work, "mariadb")
         subprocess.run(["mariadb-install-db", f"--datadir={data}", "--skip-test-db",
-                        "--auth-root-authentication-method=socket"], check=True,
+                        "--auth-root-authentication-method=socket",
+                        f"--auth-root-socket-user={getpass.getuser()}"], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.db_socket = os.path.join(self.work, "mysql.sock")
         self.processes.start(["mariadbd", "--no-defaults", f"--datadir={data}",
@@ -1531,7 +1532,8 @@ class HubBench:
         under `--hub-log-bin`, synchronised at each commit as the hub demands."""
         data = os.path.join(self.work, "mariadb")
         subprocess.run(["mariadb-install-db", f"--datadir={data}", "--skip-test-db",
-                        "--auth-root-authentication-method=socket"], check=True,
+                        "--auth-root-authentication-method=socket",
+                        f"--auth-root-socket-user={getpass.getuser()}"], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.db_socket = os.path.join(self.work, "mysql.sock")
         binary_log = ([f"--log-bin={os.path.join(data, 'binlog')}", "--sync-binlog=1"]

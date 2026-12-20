@@ -5,6 +5,7 @@ Verifies: Q-1
 """
 
 import contextlib
+import getpass
 import io
 import json
 import os
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -558,6 +560,28 @@ class Restart(unittest.TestCase):
         for after in ((900, 1030), (1000, 1000)):
             with self.assertRaises(RuntimeError):
                 FakeBench((1000, 1030), after).restart_node()
+
+
+class MariaDb(unittest.TestCase):
+    """The MariaDB of the PHP node and that of the Rust hub in MySQL mode. Both are installed
+    with the user of the process, whom their clients connect as, for their administrator.
+    Without the option the installation takes root where `USER` is not set."""
+
+    def test_both_servers_are_installed_for_the_user_their_clients_connect_as(self):
+        class Installed(Exception):
+            pass
+
+        for kind in (baseline.Bench, baseline.HubBench):
+            with self.subTest(kind.__name__):
+                bench = object.__new__(kind)
+                bench.work = "work"
+                with unittest.mock.patch.object(baseline.subprocess, "run",
+                                                side_effect=Installed) as run:
+                    with self.assertRaises(Installed):
+                        bench.start_mariadb()
+                command = run.call_args.args[0]
+                self.assertEqual(command[0], "mariadb-install-db")
+                self.assertIn(f"--auth-root-socket-user={getpass.getuser()}", command)
 
 
 class Workdir(unittest.TestCase):

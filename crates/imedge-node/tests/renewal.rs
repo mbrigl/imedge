@@ -24,7 +24,7 @@ use imedge_adapter_pki::tls::{TrustDomain, tls13_with};
 use imedge_adapter_pki::{NodeCredentials, certificates, crypto_provider};
 use imedge_app::peer::{Role, Roles, Strict};
 use imedge_link::v1::frame::Message;
-use imedge_link::v1::{CertificateRenewed, Hello, RenewCertificate, Welcome};
+use imedge_link::v1::{CertificateRenewed, Hello, ReadHealth, RenewCertificate, Welcome};
 use imedge_link::{ALPN, RENEWAL_KIND, codec, decode, encode};
 use imedge_node::config::Config;
 use tokio::net::{TcpListener, TcpStream, UnixDatagram};
@@ -333,6 +333,24 @@ async fn renewal(link: &mut Link, which: &str, node: &Node) -> RenewCertificate 
         Ok(other) => panic!("a renewal on {which}, not {other:?}"),
         Err(ended) => panic!(
             "a renewal on {which}, but {ended}; the node's log:\n{}",
+            node.log()
+        ),
+    }
+}
+
+/// Asks `node` over `link` for its health and expects the report as its next message, so that no
+/// request to renew came before it. The unit tests of `renew.rs` of `imedge-adapter-hub-link` hold
+/// without a link that the renewal starts none; a request that the program's wiring would start
+/// late may still come after the report.
+async fn answers_first(link: &mut Link, node: &Node) {
+    link.send(encode(Message::ReadHealth(ReadHealth { id: 7 })))
+        .await
+        .unwrap();
+    match next(link).await {
+        Ok(Message::HealthReport(report)) => assert_eq!(report.id, 7),
+        Ok(other) => panic!("the report of the health first, not {other:?}"),
+        Err(ended) => panic!(
+            "the report of the health, but {ended}; the node's log:\n{}",
             node.log()
         ),
     }
@@ -742,8 +760,7 @@ async fn a_node_whose_certificate_expired_renews_nothing_and_must_enroll_again()
         .welcome(&mut edge, "the link of the expired certificate")
         .await;
     assert!(hello.kinds.contains(&RENEWAL_KIND));
-    let sent = tokio::time::timeout(Duration::from_secs(3), link.next()).await;
-    assert!(sent.is_err(), "the node sends nothing: {sent:?}");
+    answers_first(&mut link, &edge).await;
     stop(edge);
     let log = log(&dir);
     assert_eq!(
@@ -817,8 +834,7 @@ async fn a_node_whose_hub_does_not_renew_warns_once_per_link() {
         .welcome_naming(&mut edge, "the first link", Vec::new())
         .await;
     edge.until_logged(warning, 1).await;
-    let sent = tokio::time::timeout(Duration::from_secs(2), next(&mut link)).await;
-    assert!(sent.is_err(), "the node sends nothing: {sent:?}");
+    answers_first(&mut link, &edge).await;
     drop(link);
     let (_link, _) = hub
         .welcome_naming(&mut edge, "the second link", Vec::new())
@@ -865,8 +881,7 @@ async fn a_refusal_for_good_ends_the_renewal_and_the_node_must_enroll_again() {
     let (mut link, _) = hub
         .welcome(&mut edge, "the link after the refusal for good")
         .await;
-    let sent = tokio::time::timeout(Duration::from_secs(2), next(&mut link)).await;
-    assert!(sent.is_err(), "the node asks no more: {sent:?}");
+    answers_first(&mut link, &edge).await;
     stop(edge);
     let log = log(&dir);
     assert_eq!(log.matches(for_good).count(), 1, "{log}");
