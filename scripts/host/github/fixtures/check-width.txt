@@ -17,7 +17,7 @@ exclude | vendor/** | the patched copy of async-snmp, upstream's code
 # The shell scripts and the TOML file of the template NUC, which the project carries as the
 # template ships them (CONTRIBUTING.md, the layout): a rewrap of their comments would conflict with
 # the take-up of a release. The list is the files of the kinds the check reads at the tag
-# refs/template/v0.14.0; a take-up that adds one adds its line here.
+# refs/template/v0.14.2; a take-up that adds one adds its line here.
 exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
 exclude | .agents/skills/work-tickets/claim.sh | the template's, carried unchanged
 exclude | nuc.toml | the template's, carried unchanged
@@ -72,6 +72,7 @@ exclude | scripts/test-check-traceability.sh | the template's, carried unchanged
 exclude | scripts/test-drop-merged-branch.sh | the template's, carried unchanged
 exclude | scripts/test-git-hooks.sh | the template's, carried unchanged
 exclude | scripts/test-normalize-remap.sh | the template's, carried unchanged
+exclude | scripts/test-normalize-tree.sh | the template's, carried unchanged
 exclude | scripts/test-ready-for-main.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-backlog.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-binding-adrs.sh | the template's, carried unchanged
