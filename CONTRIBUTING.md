@@ -418,6 +418,8 @@ The repository variable `IMEDGE_ROLES_OID_BASE` (Settings, Secrets and variables
 Variables) gives the base of the roles extension. Without it, the build takes the test base, and
 the draft is a pre-release whose notes say that it is not for production use. Keep the variable
 unchanged once releases are in use: every node and hub of an installation must share the base.
+How to get an enterprise number for it, and which base to choose, is
+[chapter 8 of the manual](docs/manual/08-enterprise-number.md).
 
 ## Repository settings
 
