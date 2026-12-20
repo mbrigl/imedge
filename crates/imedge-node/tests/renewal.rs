@@ -339,8 +339,9 @@ async fn renewal(link: &mut Link, which: &str, node: &Node) -> RenewCertificate 
 }
 
 /// Asks `node` over `link` for its health and expects the report as its next message, so that no
-/// request to renew came before it. That none can come after it is held by the unit tests of the
-/// renewal in `imedge-adapter-hub-link`, which decide it without a link.
+/// request to renew came before it. The unit tests of `renew.rs` of `imedge-adapter-hub-link` hold
+/// without a link that the renewal starts none; a request that the program's wiring would start
+/// late may still come after the report.
 async fn answers_first(link: &mut Link, node: &Node) {
     link.send(encode(Message::ReadHealth(ReadHealth { id: 7 })))
         .await

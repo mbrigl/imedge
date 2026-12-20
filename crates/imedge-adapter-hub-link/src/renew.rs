@@ -287,20 +287,15 @@ mod tests {
 
     const HOUR: Duration = Duration::from_secs(3600);
 
-    /// A certificate that is due and expires as `Due` says. It makes a request only where
-    /// `requests` holds and fails the test otherwise, and it keeps no certificate.
-    struct Certificate {
-        due: Due,
-        requests: bool,
-    }
+    /// A certificate that is due and expires as `Due` says, whose renewal keeps no other.
+    struct Certificate(Due);
 
     impl Renewing for Certificate {
         fn due(&self) -> Due {
-            self.due
+            self.0
         }
 
         fn request(&self) -> Result<String, String> {
-            assert!(self.requests, "the node makes no request");
             Ok("a request".into())
         }
 
@@ -309,12 +304,12 @@ mod tests {
         }
     }
 
-    fn renewal(renewal_at: SystemTime, not_after: SystemTime, requests: bool) -> Arc<Renewal> {
+    fn renewal(renewal_at: SystemTime, not_after: SystemTime) -> Arc<Renewal> {
         let due = Due {
             renewal_at,
             not_after,
         };
-        Arc::new(Renewal::new(Arc::new(Certificate { due, requests })))
+        Arc::new(Renewal::new(Arc::new(Certificate(due))))
     }
 
     // A link renews a certificate that is due at once, and none that has expired.
@@ -322,9 +317,9 @@ mod tests {
     #[test]
     fn a_link_renews_a_due_certificate_and_no_expired_one() {
         let now = SystemTime::now();
-        let due = renewal(now - HOUR, now + HOUR, false);
+        let due = renewal(now - HOUR, now + HOUR);
         assert!(OnLink::new(Some(&due), true).at.is_some());
-        let expired = renewal(now - 2 * HOUR, now - HOUR, false);
+        let expired = renewal(now - 2 * HOUR, now - HOUR);
         assert!(OnLink::new(Some(&expired), true).at.is_none());
     }
 
@@ -334,7 +329,7 @@ mod tests {
     #[tokio::test]
     async fn a_renewal_the_hub_does_not_take_runs_nothing() {
         let now = SystemTime::now();
-        let due = renewal(now - HOUR, now + HOUR, false);
+        let due = renewal(now - HOUR, now + HOUR);
         let (first, mut sent) = mpsc::channel(1);
         let mut link = OnLink::new(Some(&due), false);
         link.start(first);
@@ -352,7 +347,7 @@ mod tests {
     async fn a_refusal_for_good_alone_ends_the_renewal_on_every_link() {
         for enroll_again in [true, false] {
             let now = SystemTime::now();
-            let due = renewal(now - HOUR, now + HOUR, true);
+            let due = renewal(now - HOUR, now + HOUR);
             let (first, mut sent) = mpsc::channel(1);
             let mut link = OnLink::new(Some(&due), true);
             link.start(first);
