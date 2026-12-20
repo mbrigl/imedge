@@ -280,3 +280,100 @@ impl OnLink {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    /// A certificate that is due and expires as `Due` says. It makes a request only where
+    /// `requests` holds and fails the test otherwise, and it keeps no certificate.
+    struct Certificate {
+        due: Due,
+        requests: bool,
+    }
+
+    impl Renewing for Certificate {
+        fn due(&self) -> Due {
+            self.due
+        }
+
+        fn request(&self) -> Result<String, String> {
+            assert!(self.requests, "the node makes no request");
+            Ok("a request".into())
+        }
+
+        fn keep(&self, _: &str) -> Result<LinkTls, String> {
+            Err("no certificate to keep".into())
+        }
+    }
+
+    fn renewal(renewal_at: SystemTime, not_after: SystemTime, requests: bool) -> Arc<Renewal> {
+        let due = Due {
+            renewal_at,
+            not_after,
+        };
+        Arc::new(Renewal::new(Arc::new(Certificate { due, requests })))
+    }
+
+    // A link renews a certificate that is due at once, and none that has expired.
+    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+    #[test]
+    fn a_link_renews_a_due_certificate_and_no_expired_one() {
+        let now = SystemTime::now();
+        let due = renewal(now - HOUR, now + HOUR, false);
+        assert!(OnLink::new(Some(&due), true).at.is_some());
+        let expired = renewal(now - 2 * HOUR, now - HOUR, false);
+        assert!(OnLink::new(Some(&expired), true).at.is_none());
+    }
+
+    // Where the hub does not take the renewal, the renewal that is due runs nothing, makes no
+    // request, and is not due again on the link.
+    // Verifies: API-node-renews-over-hub-link
+    #[tokio::test]
+    async fn a_renewal_the_hub_does_not_take_runs_nothing() {
+        let now = SystemTime::now();
+        let due = renewal(now - HOUR, now + HOUR, false);
+        let (first, mut sent) = mpsc::channel(1);
+        let mut link = OnLink::new(Some(&due), false);
+        link.start(first);
+        assert!(link.running.is_none() && link.at.is_none());
+        assert!(
+            sent.recv().await.is_none(),
+            "nothing is sent, nor can be later"
+        );
+    }
+
+    // A refusal for good ends the renewal: neither the link nor the next one renews again. After
+    // another refusal both do.
+    // Verifies: API-node-renews-over-hub-link
+    #[tokio::test]
+    async fn a_refusal_for_good_alone_ends_the_renewal_on_every_link() {
+        for enroll_again in [true, false] {
+            let now = SystemTime::now();
+            let due = renewal(now - HOUR, now + HOUR, true);
+            let (first, mut sent) = mpsc::channel(1);
+            let mut link = OnLink::new(Some(&due), true);
+            link.start(first);
+            let mut running = link.running.take().expect("the renewal runs");
+            let request = tokio::select! {
+                ended = &mut running => panic!("ended without an answer: {ended:?}"),
+                request = sent.recv() => request,
+            };
+            let Some(Message::RenewCertificate(request)) = request else {
+                panic!("a request to renew, not {request:?}");
+            };
+            link.answered(CertificateRenewed {
+                id: request.id,
+                certificate: String::new(),
+                refused: "refused".into(),
+                enroll_again,
+            });
+            assert!(!link.ended(running.await));
+            assert_eq!(link.at.is_none(), enroll_again, "on the same link");
+            let next = OnLink::new(Some(&due), true);
+            assert_eq!(next.at.is_none(), enroll_again, "on the next link");
+        }
+    }
+}
