@@ -18,8 +18,11 @@ What it says of IANA was read on 2026-12-20 from the pages under [Sources](#sour
 
 1. **Look for a number you already have.** Search the
    [registry](https://www.iana.org/assignments/enterprise-numbers/) for the name of your
-   organisation, its former names, and its mail domain. Where there is one, IANA recommends asking
-   the contact named there for a sub-assignment instead of applying for another number.
+   organisation and its former names. The search finds a mail address only in full, so look for
+   your mail domain in the
+   [registry as text](https://www.iana.org/assignments/enterprise-numbers.txt), which writes an
+   address as `user&example.com`. Where there is a number, IANA recommends asking the contact
+   named there for a sub-assignment instead of applying for another one.
 2. **Decide who holds the number.** IANA assigns numbers to organisations and to persons. For
    releases that outlive one person's job, the organisation is the better holder.
 3. **Choose the contact.** The contact's name and mail address are published in the registry, and
@@ -43,7 +46,8 @@ of charge.
 | Contact | Country | yes |
 | Contact | Phone, fax | no |
 | Contact | Mail address | yes |
-| | Consent to the processing of the personal data | a checkbox |
+
+Who submits the form agrees to IANA's privacy policy and to the terms of service of its website.
 
 The registry shows the number, the organisation, the contact's name, and the contact's mail
 address.
@@ -52,7 +56,8 @@ address.
 
 1. Fill in the form, continue, check the entries, and submit.
 2. Answer the confirmation request that IANA sends to the contact's mail address.
-3. Wait for the number. IANA names seven days after that answer, where it needs nothing further.
+3. Wait for the number. IANA says it should come within seven days of that answer, where it needs
+   nothing further.
 4. Check the entry in the registry.
 
 ## Choose the base
@@ -84,13 +89,14 @@ since each reads the roles only under its own.
    The number is public, so it is a variable and no secret.
 2. Build new releases of the edge node and of the hub
    ([Releases of the edge node and the hub](../../CONTRIBUTING.md#releases-of-the-edge-node-and-the-hub)).
-   A release built before keeps the test base, a draft too.
+   A release built before keeps the test base, a draft too: do not publish such a draft for
+   production. Where a version has its tag already, raise the version for the new release.
 3. Check `VERSION` in each archive: `roles-oid-base` names the new base, without the note on the
    test base.
 
 A certificate issued by a build with another base carries its roles where the new build does not
-look for them. So treat a trial on the test base as a trial: set the production installation up
-anew with the new releases, and issue every certificate there.
+look for them. Nobody has tried yet to move an existing installation to another base. The safe way
+is a new installation with the new releases, which issues every certificate anew.
 
 ## Later changes
 
