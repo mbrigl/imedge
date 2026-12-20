@@ -46,6 +46,18 @@ fn program(name: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// The name of the user of the test process, by its user ID and not by the variable `USER`, which
+/// a shell of a container may lack.
+fn system_user() -> String {
+    let output = Command::new("id").arg("-un").output().unwrap();
+    assert!(
+        output.status.success(),
+        "id -un names no user for the test process: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
 /// The prefix of the directory of a server in the temporary directory.
 const DIR_PREFIX: &str = "imedge-mdb-";
 
@@ -166,6 +178,10 @@ impl MariaDb {
             .arg(format!("--datadir={}", data.display()))
             .arg(format!("--tmpdir={}", tmp.display()))
             .args(["--skip-test-db", "--auth-root-authentication-method=socket"])
+            // Without this option the installation reads the administrator from `USER`, and takes
+            // root where it is not set. Removing `USER` holds every test to the option.
+            .arg(format!("--auth-root-socket-user={}", system_user()))
+            .env_remove("USER")
             .output()
             .unwrap();
         assert!(
@@ -209,11 +225,15 @@ impl MariaDb {
             server,
         };
         let deadline = Instant::now() + STARTS_WITHIN;
-        while mariadb.try_sql(None, "SELECT 1").is_err() {
+        while let Err(error) = mariadb.try_sql(None, "SELECT 1") {
             if let Some(status) = mariadb.server.try_wait().unwrap() {
                 panic!("mariadbd exited with {status}: {}", mariadb.log());
             }
-            assert!(Instant::now() < deadline, "mariadbd did not start");
+            assert!(
+                Instant::now() < deadline,
+                "mariadbd answered no query within {STARTS_WITHIN:?}: {error}{}",
+                mariadb.log()
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
         Some(mariadb)
