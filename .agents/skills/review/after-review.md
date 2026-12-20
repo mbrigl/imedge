@@ -14,7 +14,7 @@ design to the human where it changes a decision
 
 How a fix is committed depends on the branch:
 
-- On a `feat/` branch and on a branch that integrates on one, a fix that corrects one commit is
+- On a `feat/` branch and on a `ticket/` branch that integrates on one, a fix of one commit is
   a fixup of it: `git commit --fixup=<commit>`, its body saying what the finding was. The rework
   folds it in by `git rebase --autosquash <base>`, instead of by hand. It does so at the latest
   when the `feat/` branch is rebuilt by topic

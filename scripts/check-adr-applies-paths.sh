@@ -34,8 +34,8 @@
 #
 # Pure bash + git + sed + awk. Usage:
 #     scripts/check-adr-applies-paths.sh [--root <dir>] [base [head]]
-# Without a base, the merge base of head with origin/main (else main) is used; CI passes the pull
-# request's base, and a base of zeros counts as none. Without a head, the change is the working
+# Without a base, the merge base of head with origin/main (else main) is used, in CI too, and
+# a base of zeros counts as none. Without a head, the change is the working
 # tree, untracked files included. With nothing to compare it says so and passes. Exit code 0 when
 # the check passes, 1 otherwise, and 2 on a base or head that does not resolve, an argument it does
 # not read, or a root that is no directory.

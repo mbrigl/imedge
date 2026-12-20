@@ -82,7 +82,7 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   code of ring needs a compiler for the target: `musl-gcc` (musl-tools) for x86_64, and
   `CC_aarch64_unknown_linux_musl=clang` for aarch64. No package carries the binaries:
   [Installing the node](#installing-the-node) puts them in place. CI builds both targets on every
-  run, with `scripts/check-build.sh --static-release`. A local run of the script, as
+  run, by `CHECK_BUILD_CI` of `scripts/check-build.sh`. A local run of the script, as
   `scripts/check-all.sh` makes it, builds them only when a `Cargo.toml`, `Cargo.lock`, a
   `build.rs`, a file under `.cargo/`, `rust-toolchain.toml`, or the script changed since they last
   passed in the same target directory; otherwise it names the step it skipped
@@ -1252,7 +1252,7 @@ each, in a BGP session, inside the Dev Container, with its credentials in
 
 ## Template
 
-- **Template release:** v0.13.3 — the release of [NUC](https://github.com/hivevm/nuc) this
+- **Template release:** v0.14.0 — the release of [NUC](https://github.com/hivevm/nuc) this
   repository carries; a project moves the line when it takes up a later one
   ([NUC-releases-are-semver-tags §5](docs/adr/NUC-releases-are-semver-tags.md)).
 

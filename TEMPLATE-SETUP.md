@@ -224,8 +224,8 @@ README. What can go, and how:
     lock comment of [`.gitignore`](.gitignore);
   - in `CONTRIBUTING.md`, the Dev Container section and the `.devcontainer/` row of the Project
     Layout, with the first two paragraphs of Git hooks, the first paragraph of Coding Agents, and
-    the Dev Container in the workflow rewritten for the host. The git hooks still need `nuc`
-    ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)), which every contributor then installs
+    the Dev Container in the workflow rewritten for the host. The git hooks still hand their work to
+    `nuc` ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)), which a contributor then installs
     from a release; in the README, Prerequisites and
     Getting Started; and the first bullet of Agent execution in [`SECURITY.md`](SECURITY.md).
 

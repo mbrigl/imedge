@@ -155,6 +155,8 @@ docs/adr-refs | fail | docs/adr-refs:inactive @ README.md:6 @ SEC:decision-1 | a
 docs/adr-refs | pass | - | an accepted ADR that cites a superseded one: the record keeps its text | adr SEC:decision-1 superseded:SEC:decision-2; adr SEC:decision-2 accepted; supersedes SEC:decision-2 SEC:decision-1; adr SEC:x-rule accepted; text docs/adr/SEC:x-rule.md See SEC:decision-1.
 docs/adr-refs | pass | - | a proposed ADR that cites a superseded one: the record keeps its text | adr SEC:decision-1 superseded:SEC:decision-2; adr SEC:decision-2 accepted; supersedes SEC:decision-2 SEC:decision-1; adr SEC:x-rule proposed; text docs/adr/SEC:x-rule.md See SEC:decision-1.
 docs/adr-refs | fail | docs/adr-refs:inactive @ docs/SPECIFICATION.md:1 @ SEC:decision-1 @ human | the specification that cites a superseded ADR: only a human lands the change | adr SEC:decision-1 superseded:SEC:decision-2; adr SEC:decision-2 accepted; supersedes SEC:decision-2 SEC:decision-1; text docs/SPECIFICATION.md See SEC:decision-1.
+docs/adr-refs | pass | - | a rejected ADR's citations are not read | adr SEC:x-rule rejected; text docs/adr/SEC:x-rule.md See SEC:y-rule.
+docs/adr-refs | pass | - | a superseded ADR's citations are not read | adr SEC:decision-1 superseded:SEC:decision-2; adr SEC:decision-2 accepted; supersedes SEC:decision-2 SEC:decision-1; text docs/adr/SEC:decision-1.md See SEC:y-rule.
 docs/adr-link-targets | fail | docs/adr-link-targets:other @ README.md @ [SEC:x-rule](docs/adr/SEC:decision-1.md) @ SEC:x-rule @ SEC:decision-1.md | a link that cites one ADR and points at another | adr SEC:decision-1 accepted; adr SEC:x-rule proposed; text README.md See [SEC:x-rule](docs/adr/SEC:decision-1.md).
 docs/adr-link-targets | pass | - | a link that cites an ADR and points at its file | adr SEC:x-rule proposed; text README.md See [SEC:x-rule §2](docs/adr/SEC:x-rule.md#decision).
 docs/adr-link-targets | pass | - | a link that cites an ADR and points outside docs/adr/ is no claim | adr SEC:x-rule proposed; text docs/notes/threat-model.md # Threat model; text README.md See [SEC:x-rule](docs/notes/threat-model.md).
@@ -213,10 +215,36 @@ docs/links | fail | docs/links:broken @ README.md @ missing.md | a relative link
 docs/links | fail | docs/links:anchor @ README.md @ AGENTS.md#3-rules @ 3-rules @ AGENTS.md | a link to an anchor no heading carries | text README.md See [the rules](AGENTS.md#3-rules).
 docs/links | pass | - | an anchor slugged the way GitHub does, closing hashes dropped | text AGENTS.md \n## Bar & Done ##; text README.md See [the bar](AGENTS.md#bar--done).
 docs/links | pass | - | a heading on a last line without a newline anchors | write AGENTS.md # Agent Guide\n\n## 1. Principles\n\nBe simple.\n\n## 2. Rules\n\nFollow them.\n\n## Last; text README.md See [the last section](AGENTS.md#last).
+docs/links | pass | - | a link in a fence is an illustration and is not resolved | text README.md ```\n[an example](no/such/file.md)\n```
+docs/links | pass | - | a link in a fence of tildes is not resolved | text README.md ~~~\n[an example](no/such/file.md)\n~~~
+docs/links | pass | - | a link in a fence inside a block quote is not resolved | text README.md > ```\n> [an example](no/such/file.md)\n> ```
+docs/links | pass | - | a link title is no part of the path | text README.md See [the guide](CONTRIBUTING.md "the guide") and [the rules](AGENTS.md 'the rules').
+docs/links | pass | - | a line anchor within the lines of the file | text README.md See [line 3](AGENTS.md#L3), [the last line](AGENTS.md#L9), and [lines 3 to 5](AGENTS.md#L3-L5).
+docs/links | pass | - | a line anchor at a last line without a newline | write AGENTS.md # Agent Guide\n\n## 1. Principles\n\nBe simple.\n\n## 2. Rules\n\nFollow them.; text README.md See [the last line](AGENTS.md#L9).
+docs/links | fail | docs/links:anchor @ AGENTS.md#L10 | a line anchor one past the last line of a file that ends in a newline | text README.md See [line 10](AGENTS.md#L10).
+docs/links | fail | docs/links:anchor @ AGENTS.md#L11 | a line anchor past the end of the file | text README.md See [line 11](AGENTS.md#L11).
+docs/links | fail | docs/links:anchor @ AGENTS.md#L3-L11 | a range of lines that ends past the end of the file | text README.md See [lines 3 to 11](AGENTS.md#L3-L11).
+docs/links | fail | docs/links:anchor @ AGENTS.md#L5-L3 | a range of lines that ends before it starts | text README.md See [lines 5 to 3](AGENTS.md#L5-L3).
+docs/links | pass | - | a superseded ADR's links describe a tree that does not exist and are not resolved | adr SEC:decision-1 superseded:SEC:decision-2; adr SEC:decision-2 accepted; supersedes SEC:decision-2 SEC:decision-1; text docs/adr/SEC:decision-1.md See [the old script](../../scripts/gone.sh).
+docs/links | pass | - | a rejected ADR's links are not resolved | adr SEC:x-rule rejected; text docs/adr/SEC:x-rule.md See [the old script](../../scripts/gone.sh).
 docs/section-refs | fail | docs/section-refs:unmatched | a section reference that names no section | text README.md Cited in [`AGENTS.md` §9](AGENTS.md#9-nowhere).
 docs/section-refs | pass | - | a reference in words to a section that exists | text scripts/lib/run.sh # Required by AGENTS.md, section 2.
 docs/section-refs | fail | docs/section-refs:unmatched @ .githooks/pre-commit:1 | a section reference in a git hook | text .githooks/pre-commit # See AGENTS.md §9.
 docs/section-refs | pass | - | the section sign in JSON is an ordinary character | text messages.json { "de": "Siehe §9 BGB" }; layout messages.json
+docs/section-refs | pass | - | a section cited as a link to its anchor | text README.md See [`AGENTS.md` §2](AGENTS.md#2-rules).
+docs/section-refs | fail | docs/section-refs:anchorless @ README.md:6 @ §2 @ #2-rules | a section cited as a link without an anchor | text README.md See [`AGENTS.md` §2](AGENTS.md).
+docs/section-refs | fail | docs/section-refs:anchor @ README.md:6 @ #1-principles @ #2-rules | a section cited as a link to the anchor of another section | text README.md See [`AGENTS.md` §2](AGENTS.md#1-principles).
+docs/section-refs | fail | docs/section-refs:unlinked @ README.md:6 @ §2 | a section cited outside a link | text README.md See §2 of the rules.
+docs/section-refs | pass | - | the section sign in a fence is no reference | text README.md ```\nSee §9.\n```
+docs/section-refs | pass | - | the section sign in a fence of tildes is no reference | text README.md ~~~\nSee §9.\n~~~
+docs/section-refs | pass | - | the section sign in a code span is no reference | text README.md The notation `§9` cites a section.
+docs/section-refs | pass | - | a rejected ADR's section references are not read | adr SEC:x-rule rejected; text docs/adr/SEC:x-rule.md See §9.
+docs/section-refs | pass | - | a superseded ADR's section references are not read | adr SEC:decision-1 superseded:SEC:decision-2; adr SEC:decision-2 accepted; supersedes SEC:decision-2 SEC:decision-1; text docs/adr/SEC:decision-1.md See §9.
+
+# The numbering of AGENTS.md runs 1..N. After a gap every later section is out of place too, so
+# the rule reports the first one only.
+docs/section-refs | fail | docs/section-refs:order @ 2 @ 3 | numbered sections that skip a number | write AGENTS.md # Agent Guide\n\n## 1. Principles\n\nBe simple.\n\n## 3. Rules\n\nFollow them.\n\n## 5. Last\n\nEnd.\n
+docs/section-refs | fail | !docs/section-refs:order @ 3 @ 5 | only the first section out of place is reported | write AGENTS.md # Agent Guide\n\n## 1. Principles\n\nBe simple.\n\n## 3. Rules\n\nFollow them.\n\n## 5. Last\n\nEnd.\n
 docs/adr-header | fail | docs/adr-header:field @ SEC:decision-1.md:3 | a header field that is no list item | adr SEC:decision-1 proposed; edit docs/adr/SEC:decision-1.md - **Status:** => **Status:** 🟡 proposed
 docs/adr-header | pass | - | a header field quoted in the body of an ADR | adr SEC:decision-1 proposed; text docs/adr/SEC:decision-1.md A later ADR names this one in its `**Supersedes:**` field.
 docs/check-lists | pass | - | a check only the local runner names, which the one job runs through it | text scripts/check-extra.sh echo extra; text scripts/check-all.sh run "Extra" scripts/check-extra.sh

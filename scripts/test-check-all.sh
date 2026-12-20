@@ -257,8 +257,6 @@ declare -A ranged=(
   [scripts/sensor-plain-rules.sh]="--require B0"
   [scripts/sensor-review-binding.sh]="B0 H0"
   [scripts/check-fixups.sh]="T0 B0 H0"
-  [scripts/check-adr-applies-paths.sh]="B0"
-  [scripts/check-build.sh]="--static-release --install"
 )
 d="$(repo ci)"
 out="$(bash "$d/scripts/check-all.sh" --ci T0 B0 H0 --verbose 2>&1)"; rc=$?
@@ -272,9 +270,8 @@ out="$(bash "$d/scripts/check-all.sh" --verbose 2>&1)"
 check "without --ci only the plain rules get an argument, --require" \
   test "$(grep '^ARGS ' <<< "$out")" = "ARGS scripts/sensor-plain-rules.sh: --require"
 out="$(bash "$d/scripts/check-all.sh" --ci "" "" "" --verbose 2>&1)"
-check "--ci with an empty target reads as without it, but for the build script's release and installation" \
-  test "$(grep '^ARGS ' <<< "$out" | LC_ALL=C sort)" \
-    = $'ARGS scripts/check-build.sh: --static-release --install\nARGS scripts/sensor-plain-rules.sh: --require'
+check "--ci with an empty target reads as without it" \
+  test "$(grep '^ARGS ' <<< "$out")" = "ARGS scripts/sensor-plain-rules.sh: --require"
 expect_exit "--ci without its three values exits 2" 2 "$d" --ci T0 B0
 expect "--ci with a base that names no commit runs everything" "$d" "${scripts[*]}" "" --ci T0 B0 H0 --verbose
 out="$(bash "$d/scripts/check-all.sh" --ci T0 B0 H0 2>&1)"

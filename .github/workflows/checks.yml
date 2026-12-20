@@ -1,8 +1,8 @@
 name: Checks
 
-# Enforces the repository's rules as CI, in one job that calls scripts/check-all.sh, the same
-# runner the git hooks run locally (NUC-host-is-an-adapter §4). The runner holds the one list of
-# checks, sensors, and self-tests; the rule github/check-lists of
+# Enforces the repository's rules as CI, in one job that calls scripts/check-all.sh, the runner
+# whose list the git hooks run locally by 'nuc gate' (NUC-host-is-an-adapter §4). The
+# runner holds the one list of checks, sensors, and self-tests; the rule github/check-lists of
 # scripts/host/github/check-github.sh holds that each job of a workflow calls it and runs no script
 # itself, and that the required checks named in CONTRIBUTING.md name this job. On a pull request
 # that changes a path under scripts/, .agents/skills/, or .githooks/, and on main, the runner
@@ -12,8 +12,8 @@ name: Checks
 # and which ADR it holds.
 #
 # The job sets up the Rust toolchain that rust-toolchain.toml pins, cargo-deny
-# (OPS-cargo-tests-name-all-failures), and the packages the tests of the workspace need. With
-# --ci, the runner has scripts/check-build.sh build the static release binaries and install them
+# (OPS-cargo-tests-name-all-failures), and the packages the tests of the workspace need. By
+# CHECK_BUILD_CI, scripts/check-build.sh builds the static release binaries and installs them
 # in throwaway containers of each distribution, with the docker of the runner image. ShellCheck
 # ships preinstalled on that image. The git hooks hand their work to nuc, and the runner runs the
 # self-test of the hooks, so the job installs nuc first by the Action of hivevm/nuc-tools, which
@@ -189,6 +189,7 @@ jobs:
       - name: Run the checks, the sensors, and the self-tests
         run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
         env:
+          CHECK_BUILD_CI: 1
           INTO: ${{ github.base_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

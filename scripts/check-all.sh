@@ -32,8 +32,9 @@
 # tree against the merge base with origin/main, else main, untracked files included. A path in
 # that line is a file, or with a trailing '/' a directory. A self-test without the line or naming
 # a path that does not exist runs, and so does everything on main or without such a merge base.
-# The checks, the sensors, and a project's build, test, and lint always run. The hooks run this
-# mode before a push and on the conclusion of a conflicted merge. CI runs every self-test of a
+# The checks, the sensors, and a project's build, test, and lint always run. Where nuc is
+# installed, the hooks run this list in this mode, by 'nuc gate --changed', before a push and on the
+# conclusion of a conflicted merge (NUC-checks-are-bash §3). CI runs every self-test of a
 # pull request that changes a path under scripts/, .agents/skills/, or .githooks/, and on main, so
 # a change of a script is still decided before it reaches main; any other pull request runs a
 # self-test by its inputs, as this mode does.
@@ -91,10 +92,6 @@ done
 # target, which the sensors read as their head. Without the option, or with an empty target, as on
 # a push or the weekly run, each reads as it does locally.
 range_base=() range_review=() range_fixups=()
-# With --ci, on a push and the weekly run too, the build script builds the static release binaries
-# on every run and installs them in a container of each distribution, which a local run leaves out.
-build_args=()
-((${#ci[@]})) && build_args=(--static-release --install)
 if [[ -n "${ci[0]:-}" ]]; then
   range_base=("${ci[1]}") range_review=("${ci[1]}" "${ci[2]}") range_fixups=("${ci[@]}")
 fi
@@ -307,6 +304,8 @@ flush() {
   done
 }
 
+# The hooks pre-commit and pre-merge-commit run the documentation check by its label, by 'nuc gate
+# --only "Documentation consistency"', so the label stays as it is.
 run "Documentation self-test" scripts/test-check-docs.sh
 run "Documentation consistency" scripts/check-docs.sh
 run "Budget check self-test" scripts/test-check-budget.sh
@@ -334,7 +333,7 @@ run "Host values" scripts/check-host-values.sh
 run "Cited commits self-test" scripts/test-check-cited-commits.sh
 run "Cited commits" scripts/check-cited-commits.sh
 run "ADR Applies to paths self-test" scripts/test-check-adr-applies-paths.sh
-run "ADR Applies to paths" scripts/check-adr-applies-paths.sh "${range_base[@]}"
+run "ADR Applies to paths" scripts/check-adr-applies-paths.sh
 run "Traceability self-test" scripts/test-check-traceability.sh
 run "Traceability" scripts/check-traceability.sh
 run "Dev Container self-test" scripts/test-check-devcontainer.sh
@@ -392,7 +391,7 @@ run "Release self-test" scripts/test-release.sh
 # On instruction: scripts/bench-baseline.sh
 run "Benchmark self-test" scripts/test-bench-baseline.sh
 run "Walks self-test" scripts/test-walks.sh
-run "Build, test, and lint" scripts/check-build.sh "${build_args[@]}"
+run "Build, test, and lint" scripts/check-build.sh
 run "Shell lint self-test" scripts/test-check-shell.sh
 run "Shell lint" scripts/check-shell.sh
 # The adapter of each host (NUC-host-is-an-adapter §3): every self-test, check, and sensor of a

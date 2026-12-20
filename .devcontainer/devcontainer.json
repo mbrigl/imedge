@@ -76,9 +76,9 @@
     // credential helper. A push and every gh action wait for a human instruction
     // (NUC-main-only-via-pr §2).
     "ghcr.io/devcontainers/features/github-cli:1": {},
-    // nuc — the binary the git hooks under .githooks/ hand their work to; a hook without it
-    // refuses (NUC-hooks-run-nuc §4, §5). The Feature verifies the binary against the checksums
-    // of its release.
+    // nuc — the binary the git hooks under .githooks/ hand their work to; without it
+    // they run no check and only guard main (NUC-hooks-run-nuc §4, §7). The Feature verifies the
+    // binary against the checksums of its release.
     "ghcr.io/hivevm/features/nuc:0": {}
   },
 

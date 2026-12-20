@@ -63,7 +63,10 @@ own text uncounted.
 - **Counting only `SKILL.md`.** A skill's other files, such as the catalogue of `propose-adr`, are
   read on demand too. Leaving them out invites moving text there.
 - **Counting tokens instead of words.** Tokens depend on the model's tokenizer, which the
-  template does not fix. Words are counted by `wc` alike everywhere.
+  template does not fix. A word is the same bytes everywhere, as `scripts/check-budget.sh` defines
+  it.
+- **Counting words by `wc -w`.** Its count moves with the locale, the version of coreutils, and the
+  implementation. One text then passed in the Dev Container and failed in CI.
 - **Counting a derived project's own ADRs.** An accepted project ADR never changes but by a
   successor. A ratchet there would only ask a baseline line of each new ADR.
 - **Two ADRs, one for the ratchet and one for intent in prose.** Both serve one end, a short rule

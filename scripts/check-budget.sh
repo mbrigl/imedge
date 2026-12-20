@@ -9,13 +9,18 @@
 # '<count> <item>', the item named by its path: 'AGENTS.md', '.agents/skills/<name>/', or
 # 'docs/adr/NUC-<slug>.md'. The cases stand in scripts/fixtures/check-budget.txt.
 #
+# A word is a run of bytes between ASCII white space: blank, tab, newline, vertical tab, form feed,
+# and carriage return. The check counts by bytes itself, since 'wc -w' moves with the locale, the
+# version of coreutils, and the implementation: each byte of a word becomes a 'w', so that no tool
+# reads a character, and each line that holds one is a word.
+#
 # A count that differs from its line fails either way: a rise waits for the human, and a cut is
 # recorded in the change that makes it. The template, where TEMPLATE-SETUP.md exists, also fails
 # an item without a line and a line that names no item. A derived project only compares the items
 # it has with their lines: its own skills are no item of the template, and its setup removes some
 # that are.
 #
-# Pure bash + coreutils. Usage:
+# Pure bash + coreutils/grep/sed/awk. Usage:
 #     scripts/check-budget.sh [--root <dir>]
 # The root defaults to this repository; scripts/test-check-budget.sh passes fixtures.
 # Exit code 0 when the check passes, 1 otherwise, and 2 on an argument it does not read.
@@ -42,12 +47,13 @@ template=; [[ -f "$ROOT/TEMPLATE-SETUP.md" ]] && template=1
 
 # words <item> — the count of words of one item, as the header says.
 words() {
+  local -x LC_ALL=C
   case "$1" in
-    */) find "$ROOT/$1" -type f -name '*.md' -print0 | LC_ALL=C sort -z | xargs -0 -r cat ;;
+    */) find "$ROOT/$1" -type f -name '*.md' -print0 | sort -z | xargs -0 -r cat ;;
     docs/adr/*) { adr_section Decision < "$ROOT/$1"; adr_section Enforcement < "$ROOT/$1"; } \
-      | grep -vE '^## (Decision|Enforcement)$' ;;
+      | sed -e '/^## Decision$/d' -e '/^## Enforcement$/d' ;;
     *) cat "$ROOT/$1" ;;
-  esac | wc -w | tr -d ' '
+  esac | tr '\t\v\f\r ' '[\n*]' | tr -c '\n' w | grep -c w
 }
 
 # The items this tree has. Only an item compared with its line, or one the template lacks a line

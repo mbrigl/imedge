@@ -67,6 +67,9 @@ through merged pull requests.
    - Until the `feat/` branch merges into `main`, the human may rework and push all of it again.
 6. **Hooks.** The git hooks under `.githooks/` must enforce each rule of this ADR that a file
    decides.
+   - Where `nuc` is not installed, they must enforce only the rules on `main` that
+     [NUC-hooks-run-nuc §7](NUC-hooks-run-nuc.md) names. The checks and the review of the pull
+     request hold the rest.
    - An agent must not bypass a hook: no `--no-verify`, no git without the hooks, no hand-moved
      `origin/main`, and no hand-written record of a green tree.
    - Where the harness ADR grants the push of a claim, that push may skip the pre-push hook.

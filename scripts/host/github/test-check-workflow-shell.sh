@@ -2,12 +2,14 @@
 #
 # Self-test of scripts/host/github/check-workflow-shell.sh.
 #
-# Each case of scripts/host/github/fixtures/check-workflow-shell.txt, which says its format,
-# builds a throwaway git repository, writes the files of its tree, runs the check against it, and
-# asserts the exit code and, for a failing case, the line that names the finding.
+# Each case of scripts/host/github/fixtures/check-workflow-shell.txt, which says its format, builds
+# a throwaway git repository, writes the files of its tree, runs the check against it, and asserts
+# the exit code and, for a failing case, the line that names the finding. One more case reads the
+# repository's own checks.yml: the step that calls the check runner sets CHECK_BUILD_CI, without
+# which CI would install in no distribution and stay green.
 #
 # Verifies: NUC-checks-are-bash
-# Inputs: scripts/host/github/ scripts/lib/
+# Inputs: scripts/host/github/ scripts/lib/ .github/workflows/checks.yml
 #
 # Usage:
 #     scripts/host/github/test-check-workflow-shell.sh
@@ -51,5 +53,20 @@ done
 
 out="$(bash "$CHECK" --unknown 2>&1)"; rc=$?
 check "an argument the check does not read exits 2" test "$rc" -eq 2
+
+# sets_build_ci <workflow> — whether the step that calls the check runner sets CHECK_BUILD_CI to a
+# value that is not empty.
+# shellcheck disable=SC2317,SC2329 # run by check
+sets_build_ci() {
+  awk '/^      - / { runner = 0 }
+    /^ +run: bash scripts\/check-all\.sh/ { runner = 1 }
+    runner && /^          CHECK_BUILD_CI: [^ "\047#]/ { found = 1 }
+    END { exit !found }' "$1"
+}
+workflow="$ROOT/.github/workflows/checks.yml"
+check "the step that calls the check runner sets CHECK_BUILD_CI" sets_build_ci "$workflow"
+grep -v CHECK_BUILD_CI: "$workflow" > "$work/without.yml"
+sets_build_ci "$work/without.yml"; rc=$?
+check "a workflow without CHECK_BUILD_CI is seen" test "$rc" -eq 1
 
 summary "Workflow shell self-test"

@@ -77,27 +77,30 @@
 #
 # The static release step is the slowest of the script, and what it decides of Q-2 moves with the
 # dependencies: the gates of steps 3 to 4b decide most of it from the dependency graph in seconds.
-# Its check that no release binary offers node.wait moves with the code; a local run that skips
-# the step leaves that to CI. CI runs the step on every run, with --static-release. A run without
-# the option, as scripts/check-all.sh makes it, builds the release binaries only when what they
-# depend on differs from what it was at the step's last pass in the same target directory: a
-# Cargo.toml, Cargo.lock, a build.rs, a file under .cargo/, rust-toolchain.toml, what of this
-# script the step runs, or the variables of the build in the environment. What of this script the
-# step runs is its functions and the settings they read, whose names RELEASE_FUNCTIONS and
-# RELEASE_SETTINGS list by hand: a function or a setting the step comes to read joins its list.
-# The variables of the build are every exported variable whose name RELEASE_ENVIRONMENT matches,
-# the exports of this script and those the run inherits alike, such as RUSTFLAGS,
-# CFLAGS_<target>, or the TARGET_ and HOST_ forms cc reads, such as TARGET_CFLAGS; a variable no
-# build reads, such as RUST_BACKTRACE or HOSTNAME, is left out. Their names are sorted bytewise
-# (LC_ALL=C), so that a run under another locale finds the same digest. An edit elsewhere in this
-# script, a comment included, keeps the stamp. A stamp in the target directory holds the digest of
-# those files, which git tracks or would track, of those definitions, and of those variables, at
-# that pass. A run that skips the step says so on a line that ends in [build/release:skipped]. A
-# root that is no git repository has no such list, and its run builds every time.
+# Its check that no release binary offers node.wait moves with the code; a local run that skips the
+# step leaves that to CI. CI runs the step on every run, by CHECK_BUILD_CI. A run without it and
+# without --static-release, as scripts/check-all.sh makes it locally, builds the release binaries
+# only when what they depend on differs from what it was at the step's last pass in the same target
+# directory: a Cargo.toml, Cargo.lock, a build.rs, a file under .cargo/, rust-toolchain.toml, what
+# of this script the step runs, or the variables of the build in the environment. What of this
+# script the step runs is its functions and the settings they read, whose names RELEASE_FUNCTIONS
+# and RELEASE_SETTINGS list by hand: a function or a setting the step comes to read joins its list.
+# The variables of the build are every exported variable whose name RELEASE_ENVIRONMENT matches, the
+# exports of this script and those the run inherits alike, such as RUSTFLAGS, CFLAGS_<target>, or
+# the TARGET_ and HOST_ forms cc reads, such as TARGET_CFLAGS; a variable no build reads, such as
+# RUST_BACKTRACE or HOSTNAME, is left out. Their names are sorted bytewise (LC_ALL=C), so that a run
+# under another locale finds the same digest. An edit elsewhere in this script, a comment included,
+# keeps the stamp. A stamp in the target directory holds the digest of those files, which git tracks
+# or would track, of those definitions, and of those variables, at that pass. A run that skips the
+# step says so on a line that ends in [build/release:skipped]. A root that is no git repository has
+# no such list, and its run builds every time.
 #
-# With --install, as scripts/check-all.sh --ci runs it, a last step installs the x86_64 release
-# binaries with scripts/check-install.sh in a container of each image of INSTALL_IMAGES, the hub
-# built with its feature mysql among them. It needs docker, which the Dev Container has not.
+# With --install, a last step installs the x86_64 release binaries with scripts/check-install.sh in
+# a container of each image of INSTALL_IMAGES, the hub built with its feature mysql among them. It
+# needs docker, which the Dev Container has not.
+# CHECK_BUILD_CI, set to a value that is not empty, turns --static-release and --install on: the
+# workflow of CI sets it, which the self-test of the workflows' shell check holds. A 'run' line of
+# scripts/check-all.sh cannot pass the options, since 'nuc gate' reads plain words alone there.
 #
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
@@ -122,6 +125,7 @@ set -- "${ARGS[@]}"
 always_release=0 install=0
 [[ "${1:-}" == --static-release ]] && { always_release=1; shift; }
 [[ "${1:-}" == --install ]] && { install=1; shift; }
+[[ -n "${CHECK_BUILD_CI:-}" ]] && always_release=1 install=1
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)

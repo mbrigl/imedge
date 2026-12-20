@@ -1,4 +1,4 @@
-# NUC-hooks-run-nuc: The git hooks are the reference shims of `nuc`, pinned by their blobs, and refuse without the `nuc` that `nuc.toml` names
+# NUC-hooks-run-nuc: The git hooks are the reference shims of `nuc`, pinned by their blobs, that hand each hook to `nuc` where it is installed and only warn and guard `main` where it is not
 
 - **Status:** 🟢 accepted
 - **Date:** 2026-11-17
@@ -27,23 +27,36 @@ wording, the self-test of the normalize skill expects the hooks' citations to fo
 the compiled messages of `nuc` cannot, and the check of the Dev Container asks for `.githooks` as
 the hooks path. These files change with the hooks, so the switch happens in the template.
 
-Three more forces bound the answer. A hook that passes when it cannot decide is a gate nobody has.
-A shim edited by hand, or left behind a `nuc` release, decides something no release of `nuc`
-tested. A test that holds a message's wording breaks on every rewording and on every map of a
-normalization, while a key stays.
+A clone is also worked on where nobody can install `nuc`: a web editor, a locked-down machine,
+a contributor who clones once to fix a typo, or the cloud sandbox of a hosted agent. Kiro's web
+agent, for one, reads `AGENTS.md` as its steering and works a clone in a sandbox of its own, set
+up from the project's settings. Where that setup enables the hooks but installs no `nuc`, every
+hook refuses. A hook that refuses
+there leaves git unusable, and the contributor learns to bypass every hook, the guard of
+`main` included. The checks already run in CI on every pull request
+([NUC-host-is-an-adapter §4](NUC-host-is-an-adapter.md)), so there the local gate adds speed, not
+the last word. `main` is the exception: the template ships no setting of the host that protects
+it, so a commit on `main` or a push to it without the hook reaches every clone.
+
+Three more forces bound the answer. A hook that passes silently when it cannot decide is a gate
+nobody knows is missing. A shim edited by hand, or left behind a `nuc` release, decides
+something no release of `nuc` tested. A test that holds a message's wording breaks on every
+rewording and on every map of a normalization, while a key stays.
 
 ## Decision
 
-We will make the template's git hooks the reference shims of `nuc`, pinned by their blobs, and have
-each hook refuse where `nuc` is missing or older than `nuc.toml` names.
+We will make the git hooks pinned shims of `nuc` that hand each hook to `nuc` where installed and
+guard only `main` where it is absent.
 
 1. **Shims.** Each of the five hooks under `.githooks/`, `pre-commit`, `pre-merge-commit`,
    `pre-push`, `reference-transaction`, and `merge-adr-index`, is the file of the same name under
-   `shims/` of a release of `hivevm/nuc-tools` that ends every refusal of a hook in a key, those of
-   `nuc.toml` included, unchanged. A hook itself must need no more than a POSIX sh, git, and `nuc`
-   on the `PATH`; the checks it runs need what [NUC-checks-are-bash §1](NUC-checks-are-bash.md)
-   names. It hands its work to `nuc hook <name>`, which refuses and passes as the table of the git
-   hooks in `CONTRIBUTING.md` says, and runs the checks as
+   `shims/` of a release of `hivevm/nuc-tools`, unchanged. That release ends every refusal and
+   every warning of a hook in a key, those of `nuc.toml` included. Its shims act without `nuc` as
+   clause 7 says. A hook itself must need no more than a POSIX sh and git, and, where it hands
+   off, `nuc` on the `PATH`. The checks it runs need what
+   [NUC-checks-are-bash §1](NUC-checks-are-bash.md) names. Where `nuc` is installed, a hook hands
+   its work to `nuc hook <name>`. `nuc` refuses and passes as the table of the git hooks in
+   `CONTRIBUTING.md` says. The hook runs the checks as
    [NUC-checks-are-bash §6](NUC-checks-are-bash.md) decides.
 2. **Pin.** A blob list beside the hooks names each of the five hooks' blobs and the release of
    `nuc-tools` it comes from. A check fails where one of the listed hooks differs from its blob. A
@@ -56,17 +69,22 @@ each hook refuse where `nuc` is missing or older than `nuc.toml` names.
    [NUC-container-hides-host-daemon §3](NUC-container-hides-host-daemon.md) says. Each job of CI
    that runs a hook installs `nuc` before it, from a release, verified against the checksums of
    that release.
-5. **Refusal.** A hook without `nuc`, with a `nuc` older than the minimum, or with an answer of
-   `nuc` it does not know, must refuse and end its message in its key. No hook falls back to bash.
-6. **Self-test.** `scripts/test-git-hooks.sh` must assert each refusal by its exit code and its key,
-   never by its wording, with a released `nuc` no older than the `minimum` of `nuc.toml` on the
-   `PATH`.
+5. **Refusal.** A hook must refuse with a `nuc` older than the minimum. It must refuse on an answer
+   of `nuc` it does not know. Each refusal must end its message in its key.
+6. **Self-test.** `scripts/test-git-hooks.sh` must assert each refusal and each warning by its exit
+   code and its key, never by its wording.
+   - It must run with a released `nuc` no older than the `minimum` of `nuc.toml` on the `PATH`.
+   - It must run each row of the column of clause 7 with no `nuc` on the `PATH`.
+7. **Absence.** Where `nuc` is not on the `PATH`, a hook must keep git usable and must still
+   refuse a commit, a merge, or a push on `main`. It must pass the rest. CI then runs the checks on
+   the pull request. No hook may run a check or fall back to bash. The column *Without `nuc`* of
+   the table of the git hooks in `CONTRIBUTING.md` holds the cases, and which pass warns.
+   `scripts/test-git-hooks.sh` asserts each by its exit code and its key `[shim/<hook>:<reason>]`.
 
 **Out of scope:**
 
-- the checks and sensors, which stay bash scripts under
-  [NUC-checks-are-bash](NUC-checks-are-bash.md), and the rules of `nuc check` that would replace
-  them;
+- the checks and sensors, which are bash scripts, and which of them `nuc gate` may run as a port of
+  its own ([NUC-checks-are-bash §3](NUC-checks-are-bash.md));
 - an update of `nuc` by `nuc` itself;
 - how `nuc-tools` builds, tests, and releases `nuc` and its shims;
 - hooks a project adds of its own.
@@ -96,6 +114,17 @@ A project may choose:
 - **Move every check to `nuc` at once.** It removes more bash, but the checks behind `nuc check`
   are a larger change with its own parity to prove. The hooks go first, and the checks follow in
   a change of their own.
+- **Refuse every hook without `nuc`.** The first form of this ADR. git is unusable wherever `nuc`
+  cannot be installed, and a contributor learns `--no-verify`, which drops the guard of `main`
+  too.
+- **Pass without `nuc` only where a clone opts in.** It keeps the gate strict in a Dev Container
+  whose `nuc` is missing by accident. The contributor who needs the pass most, the one who clones
+  once, meets a refusal first. The human chose the warning by default.
+- **Pass everything without `nuc`, and leave `main` to a setting of the host.** The template ships
+  no setting of the host, and a project without one would leave `main` unguarded.
+- **Guard the rules of `feat/` branches without `nuc` too.** Each rule guarded in sh is a second
+  implementation of a rule of `nuc`. A `feat/` branch is rebuilt and reviewed before it reaches
+  `main`, so only `main` gets the second one.
 - **Fall back to the bash hooks where `nuc` is missing.** Two implementations decide one gate, and
   the fallback keeps every cost the switch removes. A contributor without `nuc` never learns that
   the hooks run on an old copy.
@@ -113,6 +142,9 @@ A project may choose:
   <https://github.com/hivevm/nuc-tools>: the shims, their answers, and their keys.
 - Dev Container Features — <https://containers.dev/features>: a Feature installs a tool at build
   time, locked by its digest.
+- Kiro, *Steering* — <https://kiro.dev/docs/steering/>, and *Autonomous agent sandbox* —
+  <https://kiro.dev/docs/autonomous-agent/sandbox>: a hosted agent that reads `AGENTS.md` and
+  works a clone in a sandbox of its own.
 
 ## Consequences
 
@@ -122,24 +154,30 @@ A project may choose:
   still installs a current bash.
 - Positive: the self-test of the hooks asserts keys, so rewording a message breaks no test, and a
   normalization's map runs over the tree.
-- Negative: a contributor installs `nuc` before the first commit; outside the Dev Container, by
-  hand.
+- Positive: a contributor without `nuc` commits, merges, and pushes branches, warned each time,
+  and CI runs the checks on the pull request.
+- Negative: without `nuc`, a red tree reaches the remote on a branch. The rules of `feat/` branches
+  and the guard of the local `main` against a commit `origin/main` lacks go unenforced. The latter
+  goes silently: `reference-transaction` passes without a warning, since git runs it on every
+  update of a ref. The checks and the review of the pull request catch what would reach `main`.
+- Negative: the guard of `main` without `nuc` decides in sh what the rules `hook/commit-on-main`,
+  `hook/merge-on-main`, and `hook/push-to-main` of `nuc` decide, a second implementation of three
+  rules.
 - Negative: every project's local gate depends on a release of `nuc-tools`. The checksums of the
   release and the lock of the Feature bound what reaches it.
 - Negative: a change to the shims themselves still reaches a project only by a template release.
 - Negative: the shims cite clauses of `NUC-` ADRs, and those citations follow a release of
   `nuc-tools`, not a normalization: the checks and the map script skip the pinned files. A
   release that moves such a clause leaves the citation stale until the next shims.
-- Follow-ups: the correction in place of clause 3 of NUC-checks-are-bash, its scope, and its
-  latitude, which lands with the switch of the hooks; the checks behind `nuc check`; an update of
-  `nuc` by itself.
+- Follow-ups: an update of `nuc` by itself.
 
 ## Enforcement
 
 - `scripts/test-git-hooks.sh` runs every row of the table of the git hooks on fixture repositories
-  with the hooks under `.githooks/`. It asserts each refusal by its exit code and its key, among
-  them a hook without `nuc` and one with a `nuc` older than the minimum (clauses 1, 5, and 6). It
-  cites this ADR.
+  with the hooks under `.githooks/`. It asserts each refusal by its exit code and its key. Among
+  them is a hook with a `nuc` older than the minimum (clauses 1, 5, and 6). With no `nuc` on the
+  `PATH`, it runs every row of the column *Without `nuc`*. It asserts each refusal and each warning
+  there by exit code and key (clause 7). It cites this ADR.
 - A check of the hooks' blobs against the blob list fails where a listed hook is not the shim it
   names (clause 2), and where `nuc.toml` names a `minimum` below the release of the shims or lacks
   a `hook/` rule of that release (clause 3). A self-test with a fixture for each cites this ADR.
@@ -148,5 +186,8 @@ A project may choose:
   decides (clause 4). It also fails where the lock pins that Feature at no X.Y.Z, or at one older
   than the `minimum` of `nuc.toml` (clauses 3 and 4).
 
-**Not mechanically decidable:** whether each job of CI that runs a hook installs `nuc` before it
-(clause 4); the review holds it.
+**Not mechanically decidable:** the review holds these:
+
+- whether each job of CI that runs a hook installs `nuc` before it (clause 4);
+- what the warning of clause 7 says, since a test reads a key and never a wording (clause 6);
+- that a hook without `nuc` runs no check and falls back to no bash (clause 7).

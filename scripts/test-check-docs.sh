@@ -11,11 +11,12 @@
 # scripts/fixtures/check-docs-record.txt, which says its format, so that a port of the check is
 # held to them. Every fixture has its setup done.
 #
-# Four cases stay here, since no row of the table can hold them: a reference in words to a
+# Five cases stay here, since no row of the table can hold them: a reference in words to a
 # section AGENTS.md lacks, twice, which the rule docs/section-refs would read in the table itself,
-# and a git on PATH that cannot read the history or warns on stderr, twice. Section references
-# and ADR identifiers inside these fixtures are assembled, never written literally, so that
-# check-docs.sh does not read this script's own fixtures as references into this repository.
+# an identifier that fails once a line, which a row cannot count, and a git on PATH that cannot
+# read the history or warns on stderr, twice. Section references and ADR identifiers inside these
+# fixtures are assembled, never written literally, so that check-docs.sh does not read this
+# script's own fixtures as references into this repository.
 #
 # Inputs: scripts/check-docs.sh scripts/lib/ scripts/fixtures/
 #
@@ -201,6 +202,17 @@ expect fail "a reference in words that names no section" "$d" "[docs/section-ref
 d="$(repo section-json-words)"
 echo "{ \"note\": \"$(words 9)\" }" > "$d/settings.json"
 expect fail "a reference in words in a JSON file" "$d" "[docs/section-refs:unmatched] @ settings.json:1 @ 9"
+
+# --- cases: an identifier fails once a line (docs/adr-refs) ----------------------------------
+
+# A row of the table holds a key and its subjects, not how many lines carry them, so the count
+# stays here. A link to an ADR names its identifier twice, in its text and in its target.
+d="$(repo refs-once)"
+printf 'See [%s](docs/adr/%s.md).\n' "$(adr_id 9)" "$(adr_id 9)" >> "$d/README.md"
+git -C "${d:?}" add -A
+out="$(bash "$CHECK" --root "$d" 2>&1)"
+check "an identifier a line names twice and no ADR carries fails once" \
+  test "$(grep -c "'$(adr_id 9)'.*\[docs/adr-refs:unmatched\]" <<< "$out")" -eq 1
 
 # --- cases read from the fixture table ----------------------------------------------------------
 

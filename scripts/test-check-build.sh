@@ -69,6 +69,8 @@ set -uo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-build.sh"
+# CI sets it for the run of the build script itself; each case here says what it turns on.
+unset CHECK_BUILD_CI
 
 # The target directory of this run alone; see the header.
 target_base="${CARGO_TARGET_DIR:-$ROOT/target}"
@@ -302,8 +304,8 @@ FAKE_DYNAMIC=imedge-shadow-compare PATH="$work/static-bin:$path" \
 
 # The static release step runs where it decides something (revision 2026-12-07, ticket 06):
 # without --static-release, only when a file the release build depends on changed since the step
-# last passed in the same target directory, and a run that skips it says so; with the option, as
-# CI runs it, always. The copy is a git repository, whose files git would track; a target
+# last passed in the same target directory, and a run that skips it says so; with the option, or
+# as CI runs it, always. The copy is a git repository, whose files git would track; a target
 # directory of its own keeps the stamp of each pass apart from the other cases.
 release_key="[build/release:skipped]"
 built="the self-test's cargo builds imedge-hub for aarch64-unknown-linux-musl"
@@ -355,7 +357,7 @@ release_case "the first run builds the release binaries" built
 release_case "a run with nothing changed skips them and names what it skipped" skipped
 echo "// A change of the self-test, to no dependency." >> "$dir/crates/imedge-domain/src/lib.rs"
 release_case "a change that touches no dependency skips them" skipped
-release_case "with --static-release, as CI runs it, a run builds them" built --static-release
+release_case "with --static-release, a run builds them" built --static-release
 echo "# A change of the self-test." >> "$dir/Cargo.lock"
 release_case "a change to Cargo.lock builds them" built
 release_case "the run after that pass skips them again" skipped
@@ -398,10 +400,13 @@ echo "the self-test's docker: $*"
 [[ -z "${FAKE_IMAGE_FAILS:-}" || " $* " != *" $FAKE_IMAGE_FAILS "* ]]
 FAKE
 chmod +x "$work/static-bin/docker"
-# installed <failing image or empty> — the output of a run with --install, its exit code last.
+# installed <failing image or empty> [<value of CHECK_BUILD_CI>] — the output of a run with
+# --install, or without an option where the variable is given, its exit code last.
 installed() {
-  FAKE_IMAGE_FAILS="$1" PATH="$work/static-bin:$path" CARGO_TARGET_DIR="$own_target/release" \
-    bash "$dir/scripts/check-build.sh" --root "$dir" --static-release --install 2>&1
+  local args=(--static-release --install)
+  [[ -z "${2:-}" ]] || args=()
+  CHECK_BUILD_CI="${2:-}" FAKE_IMAGE_FAILS="$1" PATH="$work/static-bin:$path" CARGO_TARGET_DIR="$own_target/release" \
+    bash "$dir/scripts/check-build.sh" --root "$dir" "${args[@]}" 2>&1
   echo "exit $?"
 }
 images=(debian:12 ubuntu:22.04 ubuntu:24.04 opensuse/leap:15 almalinux:8 almalinux:9)
@@ -415,6 +420,12 @@ out="$(installed debian:12)"
 check "--install fails where one container does" test "${out##*$'\n'}" = "exit 1"
 check "--install tries the images after one that failed" \
   grep -qF "passed in a container of almalinux:9" <<< "$out"
+
+out="$(installed "" 1)"
+check "CHECK_BUILD_CI builds the release binaries of a run that would skip them" \
+  grep -qF "$built" <<< "$out"
+check "CHECK_BUILD_CI installs in each distribution" \
+  test "$(grep -c "^the self-test's docker: run" <<< "$out")" -eq "${#images[@]}"
 
 # A root that is no git repository has no list of the files the build depends on: each run
 # builds the release binaries, the one after a pass too.

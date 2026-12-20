@@ -1774,7 +1774,7 @@ golden path and the test pattern an agent copies from are named here.
   Service=imedge-hub.service
   ```
   `scripts/check-install.sh` runs it in a container of each distribution in CI, started by
-  `scripts/check-build.sh --install`.
+  `scripts/check-build.sh`, whose `--install` the variable `CHECK_BUILD_CI` turns on there.
 - **Releases** — [`packaging/release.sh`](../packaging/release.sh) builds the archives of a tag,
   and [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs it on the push of
   the tag and drafts the release on GitHub
@@ -1823,11 +1823,11 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-php-schema`, and the static release builds the hub with the feature too, under `mysql/`
   of the target directory
   ([DAT-mysql-mode-ends-with-rest §1, §2](adr/DAT-mysql-mode-ends-with-rest.md)). CI builds the
-  static release binaries on every run (`--static-release`). A local run builds them only when a
-  file they depend on, a function or setting of the script the step runs, or an exported
-  variable a build reads changed since the step last passed in the same target directory, and
-  says on a line ending in
-  `[build/release:skipped]` when it skips them; an edit elsewhere in the script keeps its stamp.
+  static release binaries on every run, by the variable `CHECK_BUILD_CI`. A local run builds them
+  only when a file they depend on, a function or setting of the script the step runs, or an
+  exported variable a build reads changed since the step last passed in the same target directory,
+  and says on a line ending in `[build/release:skipped]` when it skips them; an edit elsewhere in
+  the script keeps its stamp.
   Every `cargo test` of the script runs with `--no-fail-fast`, so that a red run names every
   failing test. Each step's output, stderr included, goes through `tee`; a step that fails leaves
   it whole in `.scratch/check-build-failure.log`, which the last line names with the key

@@ -61,6 +61,7 @@
 #      topic, never by an identifier that does not exist yet (NUC-adrs-are-named-by-category §6).
 #      A reference is a word of its own: a one-word slug, such as API-first, or a longer chain is
 #      none. An identifier in a Markdown code span is no citation (clause 6) and is not read.
+#      Each identifier fails at most once a line.
 #      Every rule key that the Applies to of an ADR in force names of scripts/check-docs.sh,
 #      'the rule `<key>` of `scripts/check-docs.sh`', is an item of this header or an old key
 #      one carries: a key that names no check binds the ADR to no check, and no check fails.
@@ -700,8 +701,9 @@ anchor_resolves() {
   if [[ "$frag" =~ ^L([0-9]+)(-L([0-9]+))?$ ]]; then
     start="${BASH_REMATCH[1]}"; end="${BASH_REMATCH[3]:-$start}"
     lines="$(wc -l < "$file")"
-    # +1 tolerates a final line with no trailing newline (uncounted by wc -l).
-    (( start >= 1 && end >= start && end <= lines + 1 ))
+    # wc -l counts newlines, so a last line without one is added; the substitution drops a newline.
+    [[ -z "$(tail -c 1 "$file")" ]] || (( lines += 1 ))
+    (( start >= 1 && end >= start && end <= lines ))
     return
   fi
   case "$file" in
@@ -1010,16 +1012,17 @@ check_adr_refs() {  # docs/adr-refs
     prose="$line"   # the line without its code spans, where a successor is named
     while [[ "$line" =~ $ADR_REF_WORD_RE ]]; do
       match="${BASH_REMATCH[2]}" line="${line#*"${BASH_REMATCH[0]}"}"
+      # Each identifier is read once a line: a link to an ADR names it in its text and its target.
+      [[ "$seen" != *" $match "* ]] || continue
+      seen+="$match "
       if [[ ! -v ADR_BY_ID["$match"] ]]; then
         add_error "$rel:$lineno: reference '$match' matches no ADR file in docs/adr/ [docs/adr-refs:unmatched]"
         continue
       fi
       # Outside the record, a citation of a superseded or rejected ADR names on its line the
       # successor its status names; a rejected ADR has none (NUC-adrs-are-named-by-category §6).
-      # Each such ADR fails once a line.
-      [[ "$f" != "$ADR_DIR"/* && ! -v GENERATED["$rel"] && "$seen" != *" $match "* ]] || continue
+      [[ "$f" != "$ADR_DIR"/* && ! -v GENERATED["$rel"] ]] || continue
       is_inactive_adr "${ADR_BY_ID["$match"]}" || continue
-      seen+="$match "
       superseding_id "${ADR_STATUS["${ADR_BY_ID["$match"]}"]-}"
       [[ -n "$SUCCESSOR" && "$prose" =~ (^|[^$ADR_WORD_CHARS])$SUCCESSOR([^$ADR_WORD_CHARS]|$) ]] \
         && continue

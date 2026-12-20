@@ -19,6 +19,7 @@
 #
 #   template            the file TEMPLATE-SETUP.md, which marks the template
 #   file <path> <n>     a file of <n> words, each 'w', on one line
+#   text <path> <text>  a file of the text as printf '%b' writes it, without a newline at its end
 #   adr <path> <n>      an ADR: '# <id>: t', a '## Context' of five words, a '## Decision' of <n>
 #                       words, a '## Consequences' of five words, and an empty '## Enforcement'
 #   line <text>         the line <text> appended to scripts/budget.txt
@@ -45,6 +46,18 @@ fail | budget/list:missing @ docs/adr/NUC:y.md | a NUC ADR without a line | temp
 fail | budget/list:gone @ scripts/budget.txt @ docs/adr/NUC:z.md | a line that names no item | template; line 4 docs/adr/NUC:z.md
 fail | budget/list:malformed @ 3 | a line without an item | template; line 3
 fail | budget/list:absent | no list | template; nolist
+
+# --- a word is a run of bytes between ASCII white space, in each locale the self-test reads
+
+pass | budget/check:passed | an em dash and an ellipsis between spaces are words | template; text AGENTS.md a \xe2\x80\x94 b \xe2\x80\xa6; line 4 AGENTS.md
+pass | budget/check:passed | a no-break space joins two words | template; text AGENTS.md a\xc2\xa0b; line 1 AGENTS.md
+pass | budget/check:passed | an em space and a next-line character join words | template; text AGENTS.md a\xe2\x80\x83b\xc2\x85c; line 1 AGENTS.md
+pass | budget/check:passed | the byte 0xA0 inside a letter splits no word | template; text AGENTS.md voil\xc3\xa0x; line 1 AGENTS.md
+pass | budget/check:passed | a byte that is no UTF-8 is part of a word | template; text AGENTS.md a \xff; line 2 AGENTS.md
+pass | budget/check:passed | each of the six white space bytes ends a word | template; text AGENTS.md a b\tc\nd\ve\ff\rg; line 7 AGENTS.md
+pass | budget/check:passed | a file of white space alone holds no word | template; text AGENTS.md \n\t\n; line 0 AGENTS.md
+pass | budget/check:passed | a byte that is no UTF-8 in an ADR drops no word beside it | template; text docs/adr/NUC:x.md # t\n\n## Decision\n\na \xff b\nc d e\n\n## Enforcement\n\nf\n; line 7 docs/adr/NUC:x.md
+pass | budget/check:passed | a skill's files are counted as one text, joined where the first ends in no newline | template; text .agents/skills/a/SKILL.md a b; text .agents/skills/a/ref.md c d; line 3 .agents/skills/a/
 
 # --- a derived project: only the items it has and the list names ---------------------------------
 

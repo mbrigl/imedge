@@ -30,8 +30,7 @@ We will keep the core of the template free of the host. The host's files and cal
 adapter, which a project on another host deletes.
 
 1. **Core.** The core is the scripts and their library, the git hooks, and the scripts of the
-   skills. It needs git and bash, and no host or its CLI. Its hooks need `nuc` besides
-   ([NUC-hooks-run-nuc §1](NUC-hooks-run-nuc.md)).
+   skills. It needs git and bash, and no host or its CLI.
 2. **Adapter.** A host's adapter is the directory the host reads its files from and a
    subdirectory of `scripts/host/` named after the host. For GitHub, they are `.github/` and
    `scripts/host/github/`. A script that calls the host, or reads the host's files, belongs to the
