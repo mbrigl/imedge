@@ -19,14 +19,14 @@
 # role wires, which fails the gate that keeps them apart. One makes the hub depend on the MySQL
 # adapter outside its feature mysql, which fails the gate that keeps the MySQL client out of the
 # default hub. One makes the feature mysql of the hub bring the feature testing of the SQLite
-# adapter, which fails the gate that keeps the hooks for tests out of the release builds. A third cargo passes every step up to the static release and builds the comparison of
-# the shadow operation as a dynamically linked program, which fails that step. The same cargo,
-# on a copy that is a git repository, holds that a run without --static-release builds the release
-# binaries only after a change to a file they depend on, or to a line of the copy's build script
-# that the step runs, and names the step it skipped. With it and a docker of the self-test that
-# starts no container, --install installs in each distribution, tries the images after one that
-# failed, and then fails. The workspace as it stands passes in the run
-# of check-build.sh itself.
+# adapter, which fails the gate that keeps the hooks for tests out of the release builds. A third
+# cargo passes every step up to the static release and builds the comparison of the shadow
+# operation as a dynamically linked program, which fails that step. The same cargo, on a copy that
+# is a git repository, holds that a run without --static-release builds the release binaries only
+# after a change to a file they depend on, or to a line of the copy's build script that the step
+# runs, and names the step it skipped. With it and a docker of the self-test that starts no
+# container, --install installs in each distribution, tries the images after one that failed, and
+# then fails. The workspace as it stands passes in the run of check-build.sh itself.
 #
 # The cases of scripts/fixtures/check-build.txt hold the lint on queues and reads without a bound,
 # and on writes of async-snmp to a device: a crate crates/bounds joins one copy of the workspace,
