@@ -231,8 +231,7 @@ impl MariaDb {
             }
             assert!(
                 Instant::now() < deadline,
-                "mariadbd answered no query within {STARTS_WITHIN:?}: {error}{}",
-                mariadb.log()
+                "mariadbd answered no query within {STARTS_WITHIN:?}: {error}"
             );
             std::thread::sleep(Duration::from_millis(50));
         }
