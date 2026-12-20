@@ -222,6 +222,19 @@ expect "the hub that holds the MySQL adapter without its feature fails" "$dir" \
   "imedge-hub without its feature mysql depends on sqlx-mysql" "[build/mysql:default]" \
   "The hub without its feature mysql holds no MySQL client failed"
 
+# No release build turns on a feature testing, the hooks for tests: a hub whose feature mysql, which
+# one release build has and the default build has not, brings the one of the SQLite adapter fails at
+# the gate. The hub's dev-dependencies turn the same feature on and fail no case that passes it.
+dir="$(workspace hub-mysql-testing)"
+manifest="$dir/crates/imedge-hub/Cargo.toml"
+sed 's|^mysql = \[|mysql = ["imedge-adapter-sqlite/testing", |' "$manifest" > "$manifest.tmp" \
+  && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
+grep -q '^mysql = \["imedge-adapter-sqlite/testing"' "$manifest" \
+  || { echo "self-test: no feature mysql in the hub's manifest to extend" >&2; exit 2; }
+expect "a release build with a feature testing fails" "$dir" \
+  "the release build of imedge-hub --features=mysql turns on the feature testing of imedge-adapter-sqlite" \
+  "[build/testing:release]" "No release build with the hooks for tests failed"
+
 # A cargo that writes a notice on stderr for cargo tree, as a wait for the lock of the package
 # cache does, fails cargo tree on FAKE_TREE_ERROR, past the tree of cc too with
 # FAKE_TREE_ERROR_PAST_CC, and stops at clippy. Between the gate of cc and clippy, the gate of

@@ -1818,10 +1818,10 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-domain` and the adapters compat, icinga, php-hub, php-mysql, pki, rrd, snmp, sqlite, and
   store each have a feature `testing` that brings items for tests alone. A gate of it only adds an
   item and changes no item the program runs, so the program behaves alike with the feature and
-  without it. A gate on `cargo tree` fails where `imedge-hub`
-  without that feature reaches a MySQL client, `imedge-adapter-php-mysql`, or
-  `imedge-php-schema`, and the static release builds the hub with the feature too, under `mysql/`
-  of the target directory
+  without it. A gate on `cargo tree` fails where a release build turns such a feature on. Another
+  fails where `imedge-hub` without its feature `mysql` reaches a MySQL client,
+  `imedge-adapter-php-mysql`, or `imedge-php-schema`. The static release builds the hub with the
+  feature `mysql` too, under `mysql/` of the target directory
   ([DAT-mysql-mode-ends-with-rest §1, §2](adr/DAT-mysql-mode-ends-with-rest.md)). CI builds the
   static release binaries on every run, by the variable `CHECK_BUILD_CI`. A local run builds them
   only when a file they depend on, a function or setting of the script the step runs, or an
