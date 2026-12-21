@@ -14,14 +14,15 @@
 # upstream's, and the ADR allows it to differ from the published package only in that change.
 exclude | vendor/** | the patched copy of async-snmp, upstream's code
 
-# The shell scripts and the TOML file of the template NUC, which the project carries as the
-# template ships them (CONTRIBUTING.md, the layout): a rewrap of their comments would conflict with
-# the take-up of a release. The list is the files of the kinds the check reads at the tag
-# refs/template/v0.14.2; a take-up that adds one adds its line here.
+# The shell scripts and the TOML file of the template NUC (CONTRIBUTING.md, the layout): a rewrap
+# of their comments would conflict with the take-up of a release. The list is the files of the
+# kinds the check reads at the tag refs/template/v0.14.3; a take-up that adds one adds its line
+# here. Five of them carry lines of the project's own as well, which their reasons name; a
+# take-up merges those.
 exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
 exclude | .agents/skills/work-tickets/claim.sh | the template's, carried unchanged
-exclude | nuc.toml | the template's, carried with a newer minimum
-exclude | scripts/check-all.sh | the template's, carried unchanged
+exclude | nuc.toml | the template's, carried unchanged
+exclude | scripts/check-all.sh | the template's, with the project's own run lines and a further ShellCheck exemption
 exclude | scripts/check-boundary.sh | the template's, carried unchanged
 exclude | scripts/check-budget.sh | the template's, carried unchanged
 exclude | scripts/check-devcontainer.sh | the template's, carried unchanged
@@ -35,7 +36,7 @@ exclude | scripts/host/github/check-github.sh | the template's, carried unchange
 exclude | scripts/host/github/sensor-action-refs.sh | the template's, carried unchanged
 exclude | scripts/host/github/sensor-repo-settings.sh | the template's, carried unchanged
 exclude | scripts/host/github/test-check-github.sh | the template's, carried unchanged
-exclude | scripts/host/github/test-sensor-action-refs.sh | the template's, carried unchanged
+exclude | scripts/host/github/test-sensor-action-refs.sh | the template's, also citing OPS-actions-by-major-tag
 exclude | scripts/host/github/test-sensor-repo-settings.sh | the template's, carried unchanged
 exclude | scripts/lib/adr.sh | the template's, carried unchanged
 exclude | scripts/lib/bash.sh | the template's, carried unchanged
@@ -46,7 +47,7 @@ exclude | scripts/lib/issue.sh | the template's, carried unchanged
 exclude | scripts/lib/pin.sh | the template's, carried unchanged
 exclude | scripts/lib/root.sh | the template's, carried unchanged
 exclude | scripts/lib/rules.sh | the template's, carried unchanged
-exclude | scripts/lib/selftest.sh | the template's, carried unchanged
+exclude | scripts/lib/selftest.sh | the template's, with a third outcome of table_case, usage, exit 2
 exclude | scripts/lib/ticket.sh | the template's, carried unchanged
 exclude | scripts/ready-for-main.sh | the template's, carried unchanged
 exclude | scripts/sensor-backlog.sh | the template's, carried unchanged
@@ -63,7 +64,7 @@ exclude | scripts/sensor-work-measures.sh | the template's, carried unchanged
 exclude | scripts/test-check-all.sh | the template's, carried unchanged
 exclude | scripts/test-check-boundary.sh | the template's, carried unchanged
 exclude | scripts/test-check-budget.sh | the template's, carried unchanged
-exclude | scripts/test-check-devcontainer.sh | the template's, carried unchanged
+exclude | scripts/test-check-devcontainer.sh | the template's, with cases of the usage outcome of table_case
 exclude | scripts/test-check-docs.sh | the template's, carried unchanged
 exclude | scripts/test-check-fixups.sh | the template's, carried unchanged
 exclude | scripts/test-check-hooks.sh | the template's, carried unchanged
@@ -85,7 +86,7 @@ exclude | scripts/test-sensor-revision-due.sh | the template's, carried unchange
 exclude | scripts/test-sensor-rule-load.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-tests-kept.sh | the template's, carried unchanged
 exclude | scripts/test-sensor-work-measures.sh | the template's, carried unchanged
-exclude | scripts/test-template-setup.sh | the template's, carried unchanged
+exclude | scripts/test-template-setup.sh | the template's, with the walk to another host off and the scaffold's workflow put in the copy of steps 6 and 7
 
 # Cases of the self-test. One case per line, four fields separated by ' | ':
 #
