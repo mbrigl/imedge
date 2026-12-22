@@ -20,7 +20,7 @@
 //! (RFC 3414 §2.2); a build that keeps failing raises them once. async-snmp counts the SNMPv3
 //! messages it refuses before the policy, such as one whose digest the user's keys do not match;
 //! the receiver hands them to the caller's count. No line the receiver reports names a community,
-//! a user, or a key.
+//! a user, or a key, save what the caller hands it as the names of credentials it cannot check.
 
 use std::collections::HashMap;
 use std::fs;
@@ -122,7 +122,8 @@ pub struct User<C> {
 }
 
 /// The SNMPv3 users of one generation of the caller's users, each name once, and the caller's
-/// names of the credentials the receiver cannot check, which it reports when it builds.
+/// names of the credentials the receiver cannot check, which it reports as they are when it
+/// builds; a name must not be a community, a user, or a key.
 #[derive(Debug, Clone)]
 pub struct Users<C> {
     pub generation: u64,

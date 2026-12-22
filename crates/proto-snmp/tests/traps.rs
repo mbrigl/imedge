@@ -1,6 +1,6 @@
 //! The trap receiver of the crate with a judgement of the test: an SNMPv2c inform from 127.0.0.1
 //! is acknowledged and handed over in the crate's words where the judgement takes it, and stays
-//! unacknowledged and is never built where it refuses it. No line the receiver reports names the
+//! unacknowledged where it refuses it. No line the receiver reports names the
 //! community, the SNMPv3 user, or a key.
 //!
 //! The sender is a UDP socket of the test that sends an inform built with the public interface of
@@ -9,7 +9,6 @@
 
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,7 +34,6 @@ const REQUEST_ID: i32 = 4711;
 struct Judge {
     takes: bool,
     asked: Mutex<Vec<(IpAddr, Vec<u8>)>>,
-    built: AtomicBool,
     taken: Mutex<Vec<Trap>>,
 }
 
@@ -73,7 +71,6 @@ impl Judgement for Judge {
         if !self.takes {
             return false;
         }
-        self.built.store(true, Ordering::SeqCst);
         self.taken.lock().unwrap().push(trap());
         true
     }
@@ -97,7 +94,6 @@ fn receiver(
     let judge = Arc::new(Judge {
         takes,
         asked: Mutex::default(),
-        built: AtomicBool::new(false),
         taken: Mutex::default(),
     });
     let reported = Arc::new(Mutex::new(Vec::new()));
@@ -187,7 +183,7 @@ fn an_inform_the_judgement_takes_is_acknowledged_and_handed_over_in_the_crates_w
 
 // Verifies: G-10, Q-4
 #[test]
-fn an_inform_the_judgement_refuses_stays_unacknowledged_and_is_never_built() {
+fn an_inform_the_judgement_refuses_stays_unacknowledged() {
     let (receiver, judge, engine, reported) = receiver("refuses", false);
     let to = SocketAddr::from(([127, 0, 0, 1], receiver.local_addr().port()));
     assert_eq!(inform(to), None, "the refused inform was acknowledged");
@@ -197,7 +193,6 @@ fn an_inform_the_judgement_refuses_stays_unacknowledged_and_is_never_built() {
         1,
         "the judgement was not asked"
     );
-    assert!(!judge.built.load(Ordering::SeqCst));
     assert!(judge.taken.lock().unwrap().is_empty());
     assert_reported_no_secret(&reported);
     std::fs::remove_dir_all(engine.parent().unwrap()).unwrap();

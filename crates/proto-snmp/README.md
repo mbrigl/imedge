@@ -55,7 +55,9 @@ notification receiver of async-snmp anew on a duplicate of the same socket. The 
 authoritative engine of SNMPv3 informs: its engine ID and boots live in the file the caller names,
 and the boots rise with every start and every new build. `Judgement::refused` hears how many
 SNMPv3 messages async-snmp refused before it could ask, such as one of a wrong digest. No line the
-receiver reports names a community, a user, or a key.
+receiver reports names a community, a user, or a key of its own accord; it reports the caller's
+names of the credentials it cannot check (`Users::unchecked`) as they are, so a name must not be a
+community, a user, or a key.
 
 A `Secret`, a community or a password, shows itself to no formatter; a `Credential` or a `Target`
 in a log line shows `Secret(***)` in its place. The caller applies its own rules, such as the
