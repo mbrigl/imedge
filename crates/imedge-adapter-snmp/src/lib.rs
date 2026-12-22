@@ -8,7 +8,8 @@
 //!
 //! The application crate applies the context and user rules of a device profile to a credential
 //! before it reaches the port; the adapter hands the credential on as it is. The sweep of
-//! discovery (`discovery`) and the trap receiver (`traps`) still build on async-snmp here.
+//! discovery (`discovery`) builds on the crate's sweep; the trap receiver (`traps`) still builds
+//! on async-snmp here.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ fn oid(oid: &Oid) -> proto_snmp::Oid {
     proto_snmp::Oid::new(oid.arcs().to_vec())
 }
 
-fn secret(secret: &Secret) -> proto_snmp::Secret {
+pub fn secret(secret: &Secret) -> proto_snmp::Secret {
     proto_snmp::Secret::new(secret.expose())
 }
 
@@ -116,7 +116,7 @@ pub fn answer(answer: proto_snmp::Answer) -> SnmpResult {
         .map_err(error)
 }
 
-fn varbind(varbind: proto_snmp::VarBind) -> VarBind {
+pub fn varbind(varbind: proto_snmp::VarBind) -> VarBind {
     VarBind {
         oid: Oid::new(varbind.oid.arcs().to_vec()),
         value: value(varbind.value),

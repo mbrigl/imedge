@@ -12,6 +12,10 @@
 //! recovers on the next request. A tokio runtime of its own drives the requests; `Client::query`
 //! blocks its caller.
 //!
+//! `Sweep` sends one SNMPv2c get of the objects its caller names to each address the caller hands
+//! it, at the caller's pacing, from a UDP socket of its own that hears every answer, and hands each
+//! answer to the caller; it runs on threads of its own, apart from the client.
+//!
 //! A protocol crate (ARC-protocol-crates-beside-the-core §10 to §14): it defines its own types and
 //! depends on no crate of the workspace that builds it. The caller applies its own rules, such as
 //! the context or the user a device profile names, before it hands a credential to the crate.
@@ -21,6 +25,7 @@ mod clients;
 mod convert;
 mod des;
 mod keys;
+mod sweep;
 mod words;
 
 use std::collections::hash_map::DefaultHasher;
@@ -41,18 +46,20 @@ use crate::clients::{ClientCache, ClientKey, Entry};
 use crate::des::DesEpoch;
 use crate::keys::KeyCache;
 
+pub use crate::sweep::{Answered, Pacing, Sweep, SweepAddress, SweepProgress, SweepState};
 pub use crate::words::{
     Answer, AuthProtocol, Credential, Error, Oid, Operation, PrivProtocol, Secret, Security,
     Target, Value, VarBind,
 };
 
-/// The hooks for tests of a caller: the client cache, the DES boots epoch, and the reading of the
-/// errors of async-snmp.
+/// The hooks for tests of a caller: the client cache, the DES boots epoch, the reading of the
+/// errors of async-snmp, and the pace of a sweep.
 #[cfg(feature = "testing")]
 pub mod testing {
     pub use crate::clients::{ClientCache, ClientKey, Entry};
     pub use crate::convert::{Staleness, salts_exhausted, staleness};
     pub use crate::des::{DesEpoch, FILE};
+    pub use crate::sweep::{Pace, SKIPPED_PER_LOOK};
 }
 
 /// How the client queries.

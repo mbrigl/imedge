@@ -1,7 +1,7 @@
-//! The translation between the words of the port and those of async-snmp, for the sweep of
-//! discovery and the trap receiver, which still build on async-snmp here. The client's own
-//! translation, its reading of errors among it, moved to `proto-snmp`; the tests of that reading
-//! stay here and run against the crate's through its hooks for tests.
+//! The translation between the words of the port and those of async-snmp, for the trap receiver,
+//! which still builds on async-snmp here. The translation of the client and of the sweep, the
+//! client's reading of errors among it, moved to `proto-snmp`; the tests of that reading stay here
+//! and run against the crate's through its hooks for tests.
 
 #[cfg(test)]
 use std::net::SocketAddr;

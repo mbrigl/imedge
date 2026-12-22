@@ -1,6 +1,6 @@
 [package]
 name = "proto-snmp"
-description = "SNMP get, getNext, getBulk, and walk of many targets over a few shared UDP sockets: v1, v2c, and v3"
+description = "SNMP get, getNext, getBulk, and walk of many targets over a few shared UDP sockets, for v1, v2c, and v3, and the sweep of address ranges"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,8 @@ testing = []
 # §1). A workspace that builds this crate patches it (OPS-consumers-name-async-snmp-patch).
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
+# The buffer async-snmp decodes a message of the sweep from.
+bytes.workspace = true
 
 # No dev-dependency: a workspace that builds this crate from a git dependency runs its tests,
 # the padding test of OPS-consumers-name-async-snmp-patch §2 among them, with `cargo test -p`.

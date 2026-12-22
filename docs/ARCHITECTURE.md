@@ -433,11 +433,19 @@ golden path and the test pattern an agent copies from are named here.
     `des_and_3des_answers_with_a_whole_padding_block_are_read` answers from a stand-in agent of
     its own and fails without that patch
     ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md),
-    proposed). The feature `testing` forwards the counts of clients kept and built, and opens the
-    client cache, the DES boots epoch, and the reading of errors to the unit tests of the SNMP
-    adapter.
-- **`imedge-adapter-snmp`** — `SnmpPort` on the protocol crate `proto-snmp` (above), and the
-  sweep of discovery and the trap receiver on async-snmp with its RustCrypto backend, for v1,
+    proposed). `Sweep::start` sweeps the addresses its caller hands with one SNMPv2c get of the
+    objects the caller names, sent with the caller's community at the caller's `Pacing` from a
+    UDP socket of its own on two threads, and hands every answer to a request it sent to the
+    caller's callback; an address the caller hands as skipped costs no request and receives no
+    community, an IPv6 address is skipped, and an address that is an error fails the sweep. Its
+    number is the socket's port. While it skips addresses it also pauses once it has spent a tenth
+    of its pause since the last (`SKIPPING_PER_PAUSE`), so a skipping sweep keeps at most about
+    9 % of a core, whatever one skip costs. `Sweep::progress` and `Sweep::stop` serve its caller.
+    The feature `testing` forwards the counts of clients kept and built, and opens the client
+    cache, the DES boots epoch, the reading of errors, and the pace of a sweep to the unit tests of
+    the SNMP adapter.
+- **`imedge-adapter-snmp`** — `SnmpPort` and `DiscoveryPort` on the protocol crate `proto-snmp`
+  (above), and the trap receiver on async-snmp with its RustCrypto backend, for v1,
   v2c, and SNMPv3 with every authentication and privacy protocol of G-2
   ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds
   async-snmp from a copy under `vendor/async-snmp/` with three local changes: it accepts a whole
@@ -454,16 +462,14 @@ golden path and the test pattern an agent copies from are named here.
   the crate's. The unit tests of the client cache, the DES boots epoch, and the reading of errors
   stay in `clients.rs`, `des.rs`, and `convert.rs` and run against the crate's through its feature
   `testing`; `keys.rs` and `convert.rs` keep the key cache and the translation from async-snmp that
-  the sweep and the trap receiver use. Its tests run against snmpsim, which
+  the trap receiver uses. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process; `tests/routing.rs` has that agent serve the routing walks per community and reads BGP
   peers and the VRFs of SNMP contexts through the adapter and `SnmpPollCollector`.
-  `discovery.rs` implements `DiscoveryPort`: a sweep sends one SNMPv2c get of the objects of
-  discovery to each address from a UDP socket of its own on two threads, in bursts with pauses as
-  the PHP node's `ScanJob` does, and hands on every answer the socket hears; its number is the
-  socket's port. While it skips addresses, those outside the allowed networks and IPv6 ones, it
-  also pauses once it has spent a tenth of its pause since the last (`SKIPPING_PER_PAUSE`), so a
-  skipping sweep keeps at most about 9 % of a core, whatever one skip costs.
+  `discovery.rs` implements `DiscoveryPort` on the crate's `Sweep`: it passes the objects of
+  discovery of the domain, the community, the pacing, which sends in bursts with pauses as the
+  PHP node's `ScanJob` does, and the addresses of the application crate, those outside the
+  allowed networks handed as skipped; it translates each answer and the progress back.
   `traps.rs` is the receiver of traps and informs of v1, v2c, and v3 on the notification receiver of
   async-snmp, which receives them and answers an inform, so the project needs no receiver of its
   own. It only listens and answers an inform it took

@@ -33,12 +33,23 @@ of each address, the master keys of each SNMPv3 credential, and a client per tar
 SNMPv3 derives its keys once per credential and target. It keeps the boots epoch of DES and 3DES
 in the file `snmp-des-boots` of the state directory and starts a new epoch on every open.
 
+`Sweep::start` sweeps addresses with one SNMPv2c get of the objects the caller names, sent
+without waiting for answers from one UDP socket of its own that hears every answer. It sends
+`Pacing::burst` requests, pauses for `Pacing::pause`, and waits `Pacing::tail` for late answers
+after the last; each request goes to `Pacing::port`. It hands each answer to a request it sent to
+the caller's callback with the answering address and its variable bindings, and drops every other
+message. The caller hands each address as `Ok(Some(address))`, an address the sweep must not ask
+as `Ok(None)`, which costs no request, or an error, which fails the sweep where it comes; the sweep
+skips IPv6 addresses. `Sweep::progress` tells its state, its times, and the requests and bytes it
+sent, and `Sweep::stop` ends it. The community goes to every address the caller hands as
+`Ok(Some(_))` and to no other.
+
 A `Secret`, a community or a password, shows itself to no formatter; a `Credential` or a `Target`
 in a log line shows `Secret(***)` in its place. The caller applies its own rules, such as the
 context or the user a device profile names, before it hands a credential to the crate.
 
-The crate depends on async-snmp and tokio. It is a protocol crate of the IMEdge Node in Rust: it
-holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitoring system.
+The crate depends on async-snmp, tokio, and bytes. It is a protocol crate of the IMEdge Node in
+Rust: it holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitoring system.
 
 ## Using it from another workspace
 
