@@ -1912,6 +1912,15 @@ golden path and the test pattern an agent copies from are named here.
   tools all lie on the `PATH` or under `/usr/sbin` or `/sbin` fails the step on a line ending in
   `[build/tests:unchecked]`; every other line that ends in "this test checks nothing" is reported
   on a line ending in `[build/tests:nothing]`.
+- **Outside consumer** —
+  [`scripts/check-outside-consumer.sh`](../scripts/check-outside-consumer.sh) writes a workspace
+  in a temporary directory that depends on the three protocol crates by a git dependency on this
+  clone at `HEAD`, with the patch entry of `proto-snmp`'s `README.md`, builds it offline from
+  Cargo's cache, and runs the tests of `proto-icmp` and `proto-snmp` there; Cargo tests no
+  dependency with a dev-dependency, so `proto-tcp` is only built. Without the patch entry
+  `proto-snmp` does not build, which the script reports as expected
+  ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md), G-13).
+  It runs on instruction; its self-test runs in `scripts/check-all.sh`.
 - **Mutation testing** — [`scripts/sensor-mutants.sh`](../scripts/sensor-mutants.sh) runs
   cargo-mutants on the functions a range of commits changed and lists the mutants the tests did
   not catch; it reports and never fails. `.github/workflows/mutants.yml` runs it weekly on the past

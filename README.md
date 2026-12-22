@@ -102,6 +102,12 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   instead, against a run of the PHP node's ingest alone (`--only ingest`), in about 10 minutes a
   run: about 20 minutes for the default two runs, about 10 with `--runs 1`. It runs on
   instruction only, not in `scripts/check-all.sh`
+- **Outside consumer:** `scripts/check-outside-consumer.sh` builds `proto-tcp`, `proto-icmp`, and
+  `proto-snmp` in a workspace outside this repository, by a git dependency on this clone at
+  `HEAD` and with the patch entry of [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md),
+  runs the tests of `proto-icmp` and `proto-snmp` there, and holds that the workspace fails
+  without the patch entry (G-13). It runs offline, in about 20 seconds, and needs the release of
+  async-snmp 0.18.1 in Cargo's cache; on instruction only
 - **Mutation testing:** `scripts/sensor-mutants.sh [<base> [<head>]]` runs cargo-mutants
   (`cargo install --locked cargo-mutants`) on the functions the commits from the merge base with
   `main`, or from `<base>`, changed, and lists the mutants that survive; on instruction only.
