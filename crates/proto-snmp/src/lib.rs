@@ -47,7 +47,7 @@ pub use crate::words::{
 };
 
 /// The hooks for tests of a caller: the client cache, the DES boots epoch, and the reading of the
-/// errors of async-snmp, which the unit tests of the SNMP adapter of the IMEdge Node reach.
+/// errors of async-snmp.
 #[cfg(feature = "testing")]
 pub mod testing {
     pub use crate::clients::{ClientCache, ClientKey, Entry};

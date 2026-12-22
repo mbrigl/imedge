@@ -2,14 +2,10 @@
 //! (ARC-protocol-crates-beside-the-core §15); the node names its state directory in `Settings`.
 //! Its tests stay here and run against the crate's epoch through the crate's hooks for tests.
 
-#[cfg(test)]
 use std::fs;
-#[cfg(test)]
 use std::io;
-#[cfg(test)]
 use std::path::PathBuf;
 
-#[cfg(test)]
 use proto_snmp::testing::{DesEpoch, FILE};
 
 #[cfg(test)]

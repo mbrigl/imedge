@@ -2,18 +2,13 @@
 //! (ARC-protocol-crates-beside-the-core §15). Its tests stay here and run against the crate's
 //! cache through the crate's hooks for tests, keyed by the port's credential.
 
-#[cfg(test)]
 use std::sync::Arc;
-#[cfg(test)]
 use std::time::Duration;
 
-#[cfg(test)]
 use imedge_app::snmp::SnmpCredential;
-#[cfg(test)]
 use proto_snmp::testing::{ClientCache, Entry};
 
 /// What the tests key a client by.
-#[cfg(test)]
 type ClientKey = proto_snmp::testing::ClientKey<SnmpCredential>;
 
 #[cfg(test)]

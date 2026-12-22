@@ -11,8 +11,10 @@
 //! discovery (`discovery`) and the trap receiver (`traps`) still build on async-snmp here.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+#[cfg(test)]
 mod clients;
 mod convert;
+#[cfg(test)]
 mod des;
 pub mod discovery;
 mod keys;
