@@ -417,8 +417,28 @@ golden path and the test pattern an agent copies from are named here.
     a nonce of the pinger and the round in the payload, so echoes of several callers run at once.
     The feature `testing` opens the packets and the queue of a round to the unit tests of the ICMP
     adapter.
-- **`imedge-adapter-snmp`** — `SnmpPort` on async-snmp with its RustCrypto backend, for v1, v2c,
-  and SNMPv3 with every authentication and privacy protocol of G-2
+  - **`proto-snmp`** — `Client` queries many targets with get, getNext, getBulk, and walk, for
+    v1, v2c, and SNMPv3 with every authentication and privacy protocol of G-2, and offers no set.
+    It owns a tokio runtime and shares one UDP socket per core across all targets; a client-wide
+    limit caps the targets in flight. It keeps three bounded caches: the engine of each address,
+    the master keys of each credential, and a client per target and credential that keeps the
+    localized keys, which the key extension of Reeder makes costly to derive. It drops a client and
+    its engine on a changed engine, a wrong digest, a decryption error, or three timeouts in a
+    row, so a replaced device is queried again. A query waits for a target as long as the target's
+    timeout says, where it names one. The boots epoch of DES and 3DES privacy lives in
+    `<state dir>/snmp-des-boots` of the caller's `Settings`. `Client::query` blocks its caller
+    and answers per target with variable bindings or an `Error`; a `Secret` shows itself to no
+    formatter (Q-4). It builds on the patched async-snmp below, and its `README.md` states the
+    `[patch.crates-io]` entry a workspace that builds it adds; its test
+    `des_and_3des_answers_with_a_whole_padding_block_are_read` answers from a stand-in agent of
+    its own and fails without that patch
+    ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md),
+    proposed). The feature `testing` forwards the counts of clients kept and built, and opens the
+    client cache, the DES boots epoch, and the reading of errors to the unit tests of the SNMP
+    adapter.
+- **`imedge-adapter-snmp`** — `SnmpPort` on the protocol crate `proto-snmp` (above), and the
+  sweep of discovery and the trap receiver on async-snmp with its RustCrypto backend, for v1,
+  v2c, and SNMPv3 with every authentication and privacy protocol of G-2
   ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds
   async-snmp from a copy under `vendor/async-snmp/` with three local changes: it accepts a whole
   block of DES and 3DES padding
@@ -426,16 +446,15 @@ golden path and the test pattern an agent copies from are named here.
   receiver is built on a socket it is given (below), and it binds its client sockets without
   `SO_REUSEADDR`, so that no other socket shares their ports and receives their answers
   ([OPS-snmp-client-sockets-without-reuseaddr](adr/OPS-snmp-client-sockets-without-reuseaddr.md)).
-  The adapter sets neither `SO_REUSEADDR` nor `SO_REUSEPORT` on a UDP socket it binds or takes. It
-  owns a
-  tokio runtime and shares one UDP socket per core across all targets; a collector-wide limit
-  caps the targets in flight. It keeps three bounded caches: the engine of each address, the
-  master keys of each credential, and a client per target and credential that keeps the
-  localized keys, which the key extension of Reeder makes costly to derive. It drops a client and
-  its engine on a changed engine, a wrong digest, a decryption error, or three timeouts in a row,
-  so a replaced device is queried again. A query waits for a
-  target as long as its profile's timeout says, where it names one. The boots epoch of DES and
-  3DES privacy lives in `<state dir>/snmp-des-boots`. Its tests run against snmpsim, which
+  Neither the adapter nor `proto-snmp` sets `SO_REUSEADDR` or `SO_REUSEPORT` on a UDP socket it
+  binds or takes. `SnmpCollector` translates the port's operation, targets, and credentials into
+  the words of `proto-snmp` and its answers back, one to one (`translate.rs`); `Settings` is the
+  crate's. The application crate applies the context and user rules of a device profile before a
+  credential reaches the port. The hooks for tests `cached_clients` and `built_clients` forward to
+  the crate's. The unit tests of the client cache, the DES boots epoch, and the reading of errors
+  stay in `clients.rs`, `des.rs`, and `convert.rs` and run against the crate's through its feature
+  `testing`; `keys.rs` and `convert.rs` keep the key cache and the translation from async-snmp that
+  the sweep and the trap receiver use. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process; `tests/routing.rs` has that agent serve the routing walks per community and reads BGP
   peers and the VRFs of SNMP contexts through the adapter and `SnmpPollCollector`.

@@ -1304,6 +1304,7 @@ dependencies = [
  "imedge-adapter-snmp",
  "imedge-app",
  "imedge-domain",
+ "proto-snmp",
  "serde_json",
  "socket2",
  "tokio",
@@ -2064,6 +2065,14 @@ name = "proto-icmp"
 version = "0.1.0"
 dependencies = [
  "socket2",
+]
+
+[[package]]
+name = "proto-snmp"
+version = "0.1.0"
+dependencies = [
+ "async-snmp",
+ "tokio",
 ]
 
 [[package]]

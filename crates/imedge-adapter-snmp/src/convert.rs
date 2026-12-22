@@ -1,14 +1,19 @@
-//! The translation between the words of the port and those of async-snmp.
+//! The translation between the words of the port and those of async-snmp, for the sweep of
+//! discovery and the trap receiver, which still build on async-snmp here. The client's own
+//! translation, its reading of errors among it, moved to `proto-snmp`; the tests of that reading
+//! stay here and run against the crate's through its hooks for tests.
 
+#[cfg(test)]
 use std::net::SocketAddr;
 
+#[cfg(test)]
+use async_snmp::Error;
+use async_snmp::Value;
+#[cfg(test)]
 use async_snmp::v3::{PrivacyError, ReportStatus};
-use async_snmp::{Error, Value};
-use imedge_app::snmp::{AuthProtocol, Oid, PrivProtocol, SnmpError, SnmpValue, VarBind};
-
-pub fn oid(oid: &Oid) -> async_snmp::Oid {
-    async_snmp::Oid::from_slice(oid.arcs())
-}
+use imedge_app::snmp::{AuthProtocol, Oid, PrivProtocol, SnmpValue, VarBind};
+#[cfg(test)]
+use proto_snmp::testing::{Staleness, salts_exhausted, staleness};
 
 pub fn auth(protocol: AuthProtocol) -> async_snmp::AuthProtocol {
     match protocol {
@@ -70,77 +75,6 @@ fn value(value: Value) -> SnmpValue {
             tag: 0,
             data: other.to_string().into_bytes(),
         },
-    }
-}
-
-/// Whether the error says that the DES salts of the current epoch are used up.
-pub fn salts_exhausted(error: &Error) -> bool {
-    match error {
-        Error::SharedOperation { source } => salts_exhausted(source),
-        Error::Exchange { source, .. } => salts_exhausted(source),
-        Error::Privacy(PrivacyError::DesSaltExhausted { .. }) => true,
-        _ => false,
-    }
-}
-
-/// What an error says about the client that met it.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Staleness {
-    /// The engine changed, or the keys no longer fit: the device may have been replaced.
-    Stale,
-    /// No answer: suspect after several in a row.
-    Timeout,
-    Fresh,
-}
-
-pub fn staleness(error: &Error) -> Staleness {
-    match error {
-        Error::SharedOperation { source } => staleness(source),
-        Error::Exchange { source, .. } => staleness(source),
-        Error::Timeout { .. } => Staleness::Timeout,
-        Error::Auth { .. } => Staleness::Stale,
-        Error::Report { status, .. } => match **status {
-            ReportStatus::UnknownEngineId { .. }
-            | ReportStatus::WrongDigest { .. }
-            | ReportStatus::DecryptionError { .. } => Staleness::Stale,
-            _ => Staleness::Fresh,
-        },
-        _ => Staleness::Fresh,
-    }
-}
-
-/// The error of the port. Only what async-snmp says about the exchange passes, which holds the
-/// address but never a community or a key.
-pub fn error(target: SocketAddr, error: &Error) -> SnmpError {
-    let credential = |reason| SnmpError::Credential { target, reason };
-    match error {
-        Error::SharedOperation { source } => self::error(target, source),
-        Error::Exchange { source, .. } => self::error(target, source),
-        Error::Timeout { .. } => SnmpError::Timeout { target },
-        Error::Auth { .. } => credential("the answer failed authentication"),
-        Error::Report { status, .. } => match **status {
-            ReportStatus::UnknownUserName { .. } => credential("unknown user"),
-            ReportStatus::WrongDigest { .. } => credential("wrong digest"),
-            ReportStatus::DecryptionError { .. } => credential("decryption failed"),
-            ReportStatus::UnsupportedSecurityLevel { .. } => {
-                credential("unsupported security level")
-            }
-            _ => failed(target, error),
-        },
-        Error::Snmp { status, index, .. } => SnmpError::Agent {
-            target,
-            status: status.to_string(),
-            code: status.as_i32(),
-            index: *index,
-        },
-        _ => failed(target, error),
-    }
-}
-
-fn failed(target: SocketAddr, error: &Error) -> SnmpError {
-    SnmpError::Failed {
-        target,
-        message: error.to_string(),
     }
 }
 
