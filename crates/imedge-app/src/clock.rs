@@ -1,6 +1,7 @@
 //! The wall clock in milliseconds since the Unix epoch, for the positions of the change stream and
 //! the times of a discovery. A test that needs a clock of its own passes a time to
-//! `millis_since_epoch`. A change of the answer for a clock before 1970 is made here.
+//! `millis_since_epoch`. A change of the answer for a clock before 1970 is made here, and in the
+//! copy of `now_ms` that the sweep of the protocol crate `proto-snmp` holds.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

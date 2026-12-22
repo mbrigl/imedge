@@ -48,8 +48,8 @@ A `Secret`, a community or a password, shows itself to no formatter; a `Credenti
 in a log line shows `Secret(***)` in its place. The caller applies its own rules, such as the
 context or the user a device profile names, before it hands a credential to the crate.
 
-The crate depends on async-snmp, tokio, and bytes. It is a protocol crate of the IMEdge Node in
-Rust: it holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitoring system.
+The crate depends on async-snmp and tokio. It is a protocol crate of the IMEdge Node in Rust: it
+holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitoring system.
 
 ## Using it from another workspace
 

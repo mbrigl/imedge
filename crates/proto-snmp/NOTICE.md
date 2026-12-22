@@ -15,4 +15,3 @@ the pacing the node passes stays in the node.
   stand beside the copy. The crate depends on the first change, the limit of DES and 3DES
   padding, and on the third, client sockets bound without `SO_REUSEADDR`.
 - `tokio`, MIT.
-- `bytes`, MIT.

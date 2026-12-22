@@ -88,7 +88,7 @@ const FINISHED: u8 = 2;
 const ABORTED: u8 = 3;
 const FAILED: u8 = 4;
 
-/// A sweep that runs, on a UDP socket of its own.
+/// A sweep that runs, on a UDP socket of its own. Its `Debug` shows its number alone.
 pub struct Sweep {
     shared: Arc<Shared>,
 }
@@ -146,6 +146,14 @@ impl Sweep {
     /// Stops the sweep; false where it no longer ran.
     pub fn stop(&self) -> bool {
         self.shared.end(ABORTED)
+    }
+}
+
+impl std::fmt::Debug for Sweep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sweep")
+            .field("id", &self.shared.id)
+            .finish_non_exhaustive()
     }
 }
 
@@ -401,7 +409,7 @@ fn receive(socket: &UdpSocket, shared: &Shared, answered: &Answered) {
     loop {
         match socket.recv_from(&mut buffer) {
             Ok((length, peer)) => {
-                let data = bytes::Bytes::copy_from_slice(&buffer[..length]);
+                let data = buffer[..length].to_vec().into();
                 let Ok(decoded) = CommunityMessage::decode(data, DecodeConfig::default()) else {
                     continue;
                 };

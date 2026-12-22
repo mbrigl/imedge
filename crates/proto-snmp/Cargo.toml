@@ -19,8 +19,6 @@ testing = []
 # §1). A workspace that builds this crate patches it (OPS-consumers-name-async-snmp-patch).
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
-# The buffer async-snmp decodes a message of the sweep from.
-bytes.workspace = true
 
 # No dev-dependency: a workspace that builds this crate from a git dependency runs its tests,
 # the padding test of OPS-consumers-name-async-snmp-patch §2 among them, with `cargo test -p`.

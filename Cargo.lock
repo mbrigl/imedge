@@ -2072,7 +2072,6 @@ name = "proto-snmp"
 version = "0.1.0"
 dependencies = [
  "async-snmp",
- "bytes",
  "tokio",
 ]
 

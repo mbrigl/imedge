@@ -33,11 +33,9 @@ fn agent() -> (u16, JoinHandle<usize>) {
     let answering = thread::spawn(move || {
         let mut buffer = vec![0u8; 65_507];
         let (length, peer) = socket.recv_from(&mut buffer).unwrap();
-        let request = CommunityMessage::decode(
-            bytes::Bytes::copy_from_slice(&buffer[..length]),
-            DecodeConfig::default(),
-        )
-        .unwrap();
+        let request =
+            CommunityMessage::decode(buffer[..length].to_vec().into(), DecodeConfig::default())
+                .unwrap();
         assert_eq!(request.value.community().as_bytes(), COMMUNITY.as_bytes());
         let id = request.value.into_pdu().unwrap().request_id();
         let binding = async_snmp::VarBind::new(
@@ -67,8 +65,9 @@ fn wait_for(sweep: &Sweep) -> SweepProgress {
     }
 }
 
-// Ticket 04 of protocol-crates: a sweep over a range with one answering agent hands its answer to
-// the caller and counts the requests and bytes it sent; a skipped address costs no request.
+// A sweep over a range with one answering agent hands its answer to the caller and counts the
+// requests and bytes it sent; a skipped address costs no request.
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn a_sweep_hands_on_the_answer_of_a_range_and_counts_what_it_sent() {
     let (port, agent) = agent();
