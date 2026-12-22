@@ -1,61 +1,35 @@
-//! The TCP collector: it implements the port `PollCollector` by connection attempts and closes
-//! each connection once established, without sending a byte (SEC-collectors-only-read). It
-//! delivers raw values; the scenario maps them (ARC-protocol-neutral-scenarios §2).
-//!
-//! Mirrors im-edge/tcp-feature@c069774: the attempts of the PHP
-//! `tcp.check`: a target is reachable when one of its attempts connects.
+//! The TCP collector: it implements the port `PollCollector` on the protocol crate `proto-tcp`,
+//! which closes each connection once established, without sending a byte
+//! (SEC-collectors-only-read). It turns the scenario's request and the targets into the crate's
+//! attempts and addresses, and the crate's answers into raw values and the answer of the poll
+//! (ARC-protocol-crates-beside-the-core §15). It delivers raw values; the scenario maps them
+//! (ARC-protocol-neutral-scenarios §2).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;
-use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::net::SocketAddr;
+// The tests below take these from this module.
+#[cfg(test)]
+use std::sync::{Condvar, Mutex};
+#[cfg(test)]
 use std::thread;
-use std::time::Instant;
 
 use imedge_app::Answer;
 use imedge_app::ports::PollCollector;
-use imedge_app::sync::lock;
 use imedge_domain::scenario::{TcpConnect, raw};
 use imedge_domain::{RawValue, RawValues, Request, Target};
+use proto_tcp::{Attempts, Checker, Reach};
 
 /// Checks up to `parallel` targets at once, each on a thread of its own. The limit holds for the
 /// collector as a whole, across the polls of all slots and scenarios that share it.
 pub struct TcpCollector {
-    parallel: usize,
-    /// How many targets are being checked now.
-    running: Mutex<usize>,
-    freed: Condvar,
-    /// Set when the node stops: no further target gets a permit.
-    stopping: AtomicBool,
+    checker: Checker,
 }
 
 impl TcpCollector {
     pub fn new(parallel: usize) -> Self {
         TcpCollector {
-            parallel: parallel.max(1),
-            running: Mutex::new(0),
-            freed: Condvar::new(),
-            stopping: AtomicBool::new(false),
-        }
-    }
-
-    /// Waits until fewer than `parallel` targets are being checked, and counts one more; None
-    /// once the node stops.
-    fn acquire(&self) -> Option<Permit<'_>> {
-        let mut running = lock(&self.running);
-        loop {
-            if self.stopping.load(Ordering::Acquire) {
-                return None;
-            }
-            if *running < self.parallel {
-                *running += 1;
-                return Some(Permit(self));
-            }
-            running = self
-                .freed
-                .wait(running)
-                .unwrap_or_else(PoisonError::into_inner);
+            checker: Checker::new(parallel),
         }
     }
 
@@ -66,35 +40,17 @@ impl TcpCollector {
         addrs: &[SocketAddr],
         check: impl Fn(SocketAddr) -> (RawValues, Answer) + Sync,
     ) -> Vec<(RawValues, Answer)> {
-        let results = Mutex::new(vec![(RawValues::new(), Answer::None); addrs.len()]);
-        thread::scope(|s| {
-            for (i, addr) in addrs.iter().enumerate() {
-                let Some(permit) = self.acquire() else { break };
-                let (results, check) = (&results, &check);
-                s.spawn(move || {
-                    let raw = check(*addr);
-                    drop(permit);
-                    lock(results)[i] = raw;
-                });
-            }
-        });
-        std::mem::take(&mut *lock(&results))
+        self.checker
+            .each(addrs, check)
+            .into_iter()
+            .map(|answer| answer.unwrap_or((RawValues::new(), Answer::None)))
+            .collect()
     }
 
     /// How many targets are being checked now, for a test.
     #[cfg(test)]
     fn running(&self) -> usize {
-        *self.running.lock().unwrap()
-    }
-}
-
-/// One target's share of the limit, given back when the check ends.
-struct Permit<'a>(&'a TcpCollector);
-
-impl Drop for Permit<'_> {
-    fn drop(&mut self) {
-        *lock(&self.0.running) -= 1;
-        self.0.freed.notify_one();
+        self.checker.running()
     }
 }
 
@@ -129,38 +85,37 @@ impl PollCollector for TcpCollector {
                 })
             })
             .collect::<io::Result<Vec<_>>>()?;
-        Ok(self.check_each(&addrs, |addr| check(addr, connect)))
+        let attempts = attempts_of(connect);
+        Ok(self.check_each(&addrs, |addr| raw_of(proto_tcp::connect(addr, &attempts))))
     }
 
     fn stop(&self) {
-        // Under the lock, so that no acquire misses the notification between its check and wait.
-        let _running = lock(&self.running);
-        self.stopping.store(true, Ordering::Release);
-        self.freed.notify_all();
+        self.checker.stop();
     }
 }
 
-/// One target: an attempt, and after each failed one the next delay and another attempt.
-fn check(addr: SocketAddr, connect: &TcpConnect) -> (RawValues, Answer) {
-    let mut delays = connect.retry_delays.iter();
-    loop {
-        let start = Instant::now();
-        if let Ok(stream) = TcpStream::connect_timeout(&addr, connect.connect_timeout) {
-            let elapsed = start.elapsed();
-            drop(stream);
-            let raw = vec![
+/// The attempts of the scenario's request in the words of `proto-tcp`.
+fn attempts_of(connect: &TcpConnect) -> Attempts {
+    Attempts {
+        connect_timeout: connect.connect_timeout,
+        retry_delays: connect.retry_delays.clone(),
+    }
+}
+
+/// What `proto-tcp` observed of one target, as its raw values and the answer of the poll.
+fn raw_of(reach: Reach) -> (RawValues, Answer) {
+    match reach {
+        Reach::Connected(elapsed) => (
+            vec![
                 (raw::REACHABLE.to_owned(), RawValue::Boolean(true)),
                 (raw::CONNECT_TIME.to_owned(), RawValue::Duration(elapsed)),
-            ];
-            return (raw, Answer::Whole);
-        }
-        match delays.next() {
-            Some(delay) => thread::sleep(*delay),
-            None => {
-                let raw = vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))];
-                return (raw, Answer::None);
-            }
-        }
+            ],
+            Answer::Whole,
+        ),
+        Reach::Unreachable => (
+            vec![(raw::REACHABLE.to_owned(), RawValue::Boolean(false))],
+            Answer::None,
+        ),
     }
 }
 

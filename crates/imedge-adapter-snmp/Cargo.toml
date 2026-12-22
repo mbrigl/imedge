@@ -1,6 +1,6 @@
 [package]
 name = "imedge-adapter-snmp"
-description = "The SNMP port on async-snmp: v1, v2c, and v3 with every protocol of G-2"
+description = "The SNMP port on proto-snmp: v1, v2c, and v3 with every protocol of G-2"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,22 +10,24 @@ publish.workspace = true
 [dependencies]
 imedge-app.workspace = true
 imedge-domain.workspace = true
-bytes.workspace = true
+proto-snmp.workspace = true
 socket2.workspace = true
-# OPS-crates-chosen-per-port §1: the RustCrypto backend, without the mib and crypto-fips features.
-async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 [features]
 # The hooks for tests, `cached_clients` and `built_clients` of `SnmpCollector`, for the tests
-# alone; a build without it offers none of them.
-testing = []
+# alone; a build without it offers none of them. They forward to the hooks of proto-snmp.
+testing = ["proto-snmp/testing"]
 
 [dev-dependencies]
 imedge-adapter-snmp = { workspace = true, features = ["testing"] }
+proto-snmp = { workspace = true, features = ["testing"] }
+bytes.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+# OPS-crates-chosen-per-port §1: the RustCrypto backend, without the mib and crypto-fips features;
+# the tests reach the words of async-snmp through the hooks of proto-snmp and its agent.
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto", "agent"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt", "std"] }
 

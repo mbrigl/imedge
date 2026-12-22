@@ -1,6 +1,8 @@
 # The workspace of the node (ARC-composition-roots-only-wire): the domain crate, the application
 # crate with the port traits, one crate per adapter, and the composition crates of the roles:
-# imedge-node of the edge and imedge-hub of the hub (ARC-roles-by-composition §5).
+# imedge-node of the edge and imedge-hub of the hub (ARC-roles-by-composition §5). Beside them,
+# the protocol crates `proto-<name>` depend on no crate of the core
+# (ARC-protocol-crates-beside-the-core §10 to §15).
 [workspace]
 resolver = "3"
 members = ["crates/*"]
@@ -41,6 +43,9 @@ imedge-adapter-node-link = { path = "crates/imedge-adapter-node-link" }
 imedge-hub-load = { path = "crates/imedge-hub-load" }
 imedge-adapter-rest = { path = "crates/imedge-adapter-rest" }
 imedge-adapter-php-mysql = { path = "crates/imedge-adapter-php-mysql" }
+proto-tcp = { path = "crates/proto-tcp" }
+proto-icmp = { path = "crates/proto-icmp" }
+proto-snmp = { path = "crates/proto-snmp" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",

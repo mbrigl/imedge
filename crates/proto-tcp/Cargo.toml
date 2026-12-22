@@ -1,0 +1,21 @@
+[package]
+name = "proto-tcp"
+description = "TCP connection checks of many addresses, with attempts, a timeout, and a limit of parallel work"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# A protocol crate declares its licence and stays unpublished itself, not through the workspace
+# (OPS-protocol-crates-carry-their-notices §1, OPS-protocol-crates-start-here §3).
+license = "MIT"
+publish = false
+
+[features]
+# The hooks for tests of a caller: how many addresses are being checked now.
+testing = []
+
+[dev-dependencies]
+# A port that refuses a connection and stays held: a socket bound but not listening.
+socket2.workspace = true
+
+[lints]
+workspace = true

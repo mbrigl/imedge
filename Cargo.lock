@@ -1190,7 +1190,7 @@ version = "0.1.0"
 dependencies = [
  "imedge-app",
  "imedge-domain",
- "socket2",
+ "proto-icmp",
 ]
 
 [[package]]
@@ -1304,6 +1304,7 @@ dependencies = [
  "imedge-adapter-snmp",
  "imedge-app",
  "imedge-domain",
+ "proto-snmp",
  "serde_json",
  "socket2",
  "tokio",
@@ -1363,6 +1364,7 @@ version = "0.1.0"
 dependencies = [
  "imedge-app",
  "imedge-domain",
+ "proto-tcp",
  "serde_json",
  "socket2",
 ]
@@ -2056,6 +2058,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
 dependencies = [
  "prost",
+]
+
+[[package]]
+name = "proto-icmp"
+version = "0.1.0"
+dependencies = [
+ "socket2",
+]
+
+[[package]]
+name = "proto-snmp"
+version = "0.1.0"
+dependencies = [
+ "async-snmp",
+ "tokio",
+]
+
+[[package]]
+name = "proto-tcp"
+version = "0.1.0"
+dependencies = [
+ "socket2",
 ]
 
 [[package]]
