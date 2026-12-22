@@ -38,9 +38,11 @@ dependencies of the protocol crates.
 
 - [ ] Given the specification after the change, when `scripts/check-traceability.sh` runs, then
       it no longer lists G-12 as pending.
-- [ ] Given a synthetic graph in which a protocol crate depends on `imedge-app`, when the
+- [ ] Given a synthetic graph in which a protocol crate depends on `imedge-domain`, when the
       structural test that cites G-12 runs on it, then it fails naming the crate; the case exists
       today in `a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found`.
+- [ ] Given a synthetic graph in which a protocol crate depends on `imedge-app`, when that test
+      runs on it, then it fails naming the crate; the ticket adds the case.
 - [ ] Given the change, when `scripts/check-docs.sh` runs, then it passes.
 
 ## Read first

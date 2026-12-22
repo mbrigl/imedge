@@ -40,6 +40,9 @@ unattended:
 - A unit test decides each criterion.
 - Its scope is two `Debug` impls, and a wrong result costs one revert.
 - It touches nothing OPS-claude-code-human-merges keeps with the human.
+- Its review checks it against the threats of the specification
+  ([OPS-claude-code-human-merges §9](../../adr/OPS-claude-code-human-merges.md)), since it decides
+  what a formatter shows of a community (Q-4).
 - A wrong result shows in the new tests, which are seen to fail with the derived `Debug`.
 - The stop: where a caller formats a claim and needs the community, the session hands off with
   that caller named.

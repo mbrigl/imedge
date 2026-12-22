@@ -2,9 +2,9 @@
 
 ## What to build
 
-Eight accepted ADRs under `docs/adr/`, written within four days in pull requests #27 to #30,
-decide how the commands of the edge's program and the hub that run as root reach files, sockets,
-and helpers:
+Eight accepted ADRs under `docs/adr/`, dated 2026-12-13 and 2026-12-14 in pull requests #27 to
+#30, decide how the commands of the edge's program and the hub that run as root reach files,
+sockets, and helpers:
 
 - `SEC-root-gives-what-it-made`;
 - `SEC-root-refuses-world-writable-directories`;

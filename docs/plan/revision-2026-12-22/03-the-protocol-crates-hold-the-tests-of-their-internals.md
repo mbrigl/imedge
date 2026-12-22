@@ -28,6 +28,8 @@ test of an adapter still needs through the adapter's interface. It makes `Client
 `ClientCache` concrete again where nothing else needs them generic, and deletes the modules of
 the adapter that hold nothing else. The node behaves as before.
 
+If the human keeps the second half of G-12 in ticket 01, this ticket is deleted unworked.
+
 ## Acceptance criteria
 
 - [ ] Given the moved tests, when `cargo test -p proto-snmp`, `-p proto-icmp`, and `-p proto-tcp`
@@ -68,6 +70,9 @@ unattended:
 - Its scope is the three protocol crates and their adapters, and a wrong result costs one revert.
 - It touches nothing OPS-claude-code-human-merges keeps with the human. G-12 no longer freezes the
   old tests once ticket 01 lands.
+- Its review checks it against the threats of the specification
+  ([OPS-claude-code-human-merges §9](../../adr/OPS-claude-code-human-merges.md)), since it moves
+  the tests of the key cache, the DES boots epoch, and the reading of privacy errors (Q-4).
 - A test lost in the move shows in `scripts/sensor-tests-kept.sh`, which the review reads; each
   moved test is seen to fail with its change taken out.
 - The stop: where a test cannot move without a dev-dependency of `proto-snmp`, or without

@@ -15,8 +15,9 @@ exactly as before:
 - the error on open of `Pinger`, "admit the group of the node" (`crates/proto-icmp/src/lib.rs`).
 
 A consumer's sweep logs as "imedge: discovery job", and its threads carry this node's names. The
-reviews of tickets 02, 04, and 05 of the spec `protocol-crates` named it, each ticket's hand-off
-left it as a doubt, and ticket 05 asked the design revision to treat it as one class.
+review of ticket 02 of the spec `protocol-crates` named the ICMP error. The hand-offs of tickets
+03, 04, and 05 left the thread names and log lines as doubts, and ticket 05 asked the design
+revision to treat them as one class.
 
 Two ways, which the human chooses between before the work starts:
 
