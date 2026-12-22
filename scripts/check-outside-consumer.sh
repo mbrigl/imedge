@@ -118,8 +118,11 @@ export CARGO_TARGET_DIR="$tmp/target"
 unset CARGO_BUILD_TARGET
 
 echo "$name: the outside workspace builds the protocol crates of ${rev:0:12} from file://$ROOT"
-if [[ -n "$(git -C "$ROOT" status --porcelain -- crates/proto-tcp crates/proto-icmp crates/proto-snmp vendor 2> /dev/null)" ]]; then
-  echo "$name: the working tree changes a protocol crate or vendor/; the run builds HEAD without them"
+dirty="$(git -C "$ROOT" status --porcelain -- crates/proto-tcp crates/proto-icmp crates/proto-snmp \
+  vendor 2> /dev/null)"
+if [[ -n "$dirty" ]]; then
+  echo "$name: the working tree changes a protocol crate or vendor/;" \
+    "the run builds HEAD without them"
 fi
 
 # The commit into Cargo's git cache, with no network: the git source is the clone, and crates.io
@@ -127,7 +130,8 @@ fi
 (cd "$ws" && cargo fetch --config 'source.crates-io.replace-with = "outside-consumer-none"' \
   --config "source.outside-consumer-none.directory = \"$tmp/empty\"") > "$tmp/fetch.log" 2>&1
 
-# run <log> <cargo arguments...> — one offline cargo command in the workspace, its output in the log.
+# run <log> <cargo arguments...> — one offline cargo command in the workspace, its output in the
+# log.
 run() {
   local log="$1"
   shift
@@ -149,20 +153,26 @@ fi
 grep -q "^test $padding_test \.\.\. ok$" "$tmp/test.log" \
   || fail "with the patch entry, the test $padding_test did not run in the outside workspace"
 passed="$(grep -c '^test .* \.\.\. ok$' "$tmp/test.log")"
-echo "$name: with the patch entry, it builds proto-tcp, proto-icmp, and proto-snmp, and $passed tests pass, $padding_test among them"
+echo "$name: with the patch entry, it builds proto-tcp, proto-icmp, and proto-snmp," \
+  "and $passed tests pass, $padding_test among them"
 
 # Without the patch: the release of async-snmp from the cache, and proto-snmp must fail.
 manifest 0 > "$ws/Cargo.toml"
 rm -f "$ws/Cargo.lock"
 if run "$tmp/unpatched.log" test --no-fail-fast -p proto-snmp; then
-  fail "without the patch entry, proto-snmp builds and $padding_test passes: the test does not see the patch"
+  fail "without the patch entry, proto-snmp builds and $padding_test passes:" \
+    "the test does not see the patch"
 fi
-if ! grep -q '^source = "registry+' <<< "$(grep -A2 '^name = "async-snmp"$' "$ws/Cargo.lock" 2> /dev/null)"; then
+locked="$(grep -A2 '^name = "async-snmp"$' "$ws/Cargo.lock" 2> /dev/null)"
+if ! grep -q '^source = "registry+' <<< "$locked"; then
   tail -n 20 "$tmp/unpatched.log" >&2
-  fail "without the patch entry, cargo found no release of async-snmp offline: the variant decides nothing"
+  fail "without the patch entry, cargo found no release of async-snmp offline:" \
+    "the variant decides nothing"
 fi
-if grep -q "no method named \`socket\` found for struct \`NotificationReceiverBuilder\`" "$tmp/unpatched.log"; then
-  echo "$name: without the patch entry, proto-snmp does not build on the release of async-snmp, which lacks NotificationReceiverBuilder::socket — as expected"
+unbuilt="no method named \`socket\` found for struct \`NotificationReceiverBuilder\`"
+if grep -q "$unbuilt" "$tmp/unpatched.log"; then
+  echo "$name: without the patch entry, proto-snmp does not build on the release of async-snmp," \
+    "which lacks NotificationReceiverBuilder::socket — as expected"
 elif grep -q "^test $padding_test \.\.\. FAILED$" "$tmp/unpatched.log"; then
   echo "$name: without the patch entry, $padding_test fails — as expected"
 else

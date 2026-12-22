@@ -56,7 +56,8 @@ manifest_takes_the_readme_entry() {
     "proto-icmp = { git = \"file://$dir\", rev = \"$head\" }" \
     "proto-snmp = { git = \"file://$dir\", rev = \"$head\" }" \
     "async-snmp = { git = \"file://$dir\", rev = \"$head\" }"; do
-    grep -qxF -- "$line" <<< "$out" || { echo "the manifest lacks: $line" >&2; echo "$out" >&2; return 1; }
+    grep -qxF -- "$line" <<< "$out" \
+      || { echo "the manifest lacks: $line" >&2; echo "$out" >&2; return 1; }
   done
   # The patch entry stands under [patch.crates-io], after the dependencies.
   grep -q '^async-snmp = ' <<< "$(grep -A1 -xF '[patch.crates-io]' <<< "$out")" \
