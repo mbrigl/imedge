@@ -24,6 +24,13 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   the domain, such as the service manager.
 - **Adapter** — A crate `imedge-adapter-<name>` that implements one or more ports for one
   technology.
+- **Protocol crate** — A crate of this workspace that holds the client or receiving side of one
+  network protocol toward monitored devices, SNMP, ICMP, or TCP, with types of its own and no
+  dependency on the domain, the application crate, an adapter, or Icinga. _Avoid:_ shared adapter,
+  protocol library.
+- **Discovery solution** — The maintainer's separate project of network and host inventory,
+  topology, and allowed communication, whose core knows no protocol and no vendor; it uses the
+  protocol crates. _Avoid:_ discovery project, inventory solution.
 - **Composition root** — The crate of a node role that wires adapters to ports and builds its
   program: `imedge-node` with `imedge` for the edge, `imedge-hub` with `imedge-hub` for the hub.
 - **Composition crate** — The name the ADRs of the roles give the **Composition root** of a role.
