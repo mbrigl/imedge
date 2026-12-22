@@ -41,7 +41,7 @@ the caller's callback with the answering address and its variable bindings, and 
 message. The caller hands each address as `Ok(Some(address))`, an address the sweep must not ask
 as `Ok(None)`, which costs no request, or an error, which fails the sweep where it comes; the sweep
 skips IPv6 addresses. `Sweep::progress` tells its state, its times, and the requests and bytes it
-sent, and `Sweep::stop` ends it. The community goes to every address the caller hands as
+sent, and `Sweep::stop` ends it. The community goes to each IPv4 address the caller hands as
 `Ok(Some(_))` and to no other.
 
 A `Secret`, a community or a password, shows itself to no formatter; a `Credential` or a `Target`
