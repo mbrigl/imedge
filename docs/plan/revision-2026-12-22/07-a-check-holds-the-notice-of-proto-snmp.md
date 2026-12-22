@@ -14,19 +14,29 @@ Ticket 05 added the third change by hand. No check holds the count.
 
 This ticket adds a check, in the structural test `crates/imedge-node/tests/architecture.rs` beside
 `each_protocol_crate_carries_its_licence_and_notices`, or in a script, as the session judges. It
-fails where the local changes that `vendor/NOTICE.md` lists, or the marked places of the copy,
-outnumber the changes that `NOTICE.md` and `README.md` of `proto-snmp` name, or where a function a
-change names in `vendor/NOTICE.md` is missing from them. How a change is named in the crate's files
-is the session's to fix, so that the check can read it.
+fails:
+
+- where a change that `vendor/NOTICE.md` lists is not named, by the function `vendor/NOTICE.md`
+  names for it, in `NOTICE.md` and in `README.md` of `proto-snmp`;
+- where a file of the copy holds a comment `Local patch of imedge-rs` and no listed change names
+  that file.
+
+Today the copy holds seven such comments in four files (`src/util.rs`, `src/message/v3.rs`,
+`src/transport/udp.rs`, `src/notification/mod.rs`). The crate's files name the changes by what
+they do, not by `decode_scoped_pdu` or `UdpTransportBuilder::build`. So the same change rewords
+the two notices of the crate to name each change by its function.
 
 ## Acceptance criteria
 
-- [ ] Given today's tree, when the check runs, then it passes.
+- [ ] Given the tree after the change, with the notices of `proto-snmp` reworded to name each
+      change by its function, when the check runs, then it passes.
 - [ ] Given a copy of the files in which `proto-snmp/NOTICE.md` names two of the three changes,
       when the check runs on it, then it fails naming the missing change; the case is a fixture of
       the test, and the test is seen to fail on it.
 - [ ] Given a fourth change listed in `vendor/NOTICE.md` and named in neither file of the crate,
       when the check runs, then it fails.
+- [ ] Given a comment `Local patch of imedge-rs` in a file of the copy that no listed change names,
+      when the check runs, then it fails naming the file.
 
 ## Read first
 
