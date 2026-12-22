@@ -52,6 +52,9 @@ fn agent() -> (u16, JoinHandle<usize>) {
     (port, answering)
 }
 
+/// What the caller of a sweep received: each answering address and its bindings.
+type Heard = Arc<Mutex<Vec<(SocketAddr, Vec<VarBind>)>>>;
+
 fn wait_for(sweep: &Sweep) -> SweepProgress {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -73,7 +76,7 @@ fn a_sweep_hands_on_the_answer_of_a_range_and_counts_what_it_sent() {
         .map(|n| Ok(Some(IpAddr::from([127, 0, 0, n]))))
         .collect();
     addresses.insert(2, Ok(None));
-    let heard: Arc<Mutex<Vec<(SocketAddr, Vec<VarBind>)>>> = Arc::default();
+    let heard: Heard = Arc::default();
     let into = Arc::clone(&heard);
     let pacing = Pacing {
         burst: 2,
