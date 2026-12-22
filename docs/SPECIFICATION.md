@@ -56,8 +56,8 @@ The node is the active monitoring part beside the discovery solution: it polls s
 measurements and receives traps. The protocols it speaks to devices stand in protocol crates that
 know neither this node's core nor the discovery solution, and both use them through thin adapters.
 Icinga 2 and Icinga Web 2 stay, for now, a layer of this project: adapters at the edge with the
-existing compatibility. They are no part of the discovery solution, and the protocol crates and
-the domain do not depend on them.
+existing compatibility. They are no part of the discovery solution, and neither the protocol
+crates nor the domain and application logic those crates touch depend on them.
 
 ## Strategy
 

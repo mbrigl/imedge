@@ -22,7 +22,14 @@ to it. `docs/ARCHITECTURE.md` shows the new kind of crate.
   `NOTICE.md`, `license = "MIT"`, and `publish = false`, and its `NOTICE.md` names
   `im-edge/tcp-feature` for the moved `Mirrors` marker.
 - [ ] Given the sources of the protocol crates and of the domain, when the structural test reads
-  them, then it finds no word `icinga` and no identifier of an SNMP set request.
+  them, then it finds no word `icinga`.
+- [ ] Given the sources of the protocol crates, when the structural test reads them, then it finds
+  no identifier of an SNMP set request.
+- [ ] Given the workspace, when the structural test reads `cargo metadata`, then no crate other
+  than an adapter or a composition crate depends on `imedge-adapter-icinga`,
+  `imedge-adapter-compat`, or a crate whose name starts with `icinga`.
+- [ ] Given the new tests, when the traceability check reads them, then each cites the proposed
+  ADR it verifies; the markers that cite ARC-composition-roots-only-wire stay as they are.
 - [ ] Given the workspace, when the structural test reads `cargo metadata`, then no crate depends on
   `hivevm-pki` or `hivevm-tls`, and no protocol crate holds a scenario, a profile, a recorded walk
   reader, or a `.snmprec` file.

@@ -84,7 +84,11 @@ types with the same settings.
 - The hooks for tests of the SNMP adapter keep their names and forward to hooks of the protocol
   crate behind a feature for tests.
 - The patch of async-snmp stays as it is. The SNMP protocol crate's README states the patch entry a
-  consumer adds, and the crate carries a test of the DES padding of a whole block.
+  consumer adds, and the crate carries a test of the DES padding of a whole block that needs no
+  dev-dependency.
+- The citations and the `Verifies:` markers of ARC-composition-roots-only-wire stay until the
+  maintainer accepts its successor. The change of that acceptance moves them, as the step of the
+  `propose-adr` skill on the acceptance of a superseding ADR says.
 
 ## Testing decisions
 
@@ -108,8 +112,8 @@ types with the same settings.
 - The scenario engine, the device profiles, and the recorded walks.
 - `imedge-adapter-pki`, `imedge-wire`, and `imedge-link`.
 - The Icinga use cases of the application crate.
-- The answers to the open questions of pull request 42 on the licence holder and the upstream
-  author's copyright.
+- The holder of this project's licence, and whether a notice names the author of the PHP
+  repositories of im-edge. The maintainer decides both.
 
 ## ADR impact
 

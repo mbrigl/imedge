@@ -22,6 +22,8 @@ and the crate carries a test of the DES padding of a whole block.
 - [ ] Given `proto-snmp` built against the patched async-snmp, when its padding test decodes an
   answer whose DES padding is a whole block, then the answer is read; built against the release
   0.18.1 unpatched, the same test fails.
+- [ ] Given the padding test, when its manifest entries are read, then it needs no
+  dev-dependency, so that a workspace that does not hold `proto-snmp` as a member runs it.
 - [ ] Given a credential of any kind, when `proto-snmp` formats it for a log or a debug output, then
   no community, password, or key appears (Q-4).
 - [ ] Given the README of `proto-snmp`, when a reader follows it, then it names the
