@@ -68,9 +68,16 @@ impl KeyCache {
         .await
         .cloned()
     }
+
+    /// How many credentials the cache holds; a hook for tests, which only the feature `testing`
+    /// brings.
+    #[cfg(feature = "testing")]
+    pub fn held(&self) -> usize {
+        lock(&self.cells).len()
+    }
 }
 
-fn derive(key: &Key) -> Result<MasterKeys, Box<async_snmp::Error>> {
+pub fn derive(key: &Key) -> Result<MasterKeys, Box<async_snmp::Error>> {
     let (auth, auth_password, privacy) = key;
     let crypto = |e: async_snmp::v3::CryptoError| async_snmp::Error::Config(e.to_string().into());
     let mut keys =

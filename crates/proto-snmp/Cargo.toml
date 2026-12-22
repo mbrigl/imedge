@@ -1,6 +1,6 @@
 [package]
 name = "proto-snmp"
-description = "SNMP get, getNext, getBulk, and walk of many targets over a few shared UDP sockets, for v1, v2c, and v3, and the sweep of address ranges"
+description = "SNMP get, getNext, getBulk, and walk of many targets over a few shared UDP sockets, for v1, v2c, and v3, the sweep of address ranges, and the receiver of traps and informs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ publish = false
 
 [features]
 # The hooks for tests of a caller: how many clients the client keeps and built, and the caches,
-# the DES boots epoch, and the reading of errors behind them.
+# the DES boots epoch, the reading of errors behind them, and the engine of the trap receiver.
 testing = []
 
 [dependencies]

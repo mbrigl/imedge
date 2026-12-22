@@ -441,11 +441,24 @@ golden path and the test pattern an agent copies from are named here.
     number is the socket's port. While it skips addresses it also pauses once it has spent a tenth
     of its pause since the last (`SKIPPING_PER_PAUSE`), so a skipping sweep keeps at most about
     9 % of a core, whatever one skip costs. `Sweep::progress` and `Sweep::stop` serve its caller.
-    The feature `testing` forwards the counts of clients kept and built, and opens the client
-    cache, the DES boots epoch, the reading of errors, and the pace of a sweep to the unit tests of
-    the SNMP adapter.
-- **`imedge-adapter-snmp`** — `SnmpPort` and `DiscoveryPort` on the protocol crate `proto-snmp`
-  (above), and the trap receiver on async-snmp with its RustCrypto backend, for v1,
+    `TrapReceiver::start` receives traps and informs of v1, v2c, and v3 on one UDP socket its
+    caller bound or was passed, on the notification receiver of async-snmp, and keeps that socket
+    for its whole life. It asks the caller's `Judgement` for each trap from within the acceptance
+    policy of async-snmp, with the source and a `Claim` (the community, or the SNMPv3 user, its
+    level, and the caller's credential whose keys checked it), and builds the crate's `Trap`, in
+    the form of SNMPv2 that RFC 3584 derives for an SNMPv1 trap, only for the caller to take it; an
+    inform is acknowledged only where the caller took it. When the caller's users change, it
+    builds the notification receiver anew on a duplicate of the socket, with the master keys of
+    its key cache. The engine ID and boots of SNMPv3 informs live in the file the caller names, and
+    the boots rise with every start and every new build; a build that keeps failing raises them
+    once. It hands the count of SNMPv3 messages async-snmp refused before the policy to
+    `Judgement::refused`, and no line it reports names a community, a user, or a key (Q-4). The
+    feature `testing` forwards the counts of clients kept and built, and opens the client cache,
+    the DES boots epoch, the key cache, the translation from async-snmp and its reading of errors,
+    the pace of a sweep, and the engine of the trap receiver to the unit tests of the SNMP
+    adapter.
+- **`imedge-adapter-snmp`** — `SnmpPort`, `DiscoveryPort`, and the trap receiver on the protocol
+  crate `proto-snmp` (above), which builds on async-snmp with its RustCrypto backend, for v1,
   v2c, and SNMPv3 with every authentication and privacy protocol of G-2
   ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds
   async-snmp from a copy under `vendor/async-snmp/` with three local changes: it accepts a whole
@@ -459,10 +472,10 @@ golden path and the test pattern an agent copies from are named here.
   the words of `proto-snmp` and its answers back, one to one (`translate.rs`); `Settings` is the
   crate's. The application crate applies the context and user rules of a device profile before a
   credential reaches the port. The hooks for tests `cached_clients` and `built_clients` forward to
-  the crate's. The unit tests of the client cache, the DES boots epoch, and the reading of errors
-  stay in `clients.rs`, `des.rs`, and `convert.rs` and run against the crate's through its feature
-  `testing`; `keys.rs` and `convert.rs` keep the key cache and the translation from async-snmp that
-  the trap receiver uses. Its tests run against snmpsim, which
+  the crate's. The unit tests of the client cache, the DES boots epoch, the key cache, and the
+  translation from async-snmp with its reading of errors stay in `clients.rs`, `des.rs`,
+  `keys.rs`, and `convert.rs`, which only the tests build, and run against the crate's through
+  its feature `testing`. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process; `tests/routing.rs` has that agent serve the routing walks per community and reads BGP
   peers and the VRFs of SNMP contexts through the adapter and `SnmpPollCollector`.
@@ -470,28 +483,28 @@ golden path and the test pattern an agent copies from are named here.
   discovery of the domain, the community, the pacing, which sends in bursts with pauses as the
   PHP node's `ScanJob` does, and the addresses of the application crate, those outside the
   allowed networks handed as skipped; it translates each answer and the progress back.
-  `traps.rs` is the receiver of traps and informs of v1, v2c, and v3 on the notification receiver of
-  async-snmp, which receives them and answers an inform, so the project needs no receiver of its
-  own. It only listens and answers an inform it took
-  ([SEC-collectors-only-read](adr/SEC-collectors-only-read.md)). It hands each notification to
-  `TrapIntake` from within the acceptance policy of async-snmp, so an inform is acknowledged only
-  once the intake queued its trap. The receiver keeps one UDP socket for its whole life, the one
-  systemd passed or one it bound itself (`TrapReceiver::start_on`, `TrapReceiver::start`), an IPv6
-  address for IPv4 too, whatever `net.ipv6.bindv6only` says.
-  async-snmp checks an SNMPv3 message with the keys of its user, which it holds by user name, so
-  the receiver of async-snmp is built anew on a duplicate of that socket when the SNMPv3 users of
-  the targets change. It never binds again, and a datagram sent meanwhile waits in the socket
+  `traps.rs` is the receiver of traps and informs of v1, v2c, and v3 on the crate's
+  `TrapReceiver`, so the project needs no receiver of its own. It only listens and answers an
+  inform it took ([SEC-collectors-only-read](adr/SEC-collectors-only-read.md)). It implements the
+  crate's `Judgement` with `TrapIntake`: it hands the intake's SNMPv3 users to the crate with their
+  security in the crate's words, translates each `Claim` into the intake's, and builds the
+  domain's `Trap` from the crate's, with each binding as text, only once the intake judged it, so
+  an inform is acknowledged only once the intake queued its trap. The receiver keeps one UDP
+  socket for its whole life, the one systemd passed or one the adapter bound itself
+  (`TrapReceiver::start_on`, `TrapReceiver::start`), an IPv6 address for IPv4 too, whatever
+  `net.ipv6.bindv6only` says. async-snmp checks an SNMPv3 message with the keys of its user, which
+  it holds by user name, so the crate builds the receiver of async-snmp anew on a duplicate of
+  that socket when the SNMPv3 users of the targets change. It never binds again, and a datagram
+  sent meanwhile waits in the socket
   ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md), the second
   local change of `vendor/async-snmp`). A lasting failure of that build is logged once a minute.
   Where two credentials share a user name with other keys, the credential of the lowest UUID is
   checked and the others' traps are refused, which the log names by credential UUID. The node is the
   authoritative engine of an SNMPv3 inform. Its engine ID and boots live in `<state
-  dir>/snmp-trap-engine`, and the boots rise with every start and every new build of the receiver,
-  so the engine's time never goes back within one boots value; a build that keeps failing raises
-  them once. The SNMPv3 messages async-snmp
-  refuses before the policy, such as one of a wrong digest, count as traps without the target's
-  credential. No log line names a community, a user, or a key (Q-4). `tests/traps.rs` sends traps
-  and informs with `snmptrap` of net-snmp.
+  dir>/snmp-trap-engine`, which the adapter names to the crate. The SNMPv3 messages async-snmp
+  refuses before the policy count as traps without the target's credential. No log line names a
+  community, a user, or a key (Q-4). `tests/traps.rs` sends traps and informs with `snmptrap` of
+  net-snmp.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
   ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own

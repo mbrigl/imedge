@@ -39,6 +39,10 @@ fn oid(oid: &Oid) -> proto_snmp::Oid {
     proto_snmp::Oid::new(oid.arcs().to_vec())
 }
 
+pub fn oid_of(oid: &proto_snmp::Oid) -> Oid {
+    Oid::new(oid.arcs().to_vec())
+}
+
 pub fn secret(secret: &Secret) -> proto_snmp::Secret {
     proto_snmp::Secret::new(secret.expose())
 }
@@ -63,7 +67,7 @@ fn credential(credential: &SnmpCredential) -> proto_snmp::Credential {
     }
 }
 
-fn security(security: &Security) -> proto_snmp::Security {
+pub fn security(security: &Security) -> proto_snmp::Security {
     match security {
         Security::NoAuthNoPriv => proto_snmp::Security::NoAuthNoPriv,
         Security::AuthNoPriv {
@@ -87,7 +91,7 @@ fn security(security: &Security) -> proto_snmp::Security {
     }
 }
 
-fn auth(protocol: AuthProtocol) -> proto_snmp::AuthProtocol {
+pub fn auth(protocol: AuthProtocol) -> proto_snmp::AuthProtocol {
     match protocol {
         AuthProtocol::Md5 => proto_snmp::AuthProtocol::Md5,
         AuthProtocol::Sha1 => proto_snmp::AuthProtocol::Sha1,
@@ -98,7 +102,7 @@ fn auth(protocol: AuthProtocol) -> proto_snmp::AuthProtocol {
     }
 }
 
-fn privacy(protocol: PrivProtocol) -> proto_snmp::PrivProtocol {
+pub fn privacy(protocol: PrivProtocol) -> proto_snmp::PrivProtocol {
     match protocol {
         PrivProtocol::Des => proto_snmp::PrivProtocol::Des,
         PrivProtocol::TripleDes => proto_snmp::PrivProtocol::TripleDes,
@@ -118,18 +122,18 @@ pub fn answer(answer: proto_snmp::Answer) -> SnmpResult {
 
 pub fn varbind(varbind: proto_snmp::VarBind) -> VarBind {
     VarBind {
-        oid: Oid::new(varbind.oid.arcs().to_vec()),
+        oid: oid_of(&varbind.oid),
         value: value(varbind.value),
     }
 }
 
-fn value(value: proto_snmp::Value) -> SnmpValue {
+pub fn value(value: proto_snmp::Value) -> SnmpValue {
     use proto_snmp::Value;
     match value {
         Value::Integer(i) => SnmpValue::Integer(i),
         Value::OctetString(b) => SnmpValue::OctetString(b),
         Value::Null => SnmpValue::Null,
-        Value::ObjectIdentifier(o) => SnmpValue::ObjectIdentifier(Oid::new(o.arcs().to_vec())),
+        Value::ObjectIdentifier(o) => SnmpValue::ObjectIdentifier(oid_of(&o)),
         Value::IpAddress(a) => SnmpValue::IpAddress(a),
         Value::Counter32(n) => SnmpValue::Counter32(n),
         Value::Gauge32(n) => SnmpValue::Gauge32(n),

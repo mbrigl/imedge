@@ -12,6 +12,10 @@ pub fn oid(oid: &Oid) -> async_snmp::Oid {
     async_snmp::Oid::from_slice(oid.arcs())
 }
 
+pub fn oid_of(oid: &async_snmp::Oid) -> Oid {
+    Oid::new(oid.arcs().to_vec())
+}
+
 pub fn auth(protocol: AuthProtocol) -> async_snmp::AuthProtocol {
     match protocol {
         AuthProtocol::Md5 => async_snmp::AuthProtocol::Md5,
@@ -39,17 +43,17 @@ pub fn privacy(protocol: PrivProtocol) -> async_snmp::PrivProtocol {
 
 pub fn varbind(varbind: async_snmp::VarBind) -> VarBind {
     VarBind {
-        oid: Oid::new(varbind.oid.arcs().to_vec()),
+        oid: oid_of(&varbind.oid),
         value: value(varbind.value),
     }
 }
 
-fn value(value: Value) -> SnmpValue {
+pub fn value(value: Value) -> SnmpValue {
     match value {
         Value::Integer(i) => SnmpValue::Integer(i),
         Value::OctetString(b) => SnmpValue::OctetString(b.to_vec()),
         Value::Null => SnmpValue::Null,
-        Value::ObjectIdentifier(o) => SnmpValue::ObjectIdentifier(Oid::new(o.arcs().to_vec())),
+        Value::ObjectIdentifier(o) => SnmpValue::ObjectIdentifier(oid_of(&o)),
         Value::IpAddress(a) => SnmpValue::IpAddress(a),
         Value::Counter32(n) => SnmpValue::Counter32(n),
         // Gauge32 and Unsigned32 share their BER tag (RFC 2578 §7.1.11).

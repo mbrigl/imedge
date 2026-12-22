@@ -44,6 +44,19 @@ skips IPv6 addresses. `Sweep::progress` tells its state, its times, and the requ
 sent, and `Sweep::stop` ends it. The community goes to each IPv4 address the caller hands as
 `Ok(Some(_))` and to no other.
 
+`TrapReceiver::start` receives SNMP v1, v2c, and v3 traps and informs on one UDP socket the caller
+bound or was passed, and keeps that socket for its whole life. For each trap the protocol lets
+through it asks the caller's `Judgement` with the trap's source and its `Claim`: the community, or
+the SNMPv3 user, its level, and the caller's credential of the user whose keys checked it. The
+caller takes the trap, which the receiver builds in the crate's `Trap` only then, or refuses it; an
+inform is acknowledged only where the caller took it. `Judgement::users` names the SNMPv3 users to
+check with; when its `generation` changes and the users differ, the receiver builds the
+notification receiver of async-snmp anew on a duplicate of the same socket. The receiver is the
+authoritative engine of SNMPv3 informs: its engine ID and boots live in the file the caller names,
+and the boots rise with every start and every new build. `Judgement::refused` hears how many
+SNMPv3 messages async-snmp refused before it could ask, such as one of a wrong digest. No line the
+receiver reports names a community, a user, or a key.
+
 A `Secret`, a community or a password, shows itself to no formatter; a `Credential` or a `Target`
 in a log line shows `Secret(***)` in its place. The caller applies its own rules, such as the
 context or the user a device profile names, before it hands a credential to the crate.
@@ -55,8 +68,9 @@ holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitori
 
 The crate is not published. A workspace names it by a git dependency on the repository of the
 IMEdge Node in Rust, pinned to a commit. The crate needs the copy of async-snmp 0.18.1 under
-`vendor/async-snmp` of that repository, which reads DES and 3DES answers padded with a whole block
-and binds its client sockets without `SO_REUSEADDR`. Cargo honours a `[patch]` only in the
+`vendor/async-snmp` of that repository, which reads DES and 3DES answers padded with a whole block,
+builds its notification receiver on a socket the caller bound, and binds its client sockets
+without `SO_REUSEADDR`. Cargo honours a `[patch]` only in the
 manifest of the workspace root, so the workspace adds the patch entry itself, pinned to the same
 commit as the crate:
 
@@ -69,9 +83,11 @@ async-snmp = { git = "https://github.com/mbrigl/imedge", rev = "<commit>" }
 ```
 
 `<commit>` is one full commit hash of that repository, the same in both entries. Without the patch
-entry the workspace builds the release of async-snmp, and the test
-`des_and_3des_answers_with_a_whole_padding_block_are_read` of this crate fails; `cargo test -p
-proto-snmp` runs it in the consumer's workspace, since the crate has no dev-dependency.
+entry the workspace builds the release of async-snmp, which lacks
+`NotificationReceiverBuilder::socket`, so the crate does not build; the test
+`des_and_3des_answers_with_a_whole_padding_block_are_read` of this crate fails without the
+padding change; `cargo test -p proto-snmp` runs it in the consumer's workspace, since the crate
+has no dev-dependency.
 
 ## Licence
 

@@ -1,81 +1,25 @@
-//! The translation between the words of the port and those of async-snmp, for the trap receiver,
-//! which still builds on async-snmp here. The translation of the client and of the sweep, the
-//! client's reading of errors among it, moved to `proto-snmp`; the tests of that reading stay here
-//! and run against the crate's through its hooks for tests.
+//! The translation between the words of async-snmp and those of the port moved to `proto-snmp`
+//! with the client, the sweep, and the trap receiver (ARC-protocol-crates-beside-the-core §15).
+//! Its tests stay here and run against the crate's translation and reading of errors through the
+//! crate's hooks for tests, with the port's words translated by `translate`.
 
-#[cfg(test)]
 use std::net::SocketAddr;
 
-#[cfg(test)]
-use async_snmp::Error;
-use async_snmp::Value;
-#[cfg(test)]
 use async_snmp::v3::{PrivacyError, ReportStatus};
-use imedge_app::snmp::{AuthProtocol, Oid, PrivProtocol, SnmpValue, VarBind};
-#[cfg(test)]
+use async_snmp::{Error, Value};
+use imedge_app::snmp::{PrivProtocol, SnmpValue};
 use proto_snmp::testing::{Staleness, salts_exhausted, staleness};
 
-pub fn auth(protocol: AuthProtocol) -> async_snmp::AuthProtocol {
-    match protocol {
-        AuthProtocol::Md5 => async_snmp::AuthProtocol::Md5,
-        AuthProtocol::Sha1 => async_snmp::AuthProtocol::Sha1,
-        AuthProtocol::Sha224 => async_snmp::AuthProtocol::Sha224,
-        AuthProtocol::Sha256 => async_snmp::AuthProtocol::Sha256,
-        AuthProtocol::Sha384 => async_snmp::AuthProtocol::Sha384,
-        AuthProtocol::Sha512 => async_snmp::AuthProtocol::Sha512,
-    }
-}
+use crate::translate;
 
-/// AES-192C and AES-256C are the Cisco key extension, which async-snmp names after
-/// draft-reeder-snmpv3-usm-3desede-00; plain AES-192 and AES-256 extend as Blumenthal does.
+/// The privacy protocol of async-snmp the crate takes for the port's protocol.
 pub fn privacy(protocol: PrivProtocol) -> async_snmp::PrivProtocol {
-    match protocol {
-        PrivProtocol::Des => async_snmp::PrivProtocol::Des,
-        PrivProtocol::TripleDes => async_snmp::PrivProtocol::Des3,
-        PrivProtocol::Aes128 => async_snmp::PrivProtocol::Aes128,
-        PrivProtocol::Aes192 => async_snmp::PrivProtocol::Aes192Blumenthal,
-        PrivProtocol::Aes256 => async_snmp::PrivProtocol::Aes256Blumenthal,
-        PrivProtocol::Aes192C => async_snmp::PrivProtocol::Aes192Reeder,
-        PrivProtocol::Aes256C => async_snmp::PrivProtocol::Aes256Reeder,
-    }
+    proto_snmp::testing::privacy(translate::privacy(protocol))
 }
 
-pub fn varbind(varbind: async_snmp::VarBind) -> VarBind {
-    VarBind {
-        oid: Oid::new(varbind.oid.arcs().to_vec()),
-        value: value(varbind.value),
-    }
-}
-
+/// A value of async-snmp as the crate reads it, in the port's words.
 fn value(value: Value) -> SnmpValue {
-    match value {
-        Value::Integer(i) => SnmpValue::Integer(i),
-        Value::OctetString(b) => SnmpValue::OctetString(b.to_vec()),
-        Value::Null => SnmpValue::Null,
-        Value::ObjectIdentifier(o) => SnmpValue::ObjectIdentifier(Oid::new(o.arcs().to_vec())),
-        Value::IpAddress(a) => SnmpValue::IpAddress(a),
-        Value::Counter32(n) => SnmpValue::Counter32(n),
-        // Gauge32 and Unsigned32 share their BER tag (RFC 2578 §7.1.11).
-        Value::Gauge32(n) | Value::UInteger32(n) => SnmpValue::Gauge32(n),
-        Value::TimeTicks(n) => SnmpValue::TimeTicks(n),
-        Value::Opaque(b) => SnmpValue::Opaque(b.to_vec()),
-        Value::Counter64(n) => SnmpValue::Counter64(n),
-        Value::NoSuchObject => SnmpValue::NoSuchObject,
-        Value::NoSuchInstance => SnmpValue::NoSuchInstance,
-        Value::EndOfMibView => SnmpValue::EndOfMibView,
-        Value::Nsap(b) => SnmpValue::Other {
-            tag: 0x45,
-            data: b.to_vec(),
-        },
-        Value::Unknown { tag, data } => SnmpValue::Other {
-            tag,
-            data: data.to_vec(),
-        },
-        other => SnmpValue::Other {
-            tag: 0,
-            data: other.to_string().into_bytes(),
-        },
-    }
+    translate::value(proto_snmp::testing::value(value))
 }
 
 #[cfg(test)]

@@ -16,6 +16,11 @@
 //! it, at the caller's pacing, from a UDP socket of its own that hears every answer, and hands each
 //! answer to the caller; it runs on threads of its own, apart from the client.
 //!
+//! `TrapReceiver` receives the traps and informs of v1, v2c, and v3 on one UDP socket its caller
+//! bound or was passed, asks the caller's `Judgement` for each, acknowledges each inform the
+//! caller took, and keeps the engine of SNMPv3 informs in the file its caller names; it runs on a
+//! thread of its own.
+//!
 //! A protocol crate (ARC-protocol-crates-beside-the-core §10 to §14): it defines its own types and
 //! depends on no crate of the workspace that builds it. The caller applies its own rules, such as
 //! the context or the user a device profile names, before it hands a credential to the crate.
@@ -26,6 +31,7 @@ mod convert;
 mod des;
 mod keys;
 mod sweep;
+mod traps;
 mod words;
 
 use std::collections::hash_map::DefaultHasher;
@@ -47,19 +53,25 @@ use crate::des::DesEpoch;
 use crate::keys::KeyCache;
 
 pub use crate::sweep::{Answered, Pacing, Sweep, SweepAddress, SweepProgress, SweepState};
+pub use crate::traps::{
+    Claim, Judgement, Level, Trap, TrapKind, TrapReceiver, TrapVersion, User, Users,
+};
 pub use crate::words::{
     Answer, AuthProtocol, Credential, Error, Oid, Operation, PrivProtocol, Secret, Security,
     Target, Value, VarBind,
 };
 
-/// The hooks for tests of a caller: the client cache, the DES boots epoch, the reading of the
-/// errors of async-snmp, and the pace of a sweep.
+/// The hooks for tests of a caller: the client cache, the DES boots epoch, the key cache, the
+/// translation from async-snmp and its reading of errors, the pace of a sweep, and the engine of
+/// the trap receiver.
 #[cfg(feature = "testing")]
 pub mod testing {
     pub use crate::clients::{ClientCache, ClientKey, Entry};
-    pub use crate::convert::{Staleness, salts_exhausted, staleness};
+    pub use crate::convert::{Staleness, privacy, salts_exhausted, staleness, value};
     pub use crate::des::{DesEpoch, FILE};
+    pub use crate::keys::{KeyCache, derive};
     pub use crate::sweep::{Pace, SKIPPED_PER_LOOK};
+    pub use crate::traps::{des_state, open_engine};
 }
 
 /// How the client queries.
