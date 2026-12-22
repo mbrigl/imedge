@@ -22,7 +22,8 @@ The SNMP protocol crate of
 behaviours with it. Cargo honours a `[patch]` section only in the root manifest of the workspace
 that builds. So the discovery solution, built in its own workspace, would get the unpatched
 release, and with it a device that pads DES with a whole block would answer no request (G-2).
-Nothing would fail at build time.
+Until the crate takes change 2, nothing would fail at build time. Since the trap receiver moved
+into the crate, the build fails without the patch.
 
 The state upstream on 2026-12-22, read from the package async-snmp 0.19.1 of crates.io
 (released 2026-12-01):
