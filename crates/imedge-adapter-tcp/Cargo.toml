@@ -10,9 +10,11 @@ publish.workspace = true
 [dependencies]
 imedge-domain.workspace = true
 imedge-app.workspace = true
+proto-tcp.workspace = true
 
 [dev-dependencies]
 imedge-app = { workspace = true, features = ["testing"] }
+proto-tcp = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 # A port that refuses a connection and stays held: a socket bound but not listening.
 socket2.workspace = true

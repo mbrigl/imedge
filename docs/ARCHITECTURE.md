@@ -30,7 +30,10 @@ Rust hub in shadow operation, and switch the hub. The PHP
 node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
 [ARC-composition-roots-only-wire](adr/ARC-composition-roots-only-wire.md) and
-[ARC-roles-by-composition](adr/ARC-roles-by-composition.md); the way on is the plan under
+[ARC-roles-by-composition](adr/ARC-roles-by-composition.md), with protocol crates beside the core
+that this node and the discovery solution share
+([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md), proposed);
+the way on is the plan under
 [`plan/rust-migration/`](plan/rust-migration/spec.md). The hub's plan closed with the design
 revision of 2026-12-07 (`docs/plan/hub/spec.md` in the history).
 
@@ -379,7 +382,31 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-adapter-tcp`**, **`imedge-adapter-icmp`** — the poll collectors of the edge role:
   TCP connection attempts as the PHP `tcp.check` makes them, and ICMP echo to many targets through
   one socket, unprivileged where `net.ipv4.ping_group_range` allows it, raw with `CAP_NET_RAW`
-  otherwise. A collector returns raw values and maps nothing; the pattern a collector copies.
+  otherwise. A collector returns raw values and maps nothing; the pattern a collector copies. The
+  TCP adapter builds on the protocol crate `proto-tcp` (below): it turns the scenario's
+  `TcpConnect` and the targets into the crate's `Attempts` and addresses, and each `Reach` into
+  the raw values `reachable` and `connect_time` and the answer of the poll.
+- **Protocol crates** `proto-<name>` — the client or receiving side of one network protocol
+  toward monitored devices, with types of their own, which this node and the discovery solution
+  share. A protocol crate depends on no crate of this workspace but another protocol crate, on no
+  crate of Icinga, and holds no scenario, device profile, recorded walk, or SNMP set request; an
+  adapter translates between its types and those of `imedge-app`
+  ([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md),
+  [ARC-icinga-stays-at-the-edge](adr/ARC-icinga-stays-at-the-edge.md),
+  [ARC-scenarios-stay-in-domain](adr/ARC-scenarios-stay-in-domain.md), all proposed). Each stands
+  under `crates/` as a member of this workspace with `publish = false`
+  ([OPS-protocol-crates-start-here](adr/OPS-protocol-crates-start-here.md), proposed), and carries
+  `license = "MIT"`, its `LICENSE`, a `README.md`, and a `NOTICE.md` of what it rests on
+  ([OPS-protocol-crates-carry-their-notices](adr/OPS-protocol-crates-carry-their-notices.md),
+  proposed). The structural test `crates/imedge-node/tests/architecture.rs` knows a protocol crate
+  by its prefix `proto-` and holds these rules. The crates `imedge-wire` and `imedge-link` depend
+  on no crate of the core either, but serve the mesh and the hub link, not a monitored device, and
+  are none.
+  - **`proto-tcp`** — `Checker` checks many addresses up to a limit of parallel work, each by its
+    `Attempts`: a timeout per attempt and the delays before the next. It answers per address a
+    `Reach`, connected with the time the attempt took or unreachable, and `None` for an address
+    left when it stops. It closes each connection without sending a byte. `Checker::each` runs a
+    caller's own check under the same limit, which the TCP adapter uses to translate each answer.
 - **`imedge-adapter-snmp`** — `SnmpPort` on async-snmp with its RustCrypto backend, for v1, v2c,
   and SNMPv3 with every authentication and privacy protocol of G-2
   ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds

@@ -31,6 +31,10 @@ follows.
   [`imedge-adapter-icinga`](crates/imedge-adapter-icinga/tests/golden/NOTICE.md),
   [`imedge-adapter-tcp`](crates/imedge-adapter-tcp/tests/golden/NOTICE.md), and
   [`imedge-contract-tests`](crates/imedge-contract-tests/cases/NOTICE.md).
+- A protocol crate leaves this repository when another workspace builds it, so it carries its
+  own `NOTICE.md` with the items that rest on them and the licence text below
+  ([OPS-protocol-crates-carry-their-notices](docs/adr/OPS-protocol-crates-carry-their-notices.md)):
+  [`proto-tcp`](crates/proto-tcp/NOTICE.md).
 
 The five repositories carry no licence file and no copyright line of their own at those commits.
 Their RPM specs, `packaging/rh.spec`, declare `License: MIT`. The holder below is therefore
