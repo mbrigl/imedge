@@ -29,10 +29,18 @@ The analysis of the PHP code (see [`reference/`](reference/README.md)) also foun
 Operators who run IMEdge, and the Icinga Web 2 module that uses it, are affected. A rewrite is
 worth doing now because the PHP project approaches its 0.20 release and the interfaces are known.
 
+The maintainer also builds a discovery solution: network and host inventory, topology, and allowed
+communication, around a core that knows no protocol and no vendor. Monitoring is one of its
+modules. It needs the same protocol building blocks as this node: SNMP, ICMP, and TCP. Today these
+live in adapters bound to this node's domain and application crates, so the discovery solution
+cannot use them without taking this node's targets, scenarios, and tenants along.
+
 ## Mission
 
-Collect more measurements per second per node than the PHP node, with fewer moving parts and a
-stricter trust model, while existing installations keep working.
+Monitor devices actively, by status, measurements, and traps, with more measurements per second
+per node than the PHP node, fewer moving parts, and a stricter trust model, while existing
+installations keep working; and provide SNMP, ICMP, and TCP as protocol crates that this node and
+the discovery solution share.
 
 ## Vision
 
@@ -43,6 +51,13 @@ scripts, and Icinga Web 2 use the system through an abstract management interfac
 Icinga Web 2 module moves to it, an installation with Icinga Web 2 runs the hub on the PHP hub's
 MySQL database. New collection techniques, such
 as streaming telemetry or syslog, plug in as adapters without touching storage or the mesh.
+
+The node is the active monitoring part beside the discovery solution: it polls status and
+measurements and receives traps. The protocols it speaks to devices stand in protocol crates that
+know neither this node's core nor the discovery solution, and both use them through thin adapters.
+Icinga 2 and Icinga Web 2 stay, for now, a layer of this project: adapters at the edge with the
+existing compatibility. They are no part of the discovery solution, and neither the protocol
+crates nor the domain and application logic those crates touch depend on them.
 
 ## Strategy
 
@@ -63,6 +78,10 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
   through SNMP and the metric store to an edge node in shadow operation; in step 2 the hub.
 - Step 1 delivers G-1, G-2, G-3, G-5, G-6, G-8, and G-11 and the edge node parts of the quality
   goals. Step 2 delivers G-4, G-7, G-9, and G-10 and the hub parts of Q-1 and Q-6.
+- Extract the protocol crates from the adapters of SNMP, ICMP, and TCP one crate at a time,
+  without a new feature and without a change of behaviour: each step is done when the existing
+  suite passes unchanged against the adapter on the new crate. The extraction delivers G-12 and
+  G-13.
 
 ## Goals / Success Criteria
 
@@ -105,6 +124,14 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 11. **G-11** — When a Rust edge node connects to a PHP hub, the hub shall register it, hand it the
     credentials and targets of its assignment, and write its change stream into the central
     database as it does for a PHP edge node.
+12. **G-12** — When the protocol crates of SNMP (get, getNext, getBulk, walk, the sweep of
+    discovery, and the trap receiver), ICMP, and TCP are built, none depends on `imedge-domain`,
+    `imedge-app`, an adapter, a crate of Icinga, or a crate of the discovery solution, and the
+    tests of the node that existed before the extraction pass unchanged against the adapters built
+    on them.
+13. **G-13** — When a workspace outside this repository depends on a protocol crate at a pinned
+    revision, as its README says, it shall build, and the SNMP crate shall query a target that pads
+    DES with a whole block as this node does (G-2).
 
 ## Quality Goals
 
@@ -147,6 +174,12 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 - A user interface of its own; Icinga Web 2 remains the user interface.
 - MIB parsing in the node; scenarios carry numeric object identifiers.
 - FIPS-validated cryptography.
+- Discovery, topology, and allowed communication beyond what the node does today: the discovery
+  solution owns them. The node keeps its inventory and its sweep of discovery as they are, for the
+  compatibility of G-1, G-4, G-7, and G-11, and does not extend them.
+- New features in the protocol crates while they are extracted: no new operation, setting, or
+  protocol version.
+- Icinga 2 or Icinga Web 2 as a part of the discovery solution or of a protocol crate.
 - High availability of the hub; an edge node buffers its changes while the hub is down (Q-6).
 
 ## Constraints
@@ -208,7 +241,9 @@ as streaming telemetry or syslog, plug in as adapters without touching storage o
 - The scale of Q-6 is the expected size of an installation; the benchmarks use it together with
   the PHP baseline.
 - The Rust crate `async-snmp` stays maintained; it is used behind a port so that it can be
-  replaced.
+  replaced. Its local patch reaches a consumer of the SNMP protocol crate only through that
+  consumer's own patch entry, until a release of async-snmp makes the patch unnecessary.
+- The discovery solution is written in Rust and can take a crate from a git repository.
 - The PHP project keeps its external interfaces stable during the migration.
 - rrdcached remains the upper bound for stored measurements per node; a faster node moves the
   limit to disk I/O, device response time, and the network.
