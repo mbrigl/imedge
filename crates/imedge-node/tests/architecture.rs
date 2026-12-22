@@ -1861,10 +1861,10 @@ fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
         protocol_violations(&with_dev_graph_dependency("proto-tcp", DOMAIN)),
         ["the protocol crate proto-tcp depends on imedge-domain, a crate of this workspace"]
     );
-    let mut graph = with_dev_graph_dependency("proto-tcp", "socket2");
+    let mut graph = with_dev_graph_dependency("proto-tcp", "helper");
     graph
         .deps
-        .get_mut("socket2")
+        .get_mut("helper")
         .unwrap()
         .insert("icinga-api".into());
     graph.deps.entry("icinga-api".into()).or_default();

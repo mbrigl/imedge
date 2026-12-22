@@ -44,6 +44,7 @@ imedge-hub-load = { path = "crates/imedge-hub-load" }
 imedge-adapter-rest = { path = "crates/imedge-adapter-rest" }
 imedge-adapter-php-mysql = { path = "crates/imedge-adapter-php-mysql" }
 proto-tcp = { path = "crates/proto-tcp" }
+proto-icmp = { path = "crates/proto-icmp" }
 bytes = "1"
 clap = { version = "4", default-features = false, features = [
   "std",

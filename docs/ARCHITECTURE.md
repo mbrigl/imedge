@@ -385,7 +385,10 @@ golden path and the test pattern an agent copies from are named here.
   otherwise. A collector returns raw values and maps nothing; the pattern a collector copies. The
   TCP adapter builds on the protocol crate `proto-tcp` (below): it turns the scenario's
   `TcpConnect` and the targets into the crate's `Attempts` and addresses, and each `Reach` into
-  the raw values `reachable` and `connect_time` and the answer of the poll.
+  the raw values `reachable` and `connect_time` and the answer of the poll. The ICMP adapter
+  builds on `proto-icmp` (below): it turns the scenario's `IcmpEcho` into the crate's `Echo` and
+  the IPv4 targets into addresses, refuses an IPv6 target, and turns each round-trip time into the
+  raw values `reachable` and `rtt` and the answer of the poll.
 - **Protocol crates** `proto-<name>` — the client or receiving side of one network protocol
   toward monitored devices, with types of their own, which this node and the discovery solution
   share. A protocol crate depends on no crate of this workspace but another protocol crate, on no
@@ -407,6 +410,13 @@ golden path and the test pattern an agent copies from are named here.
     `Reach`, connected with the time the attempt took or unreachable, and `None` for an address
     left when it stops. It closes each connection without sending a byte. `Checker::each` runs a
     caller's own check under the same limit, which the TCP adapter uses to translate each answer.
+  - **`proto-icmp`** — `Pinger` holds one ICMP socket, unprivileged or raw as the host allows,
+    and its receiver thread. `Pinger::echo` sends one echo request to each IPv4 address at the
+    `Echo`'s rate, which holds across all callers, and answers per address the round-trip time of
+    its first reply within the timeout, or `None`. Each echo is a round of its own, told apart by
+    a nonce of the pinger and the round in the payload, so echoes of several callers run at once.
+    The feature `testing` opens the packets and the queue of a round to the unit tests of the ICMP
+    adapter.
 - **`imedge-adapter-snmp`** — `SnmpPort` on async-snmp with its RustCrypto backend, for v1, v2c,
   and SNMPv3 with every authentication and privacy protocol of G-2
   ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds

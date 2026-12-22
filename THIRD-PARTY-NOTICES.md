@@ -34,7 +34,7 @@ follows.
 - A protocol crate leaves this repository when another workspace builds it, so it carries its
   own `NOTICE.md` with the items that rest on them and the licence text below
   ([OPS-protocol-crates-carry-their-notices](docs/adr/OPS-protocol-crates-carry-their-notices.md)):
-  [`proto-tcp`](crates/proto-tcp/NOTICE.md).
+  [`proto-tcp`](crates/proto-tcp/NOTICE.md) and [`proto-icmp`](crates/proto-icmp/NOTICE.md).
 
 The five repositories carry no licence file and no copyright line of their own at those commits.
 Their RPM specs, `packaging/rh.spec`, declare `License: MIT`. The holder below is therefore
