@@ -7,7 +7,6 @@
 //!
 //! Mirrors im-edge/tcp-feature@c069774: the attempts of the PHP `tcp.check`: an address is
 //! reachable when one of its attempts connects.
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};

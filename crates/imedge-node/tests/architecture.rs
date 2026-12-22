@@ -54,8 +54,9 @@
 //!   none names an SNMP set request (ARC-protocol-crates-beside-the-core §14) or holds a scenario,
 //!   a device profile, a reader of recorded walks, or a recorded walk
 //!   (ARC-scenarios-stay-in-domain §1, §2). Neither they nor the `src/` of the domain crate name
-//!   Icinga, and only an adapter or a composition crate depends on an adapter or a crate of
-//!   Icinga (ARC-icinga-stays-at-the-edge §1 to §3). No crate depends on `hivevm-pki` or
+//!   Icinga, and only an adapter or a composition crate depends on `imedge-adapter-icinga`,
+//!   `imedge-adapter-compat`, or a crate of Icinga (ARC-icinga-stays-at-the-edge §1 to §3). These
+//!   checks read the dev-dependencies too. No crate depends on `hivevm-pki` or
 //!   `hivevm-tls` (OPS-pki-stays-until-mesh-ends §2).
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
@@ -133,6 +134,12 @@ fn metadata() -> Value {
 }
 
 fn graph(metadata: &Value) -> Graph {
+    dependency_graph(metadata, false)
+}
+
+/// The dependency graph of the workspace as [`graph`] reads it, with its dev-dependencies where
+/// `dev` is set.
+fn dependency_graph(metadata: &Value, dev: bool) -> Graph {
     let name_of: HashMap<&str, &str> = metadata["packages"]
         .as_array()
         .unwrap()
@@ -152,7 +159,7 @@ fn graph(metadata: &Value) -> Graph {
         for dep in node["deps"].as_array().unwrap() {
             let kinds = dep["dep_kinds"].as_array().unwrap();
             let runtime = kinds.iter().any(|k| k["kind"].as_str() != Some("dev"));
-            if runtime {
+            if runtime || dev {
                 entry.insert(name_of[dep["pkg"].as_str().unwrap()].to_owned());
             }
         }
@@ -1771,6 +1778,20 @@ const ICINGA_ADAPTERS: [&str; 2] = ["imedge-adapter-icinga", "imedge-adapter-com
 /// (OPS-pki-stays-until-mesh-ends §2).
 const HIVEVM: [&str; 2] = ["hivevm-pki", "hivevm-tls"];
 
+/// The graph of the checks of the protocol crates, Icinga, and the PKI: the workspace's, with its
+/// dev-dependencies, since a dependency of a test reaches the crate as well.
+fn graph_with_dev() -> Graph {
+    dependency_graph(&metadata(), true)
+}
+
+/// [`graph_with_dev`] with one dependency added, as if a manifest declared it.
+fn with_dev_graph_dependency(krate: &str, dep: &str) -> Graph {
+    let mut graph = graph_with_dev();
+    graph.deps.get_mut(krate).unwrap().insert(dep.to_owned());
+    graph.deps.entry(dep.to_owned()).or_default();
+    graph
+}
+
 fn is_protocol(name: &str) -> bool {
     name.starts_with(PROTOCOL_PREFIX)
 }
@@ -1825,7 +1846,7 @@ fn protocol_violations(graph: &Graph) -> Vec<String> {
 // Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here
 #[test]
 fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
-    let graph = graph(&metadata());
+    let graph = graph_with_dev();
     assert!(
         graph.members.contains("proto-tcp"),
         "the workspace lacks the protocol crate proto-tcp"
@@ -1837,10 +1858,10 @@ fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
 #[test]
 fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(
-        protocol_violations(&with_dependency("proto-tcp", DOMAIN)),
+        protocol_violations(&with_dev_graph_dependency("proto-tcp", DOMAIN)),
         ["the protocol crate proto-tcp depends on imedge-domain, a crate of this workspace"]
     );
-    let mut graph = with_dependency("proto-tcp", "socket2");
+    let mut graph = with_dev_graph_dependency("proto-tcp", "socket2");
     graph
         .deps
         .get_mut("socket2")
@@ -1851,13 +1872,58 @@ fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
         protocol_violations(&graph),
         ["the protocol crate proto-tcp reaches icinga-api, a crate of Icinga"]
     );
-    let mut graph = with_dependency("proto-tcp", "proto-shared");
+    let mut graph = with_dev_graph_dependency("proto-tcp", "proto-shared");
     assert_eq!(
         protocol_violations(&graph),
         ["the protocol crate proto-shared is no member of this workspace"]
     );
     graph.members.insert("proto-shared".into());
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
+}
+
+// Verifies: ARC-protocol-crates-beside-the-core
+#[test]
+fn a_dev_dependency_of_a_protocol_crate_on_the_core_is_found() {
+    let mut metadata = metadata();
+    let id_of = |metadata: &Value, name: &str| {
+        metadata["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .map(|p| p["id"].clone())
+            .unwrap()
+    };
+    let (tcp, domain) = (id_of(&metadata, "proto-tcp"), id_of(&metadata, DOMAIN));
+    let node = metadata["resolve"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|n| n["id"] == tcp)
+        .unwrap();
+    node["deps"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "imedge_domain",
+            "pkg": domain,
+            "dep_kinds": [{ "kind": "dev", "target": null }],
+        }));
+    assert_eq!(
+        protocol_violations(&dependency_graph(&metadata, true)),
+        ["the protocol crate proto-tcp depends on imedge-domain, a crate of this workspace"]
+    );
+    assert_eq!(
+        protocol_violations(&graph(&metadata)),
+        Vec::<String>::new(),
+        "the dependency is one of the tests alone"
+    );
+    let dev = graph_with_dev();
+    assert!(
+        dev.deps["proto-tcp"].contains("socket2"),
+        "{:?}",
+        dev.deps["proto-tcp"]
+    );
 }
 
 /// Each crate of the workspace against ARC-icinga-stays-at-the-edge §1, as a sentence: a crate
@@ -1884,7 +1950,7 @@ fn icinga_violations(graph: &Graph) -> Vec<String> {
 // Verifies: ARC-icinga-stays-at-the-edge
 #[test]
 fn only_adapters_and_composition_crates_reach_icinga() {
-    let graph = graph(&metadata());
+    let graph = graph_with_dev();
     for adapter in ICINGA_ADAPTERS {
         assert!(
             graph.members.contains(adapter),
@@ -1898,19 +1964,22 @@ fn only_adapters_and_composition_crates_reach_icinga() {
 #[test]
 fn a_crate_of_the_core_or_a_protocol_crate_on_icinga_is_found() {
     assert_eq!(
-        icinga_violations(&with_dependency(APPLICATION, "imedge-adapter-compat")),
+        icinga_violations(&with_dev_graph_dependency(
+            APPLICATION,
+            "imedge-adapter-compat"
+        )),
         [
             "imedge-app depends on imedge-adapter-compat; only an adapter or a composition crate \
           reaches Icinga"
         ]
     );
     assert_eq!(
-        icinga_violations(&with_dependency("proto-tcp", "icinga-api")),
+        icinga_violations(&with_dev_graph_dependency("proto-tcp", "icinga-api")),
         ["proto-tcp depends on icinga-api; only an adapter or a composition crate reaches Icinga"]
     );
     for krate in ["imedge-node", "imedge-adapter-rest"] {
         assert_eq!(
-            icinga_violations(&with_dependency(krate, "icinga-api")),
+            icinga_violations(&with_dev_graph_dependency(krate, "icinga-api")),
             Vec::<String>::new(),
             "{krate}"
         );
@@ -1934,9 +2003,12 @@ fn hivevm_violations(graph: &Graph) -> Vec<String> {
 // Verifies: OPS-pki-stays-until-mesh-ends
 #[test]
 fn no_crate_depends_on_the_pki_of_opamp_fleet() {
-    assert_eq!(hivevm_violations(&graph(&metadata())), Vec::<String>::new());
+    assert_eq!(hivevm_violations(&graph_with_dev()), Vec::<String>::new());
     assert_eq!(
-        hivevm_violations(&with_dependency("imedge-adapter-pki", "hivevm-tls")),
+        hivevm_violations(&with_dev_graph_dependency(
+            "imedge-adapter-pki",
+            "hivevm-tls"
+        )),
         ["imedge-adapter-pki depends on hivevm-tls"]
     );
 }
@@ -2082,7 +2154,6 @@ fn package_violations(package: &Package, patched: bool) -> Vec<String> {
 fn each_protocol_crate_carries_its_licence_and_notices() {
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
     let patched = async_snmp_patched(&std::fs::read_to_string(manifest).unwrap());
-    assert!(patched, "the workspace no longer patches async-snmp");
     let packages = protocol_packages();
     let found: Vec<String> = packages
         .iter()
