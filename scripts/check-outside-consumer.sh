@@ -17,23 +17,23 @@
 # builds proto-tcp, whose tests use socket2.
 #
 # It writes the dependency lines and the patch entry from the form of the README's section "Using
-# it from another workspace", with the URL file://<root> and the full hash of HEAD, so a README
-# whose entry is wrong fails here. It builds HEAD, not the working tree: commit a change first.
+# it from another workspace", with the URL file://<root> in place of the README's and the full hash
+# of HEAD, so a README whose entry has another form fails here. It builds HEAD, not the working
+# tree: commit a change first.
 #
-# It needs no network. The registry's crates come from the local cache of Cargo, by --offline: the
-# variant without the patch needs the release async-snmp 0.18.1 there, which the build of this
-# workspace never downloads. Cargo refuses to fetch a git dependency in offline mode, even from a
-# file:// URL, unless its cache holds the commit already. So one 'cargo fetch' first copies the
-# commit from the clone into Cargo's git cache, with crates.io replaced by an empty directory, and
-# stops at the first crate of crates.io, as it must; the git cache of CARGO_HOME keeps the commit,
-# as it does for any git dependency. The workspace, its lock file, and its target directory live
-# in a temporary directory, which the script removes on exit.
-#
-# A run builds the crates and their dependencies twice in a target directory of its own, about
-# 20 seconds in the Dev Container. It needs the release of async-snmp in the local cache, which
-# neither this workspace's build nor a clean CI job downloads, and offline nothing fetches it. So
-# it runs on a human's instruction, not in scripts/check-all.sh (NUC-checks-are-bash §7); its
-# self-test, scripts/test-check-outside-consumer.sh, runs there.
+# It needs no network. The registry's crates come from the local cache of Cargo, by --offline. The
+# variant without the patch needs the release async-snmp 0.18.1 there, which neither this
+# workspace's build nor a clean CI job downloads, and offline nothing fetches it. So it runs on a
+# human's instruction, not in scripts/check-all.sh; NUC-checks-are-bash §7 names no such kind, which
+# the maintainer decides; its self-test, scripts/test-check-outside-consumer.sh, runs there. Cargo
+# refuses to fetch a git dependency in offline mode, even from a file:// URL, unless its cache holds
+# the commit already. So one 'cargo fetch' first copies the commit from the clone into Cargo's git
+# cache, with crates.io replaced by an empty directory, and stops at the first crate of crates.io,
+# as it must. That Cargo copies the git dependency before it reads crates.io is the behaviour of
+# cargo 1.100.0, which rust-toolchain.toml pins, not a documented one. The git cache of CARGO_HOME
+# keeps the commit, as it does for any git dependency. The workspace, its lock file, and its target
+# directory, where the crates and their dependencies build in about 20 seconds in the Dev Container,
+# live in a temporary directory, which the script removes on exit.
 #
 # Verifies: G-13, OPS-consumers-name-async-snmp-patch
 #
@@ -112,18 +112,12 @@ ws="$tmp/workspace"
 mkdir -p "$ws/src" "$tmp/empty"
 : > "$ws/src/lib.rs"
 # The toolchain this repository pins, which the crates' rust-version needs.
-cp "$ROOT/rust-toolchain.toml" "$ws/" 2> /dev/null || true
+cp "$ROOT/rust-toolchain.toml" "$ws/" || fail "no rust-toolchain.toml to copy from $ROOT"
 manifest 1 > "$ws/Cargo.toml"
 export CARGO_TARGET_DIR="$tmp/target"
 unset CARGO_BUILD_TARGET
 
 echo "$name: the outside workspace builds the protocol crates of ${rev:0:12} from file://$ROOT"
-dirty="$(git -C "$ROOT" status --porcelain -- crates/proto-tcp crates/proto-icmp crates/proto-snmp \
-  vendor 2> /dev/null)"
-if [[ -n "$dirty" ]]; then
-  echo "$name: the working tree changes a protocol crate or vendor/;" \
-    "the run builds HEAD without them"
-fi
 
 # The commit into Cargo's git cache, with no network: the git source is the clone, and crates.io
 # an empty directory, at whose first crate the fetch stops.

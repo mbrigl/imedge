@@ -1916,8 +1916,9 @@ golden path and the test pattern an agent copies from are named here.
   [`scripts/check-outside-consumer.sh`](../scripts/check-outside-consumer.sh) writes a workspace
   in a temporary directory that depends on the three protocol crates by a git dependency on this
   clone at `HEAD`, with the patch entry of `proto-snmp`'s `README.md`, builds it offline from
-  Cargo's cache, and runs the tests of `proto-icmp` and `proto-snmp` there; Cargo tests no
-  dependency with a dev-dependency, so `proto-tcp` is only built. Without the patch entry
+  Cargo's cache, and runs the tests of `proto-icmp` and `proto-snmp` there. Cargo cannot test a
+  dependency whose dev-dependencies the consumer's workspace does not resolve, so `proto-tcp`
+  (dev-dependency `socket2`) is only built. Without the patch entry
   `proto-snmp` does not build, which the script reports as expected
   ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md), G-13).
   It runs on instruction; its self-test runs in `scripts/check-all.sh`.

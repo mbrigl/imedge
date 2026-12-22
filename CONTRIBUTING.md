@@ -57,7 +57,8 @@ docs/adr/             # Architecture Decision Records (+ template): the template
                       # held by its blob list NUC.blobs, and the project's own
 docs/plan/            # open work: feature specs and their tickets, deleted as they land
 scripts/check-all.sh  # runs the checks, sensors, and self-tests, the list the hooks and CI run
-scripts/check-*.sh    # checks: each fails on what breaks a rule
+scripts/check-*.sh    # checks: each fails on what breaks a rule; check-outside-consumer.sh
+                      # runs by hand
 scripts/sensor-*.sh   # sensors: report for the reviewer; sensor-red-commits.sh
                       # runs by hand
 scripts/test-*.sh     # self-tests of the checks, the sensors, the hooks, the setup, and the scripts
