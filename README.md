@@ -108,7 +108,7 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   runs the tests of `proto-icmp` and `proto-snmp` there, and holds that the workspace fails
   without the patch entry (G-13). It runs offline, in about 20 seconds, and needs the release of
   async-snmp 0.18.1 in Cargo's cache. Each run leaves a checkout of the commit, about 33 MB, in
-  `$CARGO_HOME/git`, which Cargo's gc trims; on instruction only
+  `$CARGO_HOME/git`, which Cargo's automatic gc should trim; on instruction only
 - **Mutation testing:** `scripts/sensor-mutants.sh [<base> [<head>]]` runs cargo-mutants
   (`cargo install --locked cargo-mutants`) on the functions the commits from the merge base with
   `main`, or from `<base>`, changed, and lists the mutants that survive; on instruction only.
