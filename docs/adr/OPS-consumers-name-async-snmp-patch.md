@@ -48,7 +48,8 @@ repository's copy.
    names the git URL of this repository and a pinned revision.
 2. The SNMP protocol crate must carry a test of the padding.
    - The test must fail when async-snmp drops an answer whose DES padding is a whole block.
-   - A consumer runs it with `cargo test -p` of the crate in its own workspace.
+   - The test must need no dev-dependency, so that a consumer runs it with `cargo test -p` of
+     the crate in its own workspace.
 3. A consumer must pin the patch entry and the SNMP protocol crate to one revision of this
    repository.
 4. The maintainer must supersede this ADR once the SNMP protocol crate builds on a release of

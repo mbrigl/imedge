@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-22
 - **Deciders:** Project maintainer
-- **Applies to:** `crates/imedge-domain/src/scenario.rs`, `scenario/`, `profile.rs`, `profile/`, `recorded_walk.rs`, `scenarios/`, `profiles/`, and the walks under `crates/imedge-domain/tests/`
+- **Applies to:** `crates/imedge-domain/src/scenario.rs`, `crates/imedge-domain/src/scenario/`, `crates/imedge-domain/src/profile.rs`, `crates/imedge-domain/src/profile/`, `crates/imedge-domain/src/recorded_walk.rs`, `scenarios/`, `profiles/`, and the walks under `crates/imedge-domain/tests/`
 
 ## Context
 

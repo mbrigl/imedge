@@ -16,9 +16,9 @@ for a report of each such dependency. At `main` `ee33bbdd`:
   nothing).
 - `imedge-adapter-snmp`, `imedge-adapter-icmp`, and `imedge-adapter-tcp` name Icinga nowhere and
   depend on no crate of Icinga.
-- Only the composition crates `imedge-node` and `imedge-hub` depend on `imedge-adapter-icinga`.
-  `imedge-adapter-compat` serves Icinga Web 2 on the local socket
-  ([API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md)).
+- Only the composition crate `imedge-hub` depends on `imedge-adapter-icinga`. `imedge-node`,
+  and `imedge-hub` behind a feature, depend on `imedge-adapter-compat`, which serves Icinga Web 2
+  on the local socket ([API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md)).
 - `imedge-app` names Icinga in code that the protocols do not touch: the ingest of Icinga
   performance data into the hub's metric store (`performance.rs`), its export to ClickHouse
   (`export.rs`, the field of the Icinga host in line 51), the comparison of the hubs
@@ -28,6 +28,8 @@ for a report of each such dependency. At `main` `ee33bbdd`:
     trait itself is neutral, with `send` and `TrapDelivery`;
   - the module comments of `trap_forwarding.rs`, `snmp_management.rs`, and `management.rs` name
     the Icinga API or Icinga Web 2 as a client;
+  - outside those parts, prose names Icinga in `node.rs` (lines 2 and 3), `distribution.rs`
+    (line 286), and `switch.rs` (line 88);
   - the test `a_job_keeps_the_devices_that_answer_until_it_is_deleted` of `discovery.rs` cites
     [API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md), since the discovery
     jobs answer in the shape the compat RPC needs.

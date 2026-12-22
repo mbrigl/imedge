@@ -17,10 +17,10 @@ this one:
 | Extended key usage of a node certificate | server and client in one certificate (`ca.rs` line 305) | one of client or server per leaf (`issue::leaf`, `hivevm-pki/src/issue.rs` lines 49 to 58) |
 | Node identity | UUID as URI and DNS name, roles in an extension of their own (SEC-mtls-node-identity-roles) | names and extensions are the caller's |
 | Port of this project | implements `VerifiedPeers`, depends on `imedge-app` (`peer::Roles`) | none |
-| Crates | p256, x509-cert, sha2 (OPS-crates-chosen-per-port §9) | rcgen, x509-parser, ring; ML-DSA and ML-KEM behind features |
+| Crates | p256 and x509-cert of OPS-crates-chosen-per-port §9, which also names x509-parser; sha2 | rcgen, x509-parser, ring; ML-DSA and ML-KEM behind features |
 | Source | this workspace | git only; not on crates.io (2026-12-22) |
 | Licence | MIT | Apache-2.0 with a `NOTICE` |
-| Lines under `src/` | about 3,700 | about 3,100 and 2,100 |
+| Lines under `src/` | about 3,300 | about 3,100 and 2,100 |
 
 `deny.toml` denies unknown git sources (line 69). The PKI is not one of the protocols this task
 shares: no monitored device speaks it.
@@ -46,7 +46,7 @@ None.
 
 - **Replace both now.** One PKI for the maintainer's projects, and ML-DSA within reach. The PHP
   mesh would lose TLS 1.2 (G-6). Node certificates would need a change of `issue::leaf` in
-  another repository. Two new crate families would enter Cargo.lock, against
+  another repository. rcgen would enter Cargo.lock beside the crates of
   [OPS-crates-chosen-per-port §9](OPS-crates-chosen-per-port.md). The task adds no features and
   changes no behaviour, and this would change both.
 - **Take `hivevm-tls` alone for the hub link.** The hub link already speaks TLS 1.3 alone

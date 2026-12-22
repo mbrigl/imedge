@@ -36,7 +36,8 @@ Then they move to a repository of their own.
 1. Each protocol crate must stand under `crates/` as a member of this workspace.
 2. Each protocol crate must carry its own `LICENSE` file and its own `README.md`.
 3. Each protocol crate must keep `publish = false` while the SNMP crate needs a patched
-   async-snmp.
+   async-snmp. The crates of TCP and ICMP wait with the SNMP crate, so that the crates of one
+   family are released together.
 4. A consumer outside this repository must name a protocol crate by a git dependency on this
    repository. The dependency must pin a tag or a commit.
 5. The maintainer must move the protocol crates to a repository of their own. The move is due

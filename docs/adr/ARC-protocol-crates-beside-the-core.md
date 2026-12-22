@@ -29,7 +29,8 @@ adapter today, mixed with the vocabulary of this project. The evidence, at `main
   `TrapKind`, `TrapVersion`.
 - `imedge-adapter-icmp` (497 lines) and `imedge-adapter-tcp` (319 lines) implement the port
   `PollCollector` directly on the domain's `Request`, `Target`, `RawValue`, `RawValues`, and
-  `scenario::raw`; the TCP adapter also reads `scenario::TcpConnect`. Neither has a type of its
+  `scenario::raw`, with `Answer` and `sync::lock` of the application crate; the TCP adapter also
+  reads `scenario::TcpConnect`. Neither has a type of its
   own for what it sends or what it hears.
 - The vocabulary of SNMP in `imedge-app` depends on the domain: `SnmpCredential::in_context`
   takes the device profile's `ContextRule` and `UserRule`, which carry vendor rules such as the
