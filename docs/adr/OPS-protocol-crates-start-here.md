@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-22
 - **Deciders:** Project maintainer
-- **Applies to:** the protocol crates, their entries in Cargo.toml and deny.toml, and their release
+- **Applies to:** the protocol crates, their entries in `Cargo.toml` and `deny.toml`, and their release
 
 ## Context
 

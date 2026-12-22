@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-22
 - **Deciders:** Project maintainer
-- **Applies to:** all crates under crates/
+- **Applies to:** all crates under `crates/`
 - **Supersedes:** [ARC-composition-roots-only-wire](ARC-composition-roots-only-wire.md)
 
 ## Context
