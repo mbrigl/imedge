@@ -78,6 +78,12 @@ none. Few entries that hold beat many that are skimmed; which go is
   criterion enforces the rules of the real one that the criterion rests on, and a fixture holds
   the real case. In the hub plan the fake hub of ticket 27 renewed any certificate, and the fake
   store and static RRD files of ticket 21 never reached the real path.
+- **A synthetic fixture hangs its case on names of its own** — a test that builds a synthetic
+  dependency graph, tree, or set of crates puts the case it asserts on below a crate or a path
+  that only the fixture names, never below a real one. The workspace grows, and a real name
+  that one crate holds today is shared by two tomorrow. Ticket 01 of the spec `protocol-crates`
+  hung `icinga-api` below `socket2` and expected only `proto-tcp` to reach it; ticket 02 added
+  `proto-icmp` on `socket2`, the check rightly named both, and the fixture had to change.
 - **Absence is no answer** — a timeout or a failed report counts as no answer, and a cut walk
   or a failed SNMP context as a partial one; neither counts as an empty answer. A partial answer
   is no whole answer: a target's answer is whole only where every part of it is (`Answer` of
