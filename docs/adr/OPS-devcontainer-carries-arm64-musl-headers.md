@@ -4,14 +4,15 @@
 - **Date:** 2026-12-01
 - **Deciders:** Project maintainer
 - **Applies to:** .devcontainer/, bench/setup.sh, the build job of .github/workflows/checks.yml, and the C flags of the aarch64 musl build in scripts/check-build.sh
-- **Supersedes:** [OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md)
 
 ## Context
 
-[OPS-rust-devcontainer-image](OPS-rust-devcontainer-image.md) bases the Dev Container on the Rust
-image of Dev Containers and lists, in its clause 2, the packages its postCreateCommand installs
-from the Debian archive. The build job of CI installs the same set for the build
-(`.github/workflows/checks.yml`).
+Agents and humans work inside the Dev Container. The work needs Rust with musl targets, a C
+compiler for `ring` and SQLite, and services for tests: an SNMP simulator, rrdcached and
+rrdtool, and MariaDB for the PHP node of the baseline and as the source of the import. The
+container has no access to the host's Docker daemon
+([NUC-container-hides-host-daemon](NUC-container-hides-host-daemon.md)). The build job of CI
+installs the same packages for the build (`.github/workflows/checks.yml`).
 
 The hub keeps its central inventory in SQLite, compiled from the source `libsqlite3-sys` bundles
 ([DAT-central-store-own-schema](DAT-central-store-own-schema.md),
@@ -19,14 +20,13 @@ The hub keeps its central inventory in SQLite, compiled from the source `libsqli
 x86_64 and aarch64. The build script builds every release binary for both targets
 (`scripts/check-build.sh`).
 
-What a probe of 2026-12-01 found, with `sqlx` 0.9.1 and `libsqlite3-sys` 0.40.0, which bundles
-SQLite 3.54.1:
+A probe with `sqlx` 0.9.1 and `libsqlite3-sys` 0.40.0, which bundles SQLite 3.54.1, found:
 
 - For x86_64 musl, `musl-gcc` of the package `musl-tools` compiles SQLite, and the binary is
   static.
-- For aarch64 musl, the build script of `libsqlite3-sys` fails. clang, which the build script
-  names as the C compiler of aarch64, finds no C headers of the target. It falls back to the
-  host's glibc headers and stops at `bits/libc-header-start.h`.
+- For aarch64 musl, the build script of `libsqlite3-sys` fails without the C headers of the
+  target. clang, which the build script names as the C compiler of aarch64, then falls back to
+  the host's glibc headers and stops at `bits/libc-header-start.h`.
 - `ring` builds for aarch64 without those headers, since its C code includes no header of a C
   library.
 - With the headers of Debian's `musl-dev` 1.2.5 for arm64 and the flags
@@ -37,9 +37,7 @@ SQLite 3.54.1:
   dependencies bring a cross GCC for aarch64 glibc (`gcc-aarch64-linux-gnu`) and its libraries,
   about twenty packages in all, which the build does not use.
 
-The maintainer decided on 2026-12-01 to add the arm64 musl headers through multiarch to the Dev
-Container and to CI, and to have the build script pass the flags of the probe. The build job of
-CI runs on Ubuntu, whose archive serves arm64 packages from a host of its own
+The build job of CI runs on Ubuntu, whose archive serves arm64 packages from a host of its own
 (`ports.ubuntu.com`), not from the mirror of the runner image.
 
 ## Decision
@@ -75,6 +73,12 @@ arm64.
 
 ## Alternatives considered
 
+- **The Rust image without the musl headers of arm64**, an earlier decision — the
+  aarch64 musl build of SQLite then fails, since clang finds no C headers of the target, and the
+  hub cannot ship for aarch64 as Q-2 asks.
+- **A Feature for Rust on the template's base image** — needs a lock entry with a digest; the Rust
+  image carries the toolchain without one.
+- **Docker Compose for test services** — needs the host daemon, which the container must not reach.
 - **The headers extracted from the package into a directory of the build, not installed** — the
   probe's way. It needs no multiarch, but it pins a download outside the package manager, which
   checks no signature of it.
@@ -87,6 +91,7 @@ arm64.
 
 ## Sources / Prior art
 
+- [Dev Containers Rust image](https://github.com/devcontainers/images/tree/main/src/rust)
 - [Debian multiarch](https://wiki.debian.org/Multiarch/HOWTO)
 - [Debian package `musl-dev`](https://packages.debian.org/trixie/musl-dev)
 - The build script of `libsqlite3-sys`, which compiles the bundled source with the C compiler
@@ -95,10 +100,10 @@ arm64.
 - The environment variables of the `cc` crate, `CC_<target>` and `CFLAGS_<target>`:
   <https://docs.rs/cc/latest/cc/#external-configuration-via-environment-variables>
 - [Ubuntu ports](http://ports.ubuntu.com/ubuntu-ports/), the archive of Ubuntu's arm64 packages
-- [Dev Containers Rust image](https://github.com/devcontainers/images/tree/main/src/rust)
 
 ## Consequences
 
+- Positive: one container holds toolchain and test services.
 - Positive: SQLite builds for both release targets in the Dev Container and in CI, from packages of
   the distribution's signed archive.
 - Positive: the build script names the missing package instead of failing deep in a build script
@@ -113,10 +118,11 @@ arm64.
 
 The self-test of the build script, `scripts/test-check-build.sh`, cites this ADR with
 `Verifies:`. One of its cases points the build script at a directory without the headers, and the
-build script must fail before cargo builds anything, naming `musl-dev:arm64`. The static release
-step of `scripts/check-build.sh` builds `imedge-hub` for aarch64 musl, which compiles SQLite with
-the flags of clause 8. It fails in every environment that lacks the headers.
-`scripts/check-devcontainer.sh` holds the socket, Feature, and git rules.
+build script must fail before cargo builds anything, naming `musl-dev:arm64`.
+`scripts/check-build.sh` cites this ADR with `Verifies:` in its header. Its static release step
+builds `imedge-hub` for aarch64 musl, which compiles SQLite with the flags of clause 8. It fails
+in every environment that lacks the headers. `scripts/check-devcontainer.sh` holds the socket,
+Feature, and git rules.
 
 **Not mechanically decidable:** the image and the packages of clauses 1 to 5 show only in a built
 container, and CI builds none. The review reads them in `.devcontainer/devcontainer.json` and

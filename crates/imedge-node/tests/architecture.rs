@@ -1,4 +1,4 @@
-//! The structural test of the shape (ARC-protocol-crates-beside-the-core): it reads
+//! The structural test of the shape (ARC-roles-and-protocol-crates): it reads
 //! `cargo metadata` of
 //! the workspace and fails on a dependency against the rules of the ADR.
 //!
@@ -9,10 +9,10 @@
 //! - Each adapter crate, `imedge-adapter-<name>`, depends on the application crate and on no
 //!   other adapter crate (§4, §6).
 //! - No workspace crate but the composition crates, `imedge-node` of the edge and `imedge-hub` of
-//!   the hub, depends on an adapter crate (§5, ARC-roles-by-composition §5). Which adapters each
-//!   of them may wire, and that neither depends on the other, the `cargo tree` gate of
+//!   the hub, depends on an adapter crate (§5, ARC-roles-and-protocol-crates §10). Which adapters
+//!   each of them may wire, and that neither depends on the other, the `cargo tree` gate of
 //!   `scripts/check-build.sh` holds.
-//! - No collector crate contains mapping logic (ARC-protocol-neutral-scenarios §2); a collector
+//! - No collector crate contains mapping logic (ARC-scenarios-neutral-in-domain §2); a collector
 //!   crate implements `PollCollector` or `SnmpPort`.
 //! - No crate but the PHP-hub adapter, the shared crate of the PHP hub's schema, and the hub's
 //!   MySQL adapter, and no scenario definition or device profile, names a table of the PHP hub's
@@ -32,33 +32,33 @@
 //!   MySQL adapter reaches no `imedge-wire` (§7, §8). The manifests' declarations decide, since
 //!   `cargo metadata` resolves the default features alone.
 //! - Neither composition crate starts a process outside its tests
-//!   (ARC-protocol-crates-beside-the-core §9): the search reads the `src/` of each and finds
+//!   (ARC-roles-and-protocol-crates §15): the search reads the `src/` of each and finds
 //!   `Command` of a `process` module, such as `std::process::Command`, outside the items under
 //!   `#[cfg(test)]` and the files of modules declared there. A comment or a string is no code; a
 //!   `Command` reached by another name, such as a renamed import, escapes it.
 //! - The crates of the hub link, `imedge-link` and its two adapters, reach neither `imedge-wire`
 //!   nor the PHP-hub adapter, and each adapter is wired by its role's composition crate alone;
 //!   their sources and schema name no table, method, routing message, or peer type of the PHP
-//!   hub, and no position in the form of a Redis stream ID (API-hub-link-drops-deleted-nodes §11).
+//!   hub, and no position in the form of a Redis stream ID (API-hub-link-protocol §16).
 //! - No code of the `src/` of the edge's program but `main.rs` reads the effective uid, and none
 //!   but the walk's module `no_follow.rs` gives a file to another user or changes its mode, not
-//!   even to keep a file's own owner or mode (SEC-root-gives-what-it-made §2, §3,
-//!   SEC-root-walks-named-paths §6).
+//!   even to keep a file's own owner or mode (SEC-root-commands-walk-and-give §6, §1,
+//!   SEC-root-commands-walk-and-give §1).
 //!   The search reads the code outside the tests as the search for a process does, and finds the
 //!   calls by their names as whole words; a call reached by another name escapes it.
 //! - The protocol crates, `proto-<name>`, are members of the workspace and depend on no other
 //!   crate of it than a protocol crate, and reach no crate of Icinga
-//!   (ARC-protocol-crates-beside-the-core §12, OPS-protocol-crates-start-here §1); each carries
+//!   (ARC-roles-and-protocol-crates §18, OPS-protocol-crates-here-under-mit §1); each carries
 //!   `license = "MIT"`, `LICENSE`, `README.md`, and a `NOTICE.md` that names the repository of
 //!   each of its markers of im-edge, and stays unpublished while async-snmp is patched
-//!   (OPS-protocol-crates-start-here §2, §3, OPS-protocol-crates-carry-their-notices §1 to §3);
+//!   (OPS-protocol-crates-here-under-mit §2, §3, OPS-protocol-crates-here-under-mit §6 to §8);
 //!   the `NOTICE.md` and the `README.md` of `proto-snmp` name, in backquotes, the function of each
 //!   local change of async-snmp that `vendor/NOTICE.md` lists, and that list names each file of
 //!   the copy under `vendor/async-snmp` that holds a comment `Local patch of imedge-rs`;
-//!   none names an SNMP set request (ARC-protocol-crates-beside-the-core §14) or holds a scenario,
+//!   none names an SNMP set request (ARC-roles-and-protocol-crates §20) or holds a scenario,
 //!   a device profile, a reader of recorded walks, or a recorded walk
-//!   (ARC-scenarios-stay-in-domain §1, §2), and no string of the `src/` of one names `imedge` or
-//!   `the node`, ignoring case (ARC-protocol-crates-beside-the-core §10, §11, §13). Neither they
+//!   (ARC-scenarios-neutral-in-domain §6, §7), and no string of the `src/` of one names `imedge` or
+//!   `the node`, ignoring case (ARC-roles-and-protocol-crates §16, §17, §19). Neither they
 //!   nor the `src/` of the domain crate name Icinga, and only an adapter or a composition crate
 //!   depends on `imedge-adapter-icinga`,
 //!   `imedge-adapter-compat`, or a crate of Icinga (ARC-icinga-stays-at-the-edge §1 to §3). These
@@ -80,7 +80,8 @@ use serde_json::Value;
 
 const DOMAIN: &str = "imedge-domain";
 const APPLICATION: &str = "imedge-app";
-/// The composition crates of the roles, the edge's and the hub's (ARC-roles-by-composition §5).
+/// The composition crates of the roles, the edge's and the hub's (ARC-roles-and-protocol-crates
+/// §10).
 const ROOTS: [&str; 2] = ["imedge-node", "imedge-hub"];
 const ADAPTER_PREFIX: &str = "imedge-adapter-";
 
@@ -250,7 +251,7 @@ fn violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, OPS-cargo-tests-name-all-failures
+// Verifies: ARC-roles-and-protocol-crates, OPS-cargo-tests-name-all-failures
 #[test]
 fn the_workspace_keeps_the_shape_of_ports_and_adapters() {
     let graph = graph(&metadata());
@@ -272,7 +273,7 @@ fn with_dependency(krate: &str, dep: &str) -> Graph {
     graph
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn the_domain_depending_on_tokio_fails() {
     let found = violations(&with_dependency(DOMAIN, "tokio"));
@@ -286,7 +287,7 @@ fn the_domain_depending_on_tokio_fails() {
     );
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_forbidden_crate_reached_through_another_fails() {
     let mut graph = with_dependency(DOMAIN, "serde");
@@ -302,7 +303,7 @@ fn a_forbidden_crate_reached_through_another_fails() {
     );
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn the_application_depending_on_an_adapter_fails() {
     let found = violations(&with_dependency(APPLICATION, "imedge-adapter-systemd"));
@@ -314,7 +315,7 @@ fn the_application_depending_on_an_adapter_fails() {
     );
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, ARC-roles-by-composition
+// Verifies: ARC-roles-and-protocol-crates, ARC-roles-and-protocol-crates
 #[test]
 fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
     for root in ROOTS {
@@ -330,7 +331,7 @@ fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
     );
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn an_adapter_depending_on_another_adapter_fails() {
     let mut graph = with_dependency("imedge-adapter-systemd", "imedge-adapter-other");
@@ -347,7 +348,7 @@ fn an_adapter_depending_on_another_adapter_fails() {
     );
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn an_adapter_without_the_application_crate_fails() {
     let mut graph = graph(&metadata());
@@ -439,7 +440,7 @@ fn a_member_named_as_a_crate_of_flow_records_fails() {
 }
 
 /// The words of the mapping and its results in the domain crate, which a collector must not use:
-/// it delivers raw values, and the scenario maps them (ARC-protocol-neutral-scenarios §2).
+/// it delivers raw values, and the scenario maps them (ARC-scenarios-neutral-in-domain §2).
 const MAPPING_WORDS: &[&str] = &[
     "Mapping",
     "FieldRule",
@@ -491,7 +492,7 @@ fn collector_sources() -> Vec<(String, String)> {
     found
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn no_collector_crate_contains_mapping_logic() {
     let sources = collector_sources();
@@ -511,7 +512,7 @@ fn no_collector_crate_contains_mapping_logic() {
     assert!(found.is_empty(), "collectors that map: {found:?}");
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_collector_that_maps_is_found() {
     let source = "impl PollCollector for X { fn poll() { scenario.mapping.apply(&raw); } }";
@@ -858,7 +859,7 @@ fn sources_for_the_boundary() -> Vec<(Option<String>, String, String)> {
     files
 }
 
-// Verifies: ARC-php-schema-in-shared-crate, ARC-roles-by-composition
+// Verifies: ARC-php-schema-in-shared-crate, ARC-roles-and-protocol-crates
 #[test]
 fn no_crate_but_the_php_hub_adapter_names_the_php_hub() {
     let tables = php_hub_tables();
@@ -1285,7 +1286,7 @@ fn a_use_of_the_schema_or_the_mysql_adapter_against_the_adr_is_found() {
     );
 }
 
-/// The crates of the hub link (API-hub-link-drops-deleted-nodes §11): the shared crate and the
+/// The crates of the hub link (API-hub-link-protocol §16): the shared crate and the
 /// adapter of each side, each with the composition crate that alone wires it.
 const HUB_LINK: [(&str, Option<&str>); 3] = [
     ("imedge-link", None),
@@ -1296,7 +1297,7 @@ const HUB_LINK: [(&str, Option<&str>); 3] = [
 /// The crates of the PHP mesh, which no crate of the hub link may reach.
 const PHP_MESH_CRATES: [&str; 2] = ["imedge-wire", PHP_HUB_ADAPTER];
 
-/// Every dependency of the hub link's crates against API-hub-link-drops-deleted-nodes §11: one of
+/// Every dependency of the hub link's crates against API-hub-link-protocol §16: one of
 /// them that reaches a crate of the PHP mesh, directly or through another crate, and an adapter of
 /// the hub link that a crate other than its role's composition crate depends on.
 fn hub_link_violations(graph: &Graph) -> Vec<String> {
@@ -1369,7 +1370,7 @@ fn hub_link_sources() -> Vec<(String, String)> {
 
 // Criterion 15 of ticket 03 of the hub: the hub link's crates reach no crate of the PHP mesh,
 // name nothing of the PHP hub, and each adapter is wired by its role alone.
-// Verifies: API-hub-link-drops-deleted-nodes, ARC-roles-by-composition
+// Verifies: API-hub-link-protocol, ARC-roles-and-protocol-crates
 #[test]
 fn the_hub_link_stands_apart_from_the_php_mesh() {
     assert_eq!(
@@ -1396,7 +1397,7 @@ fn the_hub_link_stands_apart_from_the_php_mesh() {
     );
 }
 
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[test]
 fn a_hub_link_crate_on_the_php_mesh_or_wired_by_the_other_role_is_found() {
     let reaching = with_dependency("imedge-link", "imedge-wire");
@@ -1449,7 +1450,7 @@ fn clickhouse_violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: DAT-icinga-measurements-optionally-to-clickhouse, ARC-roles-by-composition
+// Verifies: DAT-icinga-measurements-optionally-to-clickhouse, ARC-roles-and-protocol-crates
 #[test]
 fn only_the_hub_wires_the_export_to_clickhouse() {
     let graph = graph(&metadata());
@@ -1561,7 +1562,7 @@ fn process_violations(files: &[(String, String)]) -> Vec<String> {
         if starts_a_process(&code) {
             found.push(format!(
                 "{path} starts a process outside its tests, which only an adapter may \
-                 (ARC-protocol-crates-beside-the-core §9)"
+                 (ARC-roles-and-protocol-crates §15)"
             ));
         }
     }
@@ -1625,7 +1626,7 @@ fn composition_sources() -> Vec<(String, String)> {
 
 // Ticket 02 of the revision of 2026-12-07, criterion 1: neither composition crate starts a
 // process outside its tests.
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn the_composition_crates_start_no_process() {
     let files = composition_sources();
@@ -1643,7 +1644,7 @@ fn the_composition_crates_start_no_process() {
 // Ticket 02 of the revision of 2026-12-07, criterion 2: a composition crate that starts a process
 // outside its tests is found, and the file named; one in its tests, a comment, or a string is
 // not.
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_composition_crate_that_starts_a_process_is_found() {
     let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
@@ -1683,19 +1684,19 @@ fn a_composition_crate_that_starts_a_process_is_found() {
         process_violations(&files),
         [
             "src/after.rs starts a process outside its tests, which only an adapter may \
-             (ARC-protocol-crates-beside-the-core §9)",
+             (ARC-roles-and-protocol-crates §15)",
             "src/grouped.rs starts a process outside its tests, which only an adapter may \
-             (ARC-protocol-crates-beside-the-core §9)",
+             (ARC-roles-and-protocol-crates §15)",
             "src/switch.rs starts a process outside its tests, which only an adapter may \
-             (ARC-protocol-crates-beside-the-core §9)",
+             (ARC-roles-and-protocol-crates §15)",
             "src/tokio.rs starts a process outside its tests, which only an adapter may \
-             (ARC-protocol-crates-beside-the-core §9)",
+             (ARC-roles-and-protocol-crates §15)",
         ]
     );
 }
 
 /// The calls that give a file to another user or change its mode, which only the walk's module
-/// of the edge's program may make (SEC-root-gives-what-it-made §3).
+/// of the edge's program may make (SEC-root-commands-walk-and-give §1).
 const GIVES: [&str; 7] = [
     "fchown",
     "fchownat",
@@ -1706,7 +1707,7 @@ const GIVES: [&str; 7] = [
     "set_permissions",
 ];
 
-/// The walk's module of the edge's program, which holds every give (SEC-root-gives-what-it-made
+/// The walk's module of the edge's program, which holds every give (SEC-root-commands-walk-and-give
 /// §3).
 const WALK_MODULE: &str = "src/no_follow.rs";
 
@@ -1722,10 +1723,10 @@ fn words_at(code: &str, word: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Each call of the edge's program against SEC-root-gives-what-it-made in `files`, path and text
-/// of its `src/`: a read of the effective uid outside `main.rs` (§2), and a give or a change of
-/// mode of [`GIVES`] outside the walk's module (§3), the writes by path of
-/// SEC-root-walks-named-paths among them.
+/// Each call of the edge's program against SEC-root-commands-walk-and-give in `files`, path and
+/// text of its `src/`: a read of the effective uid outside `main.rs` (§2), and a give or a change
+/// of mode of [`GIVES`] outside the walk's module (§3), the writes by path of
+/// SEC-root-commands-walk-and-give among them.
 fn give_violations(files: &[(String, String)]) -> Vec<String> {
     let mut found = Vec::new();
     for (path, code) in production_files(files) {
@@ -1735,7 +1736,7 @@ fn give_violations(files: &[(String, String)]) -> Vec<String> {
             if !words_at(&code, "geteuid").is_empty() || compact.contains("Uid::effective") {
                 found.push(format!(
                     "{path} reads the effective uid, which main.rs alone reads \
-                     (SEC-root-gives-what-it-made §2)"
+                     (SEC-root-commands-walk-and-give §6)"
                 ));
             }
         }
@@ -1746,7 +1747,7 @@ fn give_violations(files: &[(String, String)]) -> Vec<String> {
             if !words_at(&code, call).is_empty() {
                 found.push(format!(
                     "{path} calls {call} outside the walk's module, which holds every give and \
-                     change of mode (SEC-root-gives-what-it-made §3)"
+                     change of mode (SEC-root-commands-walk-and-give §1)"
                 ));
             }
         }
@@ -1763,11 +1764,11 @@ fn edge_sources() -> Vec<(String, String)> {
         .collect()
 }
 
-// SEC-root-gives-what-it-made §2, §3: no code of the edge's program but main.rs reads the
+// SEC-root-commands-walk-and-give §6, §1: no code of the edge's program but main.rs reads the
 // effective uid, and none but the walk's module gives a file to another user or changes its
-// mode. SEC-root-walks-named-paths §6: the writes by path of `--output`, `hub follow`, and `hub
-// accept` keep their owner and mode in the walk's module too, so no call outside it passes.
-// Verifies: SEC-root-gives-what-it-made, SEC-root-walks-named-paths
+// mode. SEC-root-commands-walk-and-give §1: the writes by path of `--output`, `hub follow`, and
+// `hub accept` keep their owner and mode in the walk's module too, so no call outside it passes.
+// Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
 #[test]
 fn only_main_reads_the_effective_uid_and_only_the_walk_gives() {
     let files = edge_sources();
@@ -1780,12 +1781,12 @@ fn only_main_reads_the_effective_uid_and_only_the_walk_gives() {
     assert_eq!(give_violations(&files), Vec::<String>::new());
 }
 
-// SEC-root-gives-what-it-made §2, §3: a read of the effective uid outside main.rs, and a give or
-// a change of mode outside the walk's module, are found and the file named; a call in the tests,
-// a comment, a string, and the walk's module are not. SEC-root-walks-named-paths §6: the calls
+// SEC-root-commands-walk-and-give §6, §1: a read of the effective uid outside main.rs, and a give
+// or a change of mode outside the walk's module, are found and the file named; a call in the tests,
+// a comment, a string, and the walk's module are not. SEC-root-commands-walk-and-give §1: the calls
 // that main.rs's write_output and hub_command.rs's replace made before are found, since the
 // walk's module now holds them.
-// Verifies: SEC-root-gives-what-it-made, SEC-root-walks-named-paths
+// Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
 #[test]
 fn a_read_of_the_effective_uid_or_a_give_outside_their_place_is_found() {
     let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
@@ -1836,24 +1837,24 @@ fn a_read_of_the_effective_uid_or_a_give_outside_their_place_is_found() {
         give_violations(&files),
         [
             "src/certificates.rs calls fchmod outside the walk's module, which holds every give \
-             and change of mode (SEC-root-gives-what-it-made §3)",
+             and change of mode (SEC-root-commands-walk-and-give §1)",
             "src/enrollment.rs reads the effective uid, which main.rs alone reads \
-             (SEC-root-gives-what-it-made §2)",
+             (SEC-root-commands-walk-and-give §6)",
             "src/hub_command.rs calls fchown outside the walk's module, which holds every give \
-             and change of mode (SEC-root-gives-what-it-made §3)",
+             and change of mode (SEC-root-commands-walk-and-give §1)",
             "src/hub_command.rs calls set_permissions outside the walk's module, which holds \
-             every give and change of mode (SEC-root-gives-what-it-made §3)",
+             every give and change of mode (SEC-root-commands-walk-and-give §1)",
             "src/main.rs calls fchown outside the walk's module, which holds every give and \
-             change of mode (SEC-root-gives-what-it-made §3)",
+             change of mode (SEC-root-commands-walk-and-give §1)",
             "src/migrate_php.rs calls fchown outside the walk's module, which holds every give \
-             and change of mode (SEC-root-gives-what-it-made §3)",
+             and change of mode (SEC-root-commands-walk-and-give §1)",
             "src/renewal.rs reads the effective uid, which main.rs alone reads \
-             (SEC-root-gives-what-it-made §2)",
+             (SEC-root-commands-walk-and-give §6)",
         ]
     );
 }
 
-/// The prefix of a protocol crate's name (ARC-protocol-crates-beside-the-core §10): `proto-tcp`
+/// The prefix of a protocol crate's name (ARC-roles-and-protocol-crates §16): `proto-tcp`
 /// and the crates of ICMP and SNMP that follow it.
 const PROTOCOL_PREFIX: &str = "proto-";
 
@@ -1894,9 +1895,9 @@ fn sorted_packages(graph: &Graph) -> Vec<&str> {
     names
 }
 
-/// Each dependency of a protocol crate against ARC-protocol-crates-beside-the-core §12 and
-/// OPS-protocol-crates-start-here §1, as a sentence: a protocol crate outside the workspace, one
-/// that depends on another crate of the workspace than a protocol crate, and one that reaches a
+/// Each dependency of a protocol crate against ARC-roles-and-protocol-crates §18 and
+/// OPS-protocol-crates-here-under-mit §1, as a sentence: a protocol crate outside the workspace,
+/// one that depends on another crate of the workspace than a protocol crate, and one that reaches a
 /// crate of Icinga, directly or through another crate.
 fn protocol_violations(graph: &Graph) -> Vec<String> {
     let mut found = Vec::new();
@@ -1929,7 +1930,7 @@ fn protocol_violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here, G-12
+// Verifies: ARC-roles-and-protocol-crates, OPS-protocol-crates-here-under-mit, G-12
 #[test]
 fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     let graph = graph_with_dev();
@@ -1940,7 +1941,7 @@ fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here, G-12
+// Verifies: ARC-roles-and-protocol-crates, OPS-protocol-crates-here-under-mit, G-12
 #[test]
 fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(
@@ -1978,7 +1979,7 @@ fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, G-12
+// Verifies: ARC-roles-and-protocol-crates, G-12
 #[test]
 fn a_dev_dependency_of_a_protocol_crate_on_the_core_is_found() {
     let mut metadata = metadata();
@@ -2203,8 +2204,8 @@ fn im_edge_sources(text: &str) -> BTreeSet<String> {
     repos
 }
 
-/// Each file of a protocol crate against OPS-protocol-crates-start-here §2, §3 and
-/// OPS-protocol-crates-carry-their-notices §1 to §3, as a sentence: a licence other than MIT, a
+/// Each file of a protocol crate against OPS-protocol-crates-here-under-mit §2, §3 and
+/// OPS-protocol-crates-here-under-mit §6 to §8, as a sentence: a licence other than MIT, a
 /// crate that may be published while async-snmp is patched, a missing `LICENSE`, `README.md`, or
 /// `NOTICE.md`, and a marker of im-edge whose repository the `NOTICE.md` does not name.
 fn package_violations(package: &Package, patched: bool) -> Vec<String> {
@@ -2246,7 +2247,7 @@ fn package_violations(package: &Package, patched: bool) -> Vec<String> {
     found
 }
 
-// Verifies: OPS-protocol-crates-start-here, OPS-protocol-crates-carry-their-notices
+// Verifies: OPS-protocol-crates-here-under-mit, OPS-protocol-crates-here-under-mit
 #[test]
 fn each_protocol_crate_carries_its_licence_and_notices() {
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
@@ -2269,7 +2270,7 @@ fn each_protocol_crate_carries_its_licence_and_notices() {
     );
 }
 
-// Verifies: OPS-protocol-crates-start-here, OPS-protocol-crates-carry-their-notices
+// Verifies: OPS-protocol-crates-here-under-mit, OPS-protocol-crates-here-under-mit
 #[test]
 fn a_protocol_crate_without_its_licence_or_notices_is_found() {
     let package = Package {
@@ -2581,7 +2582,7 @@ fn a_local_change_of_async_snmp_that_proto_snmp_does_not_name_is_found() {
     assert_eq!(wrong, Vec::<String>::new());
 }
 
-/// The files of a protocol crate that ARC-scenarios-stay-in-domain §1 and §2 keep in the domain:
+/// The files of a protocol crate that ARC-scenarios-neutral-in-domain §6 and §7 keep in the domain:
 /// a scenario, a device profile, a reader of recorded walks, or a recorded walk.
 fn scenario_violations(package: &Package) -> Vec<String> {
     package
@@ -2597,7 +2598,7 @@ fn scenario_violations(package: &Package) -> Vec<String> {
         .collect()
 }
 
-// Verifies: ARC-scenarios-stay-in-domain
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn no_protocol_crate_holds_a_scenario_or_a_recorded_walk() {
     let found: Vec<String> = protocol_packages()
@@ -2656,7 +2657,7 @@ fn the_protocol_crates_and_the_domain_name_no_icinga() {
 }
 
 /// The identifiers of the code of a Rust source, comments and strings left out, that name an SNMP
-/// set request (ARC-protocol-crates-beside-the-core §14): one that holds `setrequest` ignoring
+/// set request (ARC-roles-and-protocol-crates §20): one that holds `setrequest` ignoring
 /// case and underscores, such as `SetRequest` or `set_request`, and `set_many` of async-snmp. A
 /// call of `Client::set` of async-snmp is a plain `set`, which the lint `disallowed-methods` of
 /// `clippy.toml` refuses (SEC-collectors-only-read).
@@ -2671,7 +2672,7 @@ fn set_requests_in(source: &str) -> Vec<String> {
         .collect()
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn no_protocol_crate_names_a_set_request() {
     let found: Vec<String> = protocol_packages()
@@ -2697,7 +2698,7 @@ fn no_protocol_crate_names_a_set_request() {
 }
 
 /// The words of this node that a protocol crate leaves out of its strings, since it serves any
-/// caller in its own words (ARC-protocol-crates-beside-the-core §10, §11, §13): `imedge`, the
+/// caller in its own words (ARC-roles-and-protocol-crates §16, §17, §19): `imedge`, the
 /// name of this node and of its threads and log lines, and `the node`.
 const NODE_WORDS: [&str; 2] = ["imedge", "the node"];
 
@@ -2718,7 +2719,7 @@ fn node_words_in(source: &str) -> Vec<String> {
         .collect()
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn no_protocol_crate_names_this_node_in_a_string() {
     let mut read = 0;

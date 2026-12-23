@@ -267,7 +267,7 @@ fn a_clear_of_the_operator_during_a_batch_is_kept_and_read_by_it() {
 // in the node's row; the stream of another node in the same batch flows on. The stopped node's
 // further entries are not written until the error is cleared, and then the same entry stops it
 // again.
-// Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-drops-deleted-nodes
+// Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-protocol
 #[test]
 fn an_entry_of_a_record_type_without_a_table_stops_its_nodes_stream_alone() {
     let Some(db) = MariaDb::start("streams-stop") else {
@@ -480,7 +480,7 @@ fn the_foreign_keys_among_the_tables_of_rrd_files_hold() {
 // confirmed is refused before the hub records itself, naming each setting, its value, and the
 // value it needs: innodb_flush_log_at_trx_commit other than 1, and, with the binary log on,
 // sync_binlog other than 1. Once the settings change at run time, the database opens.
-// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
+// Verifies: API-hub-link-protocol, DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_server_that_may_lose_a_commit_is_refused_naming_each_setting() {
     let Some(db) = MariaDb::start("streams-durable") else {

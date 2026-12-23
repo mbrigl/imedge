@@ -1,7 +1,7 @@
 //! The management port of the metric stores: what anything outside the node may ask of them,
 //! such as the compat RPC for Icinga Web 2 (API-icinga-via-compat-adapter §3). The words are
 //! those of rrdcached and rrdtool, which the metric store is built on
-//! (OPS-crates-chosen-per-port §5).
+//! (OPS-one-crate-per-port §5).
 
 use std::path::PathBuf;
 
@@ -222,7 +222,7 @@ pub trait MetricStoreManagement: Send + Sync {
     /// The files scheduled for deletion and not deleted yet.
     fn scheduled_deletions(&self, store: Uuid) -> Result<Vec<RrdFileEntry>, ManagementError>;
 
-    /// The values a file of the store holds for a period (API-hub-link-drops-deleted-nodes §9).
+    /// The values a file of the store holds for a period (API-hub-link-protocol §10).
     ///
     /// # Errors
     /// Where the store reads no series, the file or a data source does not exist, or rrdtool
@@ -232,7 +232,7 @@ pub trait MetricStoreManagement: Send + Sync {
         Err(ManagementError::Refused("the store reads no series".into()))
     }
 
-    /// The image rrdtool renders of a file of the store (API-hub-link-drops-deleted-nodes §9).
+    /// The image rrdtool renders of a file of the store (API-hub-link-protocol §10).
     ///
     /// # Errors
     /// As for [`MetricStoreManagement::series`].

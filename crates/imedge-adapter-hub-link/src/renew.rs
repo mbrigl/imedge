@@ -1,5 +1,5 @@
 //! The node's side of the renewal of its certificate of the hub's CA over its hub link
-//! (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link).
+//! (SEC-tokens-name-node-until-switch §9, API-hub-link-protocol).
 //!
 //! Once two thirds of the certificate's validity have passed, and where the hub's welcome names the
 //! message kind of the renewal, the node asks the composition for a request of a new key with its
@@ -313,7 +313,7 @@ mod tests {
     }
 
     // A link renews a certificate that is due at once, and none that has expired.
-    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
     #[test]
     fn a_link_renews_a_due_certificate_and_no_expired_one() {
         let now = SystemTime::now();
@@ -325,7 +325,7 @@ mod tests {
 
     // Where the hub does not take the renewal, the renewal that is due runs nothing, makes no
     // request, and is not due again on the link.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol
     #[tokio::test]
     async fn a_renewal_the_hub_does_not_take_runs_nothing() {
         let now = SystemTime::now();
@@ -342,7 +342,7 @@ mod tests {
 
     // A refusal for good ends the renewal: neither the link nor the next one renews again. After
     // another refusal both do.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol
     #[tokio::test]
     async fn a_refusal_for_good_alone_ends_the_renewal_on_every_link() {
         for enroll_again in [true, false] {

@@ -2,7 +2,7 @@
 //! `tests/routing/`: whatever the MIB, the peers come out as records of the type `bgp_peer`, their
 //! address families as `bgp_peer_address_family` with the AFI and SAFI as the same names, the AS
 //! numbers as numbers of four octets with AS_TRANS flagged, and the VRFs as `vrf` and
-//! `vrf_interface` (ARC-protocol-neutral-scenarios). The scenarios of OSPF-MIB key their
+//! `vrf_interface` (ARC-scenarios-neutral-in-domain). The scenarios of OSPF-MIB key their
 //! neighbours and interfaces by the routing instance of the SNMP context they were read in, like
 //! `bgp-peers`; the walk `ospf-mib` holds one of each.
 //!
@@ -289,7 +289,7 @@ const EXPECTED: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn each_scenario_of_a_vendor_mib_yields_the_records_of_the_domain() {
     for (scenario, walk, expected) in EXPECTED {
@@ -316,7 +316,7 @@ fn values(scenario: &str, walk_name: &str, kind: &str, field: &str) -> Vec<(Stri
         .collect()
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn every_bgp_mib_gives_the_peer_of_a_four_octet_as_in_one_form() {
     // The IPv6 peer of AS 65550, which needs four octets, as each MIB that knows IPv6 serves it.
@@ -363,7 +363,7 @@ fn every_bgp_mib_gives_the_peer_of_a_four_octet_as_in_one_form() {
     }
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_peer_and_its_address_families_name_the_default_vrf_alike_in_every_mib() {
     // Each pair of a peer scenario and its address families, and the default VRF's peer of its
@@ -484,7 +484,7 @@ fn in_two_contexts(name: &str, walk_name: &str) -> Vec<String> {
 /// context, and the same neighbour or interface address in the default VRF and in the VRF of
 /// another context gives two records, each keyed by its routing instance. The states are words in
 /// the record and numbers in the measurement.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn an_ospf_neighbour_of_one_address_in_two_vrfs_gives_a_record_for_each() {
     assert_eq!(

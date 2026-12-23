@@ -90,9 +90,9 @@ fn send(writer: &mut UnixStream, words: &[&str]) {
 }
 
 // The reader reaches the Redis server it started, which listens in the process it started, so
-// it passes the check of the peer (SEC-root-checks-helper-peers).
+// it passes the check of the peer (SEC-helper-sockets-guarded).
 // Verifies: OPS-edges-switch-one-by-one, API-mixed-operation-compatible
-// Verifies: SEC-root-checks-helper-peers
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn the_last_position_of_the_change_stream_is_read_from_the_dump() {
     let Some(program) = redis_server() else {
@@ -286,7 +286,7 @@ fn made_for(
 }
 
 /// Opens files as [`Following`] does, and has the Redis server run as `user`, in a directory it
-/// makes for that user (SEC-root-gives-what-it-made §7).
+/// makes for that user (SEC-root-commands-walk-and-give §16).
 struct AsUser(u32, u32);
 
 impl php_node::NodeFiles for AsUser {
@@ -542,10 +542,10 @@ fn own_ids() -> (u32, u32) {
     (me.uid(), me.gid())
 }
 
-// SEC-root-gives-what-it-made §7: the dump reader gives nothing. A caller that has the Redis
+// SEC-root-commands-walk-and-give §16: the dump reader gives nothing. A caller that has the Redis
 // server run as another user must make the private directory and the copy that user's through
 // its walk; one that names a user and returns no directory is refused, before a copy is made.
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_reader_that_names_a_user_and_makes_no_directory_is_refused() {
     let Some(program) = redis_server() else {
@@ -604,11 +604,11 @@ impl php_node::NodeFiles for OwnDirectory {
     }
 }
 
-// SEC-root-gives-what-it-made §7: where its caller returns a private directory, the dump reader
-// writes its copy into the caller's file and makes no directory of its own. The reader runs in a
-// process of its own (the inner test below) whose temporary directory does not exist, where it
+// SEC-root-commands-walk-and-give §16: where its caller returns a private directory, the dump
+// reader writes its copy into the caller's file and makes no directory of its own. The reader runs
+// in a process of its own (the inner test below) whose temporary directory does not exist, where it
 // could make none.
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_reader_given_a_directory_copies_into_its_file_and_makes_none() {
     let Some(program) = redis_server() else {
@@ -695,13 +695,13 @@ fn server_that_never_listens(record: &Path, real: &Path) -> PathBuf {
     program
 }
 
-// SEC-root-checks-helper-peers, the maintainer's decision D29 of 2026-12-13: the
+// SEC-helper-sockets-guarded, the maintainer's decision D29 of 2026-12-13: the
 // migration, run as root, reads a dump through the Redis server it started, and checks the peer
 // of the server's socket (SO_PEERCRED) after its connect. Another process that listens there
 // first, here the test's own, while the started program listens nowhere, is sent no command,
 // not even PING or SHUTDOWN: the read is refused, naming the process, and the reader's
 // directory is gone.
-// Verifies: SEC-root-checks-helper-peers
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn a_socket_of_another_process_in_place_of_the_redis_servers_is_sent_no_command() {
     use std::io::Read;

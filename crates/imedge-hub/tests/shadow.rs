@@ -1,5 +1,5 @@
 //! A hub in shadow operation beside the PHP hub (ticket 21 of the hub,
-//! API-hub-link-drops-deleted-nodes §12, API-mysql-hub-serves-local-socket §4, §7): the hub's
+//! API-hub-link-protocol §17, API-mysql-hub-serves-local-socket §4, §7): the hub's
 //! program as a process. In SQLite mode it reads a copy of the performance data spool and writes
 //! RRD files of its own in its own state directory, and leaves the PHP hub's spool and RRD files as
 //! they are. In MySQL mode it binds no local socket where its configuration names none and systemd
@@ -66,7 +66,7 @@ fn line(at: u64, host: &str, rta: f64) -> String {
 // reads. The PHP hub's spool file and its RRD file stay as they were, byte for byte and in their
 // time of change, and the Rust hub's own RRD file in its own state directory holds the values of
 // the copy.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[test]
 fn the_shadow_hub_takes_the_copy_of_the_spool_and_writes_only_its_own_rrd_files() {
     if !available() {

@@ -1,4 +1,4 @@
-//! The traps of the edge nodes as the hub's program forwards them (API-hub-link-drops-deleted-nodes
+//! The traps of the edge nodes as the hub's program forwards them (API-hub-link-protocol
 //! §7, ticket 13 of the hub): the hub as a process with its SQLite database, its REST interface,
 //! and `[icinga.api]` naming a test double of the Icinga API, a TLS server of a CA of the test; on
 //! the other side the edge node's adapter with a state store of its own that keeps the traps. The
@@ -526,7 +526,7 @@ async fn listed(address: &str, token: &str, target: Uuid) -> (u16, Json) {
 // with 404 and does not hold up the next one. The tenant's token lists the target's traps newest
 // first; another tenant's token sees none of them; the OpenAPI document names the traps and no
 // Icinga term.
-// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management, G-10
+// Verifies: API-hub-link-protocol, API-versioned-rest-management, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_trap_reaches_icinga_once_and_its_tenant_lists_the_traps_of_its_target_newest_first() {
     if !available() {
@@ -620,7 +620,7 @@ async fn a_trap_reaches_icinga_once_and_its_tenant_lists_the_traps_of_its_target
 // the hub forwards each once it is up, the store holding none twice. Killed after the API took a
 // trap and before the hub recorded its position, the hub sends the same identifier again after
 // its restart, and REST lists the trap once.
-// Verifies: API-hub-link-drops-deleted-nodes, G-10
+// Verifies: API-hub-link-protocol, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_traps_kept_while_the_hub_is_away_reach_icinga_and_a_killed_hub_sends_one_again() {
     if !available() {
@@ -701,7 +701,7 @@ async fn the_traps_kept_while_the_hub_is_away_reach_icinga_and_a_killed_hub_send
 // stream with the defined refusal, which the hub logs, and keeps its traps. It is criterion 8 of
 // ticket 21 as well: the hub stands for a Rust hub in shadow operation, whose node follows the
 // PHP hub, and the Icinga API of the test, which `[icinga.api]` names, receives nothing from it.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hub_the_node_does_not_follow_is_refused_its_traps_and_the_node_keeps_them() {
     if !available() {
@@ -765,7 +765,7 @@ async fn a_hub_the_node_does_not_follow_is_refused_its_traps_and_the_node_keeps_
 // hub tries the first trap again and reads the trap stream after no position above the last trap
 // the API took, so it holds one answer; once the API is back, every trap kept meanwhile reaches
 // it.
-// Verifies: API-hub-link-drops-deleted-nodes, G-10
+// Verifies: API-hub-link-protocol, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn while_icinga_is_down_the_hub_reads_no_further_and_forwards_every_trap_once_it_is_back() {
     if !available() {
@@ -829,7 +829,7 @@ async fn while_icinga_is_down_the_hub_reads_no_further_and_forwards_every_trap_o
 // its store at its start and every ten minutes, also where its node sends no further trap, and
 // keeps a newer one; REST lists the newer trap alone, the recent traps of G-10, which the test
 // cites for that read.
-// Verifies: API-hub-link-drops-deleted-nodes, G-10
+// Verifies: API-hub-link-protocol, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_trap_older_than_72_hours_is_dropped_while_its_node_sends_none() {
     if !available() {
@@ -889,7 +889,7 @@ fn following(reader: Reader) -> Following {
 // hub, which has no call for them, and refuses the Rust hub its trap stream. Once `imedge hub
 // follow` names the Rust hub, the node offers the traps it kept, and the hub forwards each at
 // least once to the Icinga API, with the stable identifier of the node UUID and its position.
-// Verifies: API-hub-link-drops-deleted-nodes, G-10
+// Verifies: API-hub-link-protocol, G-10
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_traps_kept_while_the_node_followed_the_php_hub_reach_icinga_once_it_follows_the_hub() {
     if !available() {

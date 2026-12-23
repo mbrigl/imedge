@@ -7,16 +7,17 @@
 
 ## Context
 
-G-7 asks for an interface without Icinga, SQL, or Redis terms. Today third parties use JSON
-endpoints of the Icinga Web 2 module, such as the Grafana endpoints. The Icinga Web 2 module
-itself reads and writes the central MySQL database directly and calls nodes through the compat RPC
-on the local socket.
+G-7 asks that a client reads nodes, inventory, metrics, and discovery results over REST, and
+performs every read and write of today's Icinga Web 2 module except the accepted gaps, without
+Icinga, SQL, or Redis terms in the interface. Third parties use JSON endpoints of the Icinga Web 2
+module today, such as its Grafana endpoints. The module itself reads and writes the PHP hub's
+MySQL database directly and calls nodes through the compat RPC on the local socket.
 
-On 2026-11-30 the maintainer decided that the hub's interface to the outside must be generic, so
-that Grafana and Icinga Web 2 both use it. The default hub does not depend on Icinga Web 2 and
-keeps its central inventory in a store of its own, which the module cannot read. The MySQL mode of
-[DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) serves today's module until
-the module moves to this interface. That move is a later plan, not step 2.
+The hub's interface to the outside is generic, so that Grafana and Icinga Web 2 both use it. A
+hub in SQLite mode does not depend on Icinga Web 2 and keeps the central inventory in its central
+database, which the module cannot read. Until the module moves to this interface, the MySQL mode
+of [DAT-mysql-mode-ends-with-rest](DAT-mysql-mode-ends-with-rest.md) serves it. That move is a
+later plan, not part of step 2.
 
 The module reaches the central inventory in the 39 tables of the
 [central schema](../../schema/php-hub/central-schema.md): nodes, tenants, lifecycles, targets,
@@ -29,14 +30,13 @@ place in a rack, and the entries of RRD files take the tenant of the object they
 reference data, the five default lifecycles, and the three default environments belong to no
 tenant.
 
-On 2026-12-01 the maintainer decided that the interface is built as generic resources plus a few
-special operations, with the scope of G-7 unchanged. Each object type is described once, and one
-core derives its operations, its checks, and its OpenAPI document from that description. The
-coverage table then maps each table of the central schema to an object type, not each single
-access to an operation. The maintainer accepts that the module's calls `inventory.shipConfig*`
-become a gap, since the hub starts the distribution itself after each write that changes it.
+So the interface is built as generic resources plus a few special operations. Each object type is
+described once, and one core derives its operations, its checks, and its OpenAPI document from
+that description. The coverage table maps each table of the central schema to an object type, not
+each single access to an operation. The module's calls `inventory.shipConfig*` are a gap, since
+the hub starts the distribution itself after each write that changes it.
 
-On the same day the maintainer decided these questions of tenants:
+Tenants are kept apart this way:
 
 - The five default lifecycles and the three default environments are shared. Every tenant sees
   and references them, read-only. Only the hub's administrator creates and changes shared
@@ -53,21 +53,21 @@ On the same day the maintainer decided these questions of tenants:
 
 The table of RRD files has no foreign key to targets, and a file stays when its target is deleted
 or when the match of its Icinga host stops matching. Its parent field then names no target, like
-the field of a file that never had one. The decision on the default tenant is about the second
-kind only. A file whose target belonged to another tenant must not fall to the default tenant.
+the field of a file that never had one. The default tenant takes the second kind only. A file
+whose target belonged to another tenant must not fall to the default tenant.
 
 A change stream can report a new file of a target that the hub has already deleted. An edge node
 keeps the entries of its change stream while its hub is unreachable and sends them later
-([API-hub-node-protocol §7](API-hub-node-protocol.md)). The distribution after a delete is
-asynchronous, too, so the node may poll the target once more and create a file. Such a file names
-the deleted target and finds none. So only the hub's own receivers know that a file without a
-target never had one. On 2026-12-01 the maintainer decided that a file without a target that a
-change stream reports gets no recorded tenant, so no token reaches it.
+([API-hub-link-protocol §8](API-hub-link-protocol.md)). The distribution
+after a delete is asynchronous, too, so the node may poll the target once more and create a file.
+Such a file names the deleted target and finds none. So only the hub's own receivers know that a
+file without a target never had one. A file without a target that a change stream reports
+therefore gets no recorded tenant, so no token reaches it.
 
-On the same day the maintainer decided that the hub serves the REST interface only in SQLite mode.
-A hub in MySQL mode starts no REST interface. There Icinga Web 2 keeps its direct access to the
-database and its own Grafana endpoints. The MySQL schema stays unchanged, so it records neither
-the tenant of an RRD file nor which lifecycles and environments without a tenant are shared.
+The hub serves the REST interface only in SQLite mode. A hub in MySQL mode starts no REST
+interface. There Icinga Web 2 keeps its direct access to the database and its own Grafana
+endpoints. The MySQL schema stays unchanged, so it records neither the tenant of an RRD file nor
+which lifecycles and environments without a tenant are shared.
 
 ## Decision
 
@@ -92,8 +92,8 @@ scripts, and the Icinga Web 2 module.
 **The coverage of today's module**
 
 8. The interface must cover each read and each write of today's Icinga Web 2 module. These are
-   its accesses to the central database, the methods of its JSON API, its Grafana endpoints, and
-   its calls of the compat RPC. A coverage table lists them:
+   its accesses to the PHP hub's MySQL database, the methods of its JSON API, its Grafana
+   endpoints, and its calls of the compat RPC. A coverage table lists them:
    - one row per table of the central schema. The row states whether the module reads the table,
      writes it, both, or never reaches it. It names the resource type, with its operations, or
      the special operation that serves each read and each write;
@@ -235,13 +235,13 @@ scripts, and the Icinga Web 2 module.
 
 26. The hub must serve the REST interface only in SQLite mode, on the hub's own store of
     [DAT-central-store-own-schema](DAT-central-store-own-schema.md). A hub in the MySQL mode of
-    [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) must start no REST
+    [DAT-mysql-mode-ends-with-rest](DAT-mysql-mode-ends-with-rest.md) must start no REST
     interface and must listen on no REST port.
 
 **Out of scope:**
 
 - the authentication method, which
-  [SEC-rest-tokens-per-tenant](SEC-rest-tokens-per-tenant.md) decides;
+  [SEC-rest-tls-and-tenant-tokens](SEC-rest-tls-and-tenant-tokens.md) decides;
 - the port of the Icinga Web 2 module to this interface, which a later plan builds;
 - the protocol between the hub and its nodes;
 - the hub's command, which manages tenants and tokens outside this interface.
@@ -262,56 +262,50 @@ scripts, and the Icinga Web 2 module.
 
 - **gRPC** — less reachable for Grafana, scripts, and the PHP code of Icinga Web 2.
 - **Only the compat RPC** — keeps PHP-era terms in every client.
-- **Icinga Web 2 keeps its direct database access for good** — the maintainer's earlier answer. It
-  ties the hub to the MySQL schema of the PHP project and leaves two interfaces side by side. The
-  maintainer replaced it on 2026-11-30.
+- **Icinga Web 2 keeps its direct database access for good** — it ties the hub to the MySQL
+  schema of the PHP project and leaves two interfaces side by side.
 - **A second interface for Icinga Web 2 only** — two contracts to keep in step for the same data.
-- **Hand-written operations for each access of the module** — the plan before 2026-12-01. Each of
-  about 40 object types gets its own handlers, its own tenant check, its own role check, and its
-  own validation. One forgotten check in one handler leaks data across tenants. The work grows
-  with every access, and the OpenAPI document drifts from handlers written by hand. The
-  maintainer replaced it on 2026-12-01.
+- **Hand-written operations for each access of the module** — each of about 40 object types gets
+  its own handlers, its own tenant check, its own role check, and its own validation. One
+  forgotten check in one handler leaks data across tenants. The work grows with every access, and
+  the OpenAPI document drifts from handlers written by hand.
 - **Generic resources only, without extensions or special operations** — sealed secrets, the
   distribution after a write, time series, and calls to edge nodes are not storage. A generic
   create of a credential would return its secret, and a generic write of a target would start no
   distribution.
-- **Credentials and targets as hand-written special operations** — the revision of 2026-12-01
-  first had them. Their list, get, and write would stand outside the registry, so its isolation
-  tests would miss them. An extension of the description keeps them in the registry.
+- **Credentials and targets as hand-written special operations** — their list, get, and write
+  would stand outside the registry, so its isolation tests would miss them. An extension of the
+  description keeps them in the registry.
 - **A free tenant binding per description** — a type that declares itself shared, or that names
   no binding, escapes the isolation tests. The closed list of clause 14 and its check against the
   central schema close that gap.
 - **Tenants and tokens over REST** — a token of one tenant would manage another tenant's tokens,
-  or a token of the default tenant would mint one for any tenant. The maintainer chose the hub's
-  command on 2026-12-01.
-- **A scope across tenants for a token** — the module reads across tenants today. The maintainer
-  decided on 2026-12-01 that no REST access crosses tenants.
+  or a token of the default tenant would mint one for any tenant.
+- **A scope across tenants for a token** — the module reads across tenants today. No REST access
+  crosses tenants (clause 4).
 - **An acceptance of each gap across tenants by itself** — every such gap has the same reason, the
-  decision that no REST access crosses tenants. The maintainer accepted them as a class on
-  2026-12-01.
+  rule that no REST access crosses tenants, so the maintainer accepts them as a class.
 - **A move of a node between tenants over REST** — a token of one tenant would hand a node to a
-  tenant it cannot see. The maintainer chose the hub's command on 2026-12-01.
-- **No lifecycle or environment created by a token of the default tenant** — the revision of
-  2026-12-01 first had it, since an object without a tenant of these types was shared. The
-  maintainer decided the same day that such a token creates objects of its own.
+  tenant it cannot see.
+- **No lifecycle or environment created by a token of the default tenant** — it would hold while
+  an object of these types without a tenant counted as shared. A token of the default tenant
+  creates objects of its own instead (clause 15).
 - **RRD files without a target reached by no token** — the measurements of an Icinga host that
-  matches no target would be stored and never served. The maintainer gave them to the default
-  tenant on 2026-12-01.
-- **Every RRD file whose parent field names no target to the default tenant** — the first wording
-  of the revision of 2026-12-01. A file stays when its target is deleted, so a file of another
-  tenant's deleted target fell to the default tenant, and with it that target's history. The
-  maintainer's decision was about files that never had a target.
-- **The default tenant for every file first reported without a target** — the second wording of
-  the revision of 2026-12-01. A node's change stream can report a new file of a target already
-  deleted, so such a file of another tenant fell to the default tenant.
+  matches no target would be stored and never served.
+- **Every RRD file whose parent field names no target to the default tenant** — a file stays when
+  its target is deleted, so a file of another tenant's deleted target would fall to the default
+  tenant, and with it that target's history. Only files that never had a target belong to the
+  default tenant.
+- **The default tenant for every file first reported without a target** — a node's change stream
+  can report a new file of a target already deleted, so such a file of another tenant would fall
+  to the default tenant.
 - **The tenant of the reporting node for a file a change stream reports without a target** — a
   node of a tenant polls only that tenant's targets. But a node that the hub's command moved to
   another tenant may still send entries of its old tenant. Closing that needs a record of each
-  move. The maintainer chose no recorded tenant for such a file on 2026-12-01.
-- **REST in MySQL mode too** — the plan before 2026-12-01. The unchanged MySQL schema records
-  neither the tenant of an RRD file nor which lifecycles and environments without a tenant are
-  shared. The isolation would then rest on a second adapter and its own tests. The maintainer
-  decided on 2026-12-01 that a hub in MySQL mode starts no REST interface.
+  move.
+- **REST in MySQL mode too** — the unchanged MySQL schema records neither the tenant of an RRD
+  file nor which lifecycles and environments without a tenant are shared. The isolation would
+  then rest on a second adapter and its own tests.
 - **A generic query endpoint over the store** — exposes the store's tables and columns to the
   client, against clause 2.
 
@@ -450,6 +444,23 @@ A test reads the coverage table and the central schema. It fails:
   ticket;
 - for a row that names a ticket whose file is gone and no resource type, special operation, table
   the module never reaches, or accepted gap.
+
+The tests that cite this ADR stand in these files:
+
+- `crates/imedge-adapter-rest/tests/`: `actions.rs`, `classification.rs`, `extensions.rs`,
+  `interface.rs`, `isolation.rs`, `places.rs`, and `special.rs`; and the unit tests of
+  `src/core.rs` and `src/special.rs` of that crate;
+- `crates/imedge-adapter-sqlite/tests/`: `classification.rs`, `credentials.rs`,
+  `metric_files.rs`, `places.rs`, `streams.rs`, `tenant_keys.rs`, and `traps.rs`; and the unit
+  tests of `src/lib.rs`, `src/configuration.rs`, and `src/resources/files.rs` of that crate;
+- `crates/imedge-hub/tests/`: `calls.rs`, `classification.rs`, `credentials.rs`, `icinga.rs`,
+  `import.rs`, `mysql.rs`, `places.rs`, `rest.rs`, and `traps.rs`; and the unit tests of
+  `src/config.rs` of that crate;
+- the unit tests of `crates/imedge-app/src/calls.rs`, `src/performance.rs`, and
+  `src/trap_forwarding.rs`;
+- `crates/imedge-adapter-admin/tests/admin.rs`;
+- `crates/imedge-adapter-rrd/tests/store.rs`;
+- `crates/imedge-contract-tests/tests/coverage.rs`, the test of the coverage table.
 
 **Not mechanically decidable:** that a resource description names no column of the PHP hub's
 schema (clause 18). Columns such as `label` are ordinary words, so a search finds false matches.

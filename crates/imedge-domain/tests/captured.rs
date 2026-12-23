@@ -1,7 +1,7 @@
 //! Walks of real devices, captured and anonymised by `tools/walks/walks.py`, replayed through the
 //! profile each is classified to: the walk under `tests/captured/` yields, scenario by scenario,
 //! the inventory records and measurements its golden file `<walk>.records` holds
-//! (ARC-protocol-neutral-scenarios). The golden files are the Rust node's own: they hold what the
+//! (ARC-scenarios-neutral-in-domain). The golden files are the Rust node's own: they hold what the
 //! node read from the walk when it was taken, so that a change to a scenario or a profile that
 //! changes what a real device yields shows in review. `IMEDGE_WRITE_GOLDEN=1` writes them anew
 //! instead of comparing.
@@ -98,7 +98,7 @@ fn replay(walk: &RecordedWalk) -> String {
     out
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn each_captured_walk_yields_the_records_of_its_golden_file() {
     let write = std::env::var("IMEDGE_WRITE_GOLDEN").as_deref() == Ok("1");
@@ -138,7 +138,7 @@ fn each_captured_walk_yields_the_records_of_its_golden_file() {
 /// the host resources and UCD-SNMP-MIB of its default configuration yield, laTable with the rows
 /// 1, 2, and 3, and it answers FRR's BGP4V2-MIB with its one peer, established. ENTITY-MIB and
 /// ifStackTable yield nothing: net-snmp serves neither on Linux without further modules.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_snmpd_of_the_dev_container_is_a_device_of_linux_net_snmp() {
     let text =

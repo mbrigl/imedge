@@ -1,8 +1,8 @@
-//! The wiring of the hub: the adapters of the role hub (ARC-roles-by-composition §2), wired to the
-//! ports of the application crate. So far the service manager and the stop request of systemd,
+//! The wiring of the hub: the adapters of the role hub (ARC-roles-and-protocol-crates §7), wired to
+//! the ports of the application crate. So far the service manager and the stop request of systemd,
 //! the central inventory in SQLite (DAT-central-store-own-schema), and the admin socket
 //! (API-mysql-hub-serves-local-socket §1), the listener of the hub link
-//! (API-hub-link-drops-deleted-nodes), the REST interface, and the Icinga ingest with the hub's own
+//! (API-hub-link-protocol), the REST interface, and the Icinga ingest with the hub's own
 //! metric store; the further adapters join as their tickets add them.
 
 use std::path::Path;
@@ -219,7 +219,7 @@ fn run_on_sqlite(
     };
     // The forwarding of the traps the hub reads from its edge nodes' trap streams: kept in the
     // store, and sent to the Icinga API where `[icinga.api]` is set
-    // (API-hub-link-drops-deleted-nodes §7).
+    // (API-hub-link-protocol §8).
     let traps = Arc::new(TrapForwarding::new(
         store.clone(),
         crate::icinga::trap_events(config)?,
@@ -245,7 +245,7 @@ fn serve_rest(
     store: Arc<SqliteInventory>,
     icinga: Option<&crate::icinga::Icinga>,
 ) -> Result<imedge_adapter_rest::Serving, HubError> {
-    // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-over-tls-in-hub).
+    // `HubConfig::parse` refused plain HTTP beyond the loopback (SEC-rest-tls-and-tenant-tokens).
     let tls = match rest.tls() {
         Some((certificate, key)) => Some(rest_tls(certificate, key, &config.hub.state_directory)?),
         None => None,
@@ -313,7 +313,7 @@ impl Around {
         let tokens = Arc::new(TokenFile::open(state).map_err(HubError::Tokens)?);
         let ca = crate::ca::open(state, config.node.uuid)?;
         // The point that starts the distribution of configuration to the edge nodes
-        // (API-versioned-rest-management §21, §22, API-hub-link-drops-deleted-nodes §8): each
+        // (API-versioned-rest-management §21, §22, API-hub-link-protocol §9): each
         // committed write over REST or of the hub's command that changes what an edge node receives
         // passes it once, and the hub link sends the edge nodes their assignments from it.
         let distribution = Arc::new(Distribution::new(source));
@@ -334,7 +334,7 @@ impl Around {
             ca,
             distribution,
             // The links of the edge nodes that are up, over which REST calls the nodes and from
-            // which it shows their health (API-hub-link-drops-deleted-nodes §9, §10).
+            // which it shows their health (API-hub-link-protocol §10, §11).
             node_links: Arc::new(imedge_adapter_node_link::Links::new()),
             _admin: admin,
         })
@@ -414,7 +414,7 @@ fn pruning(tokens: Arc<TokenFile>, stopping: Arc<AtomicBool>) -> JoinHandle<()> 
 
 /// The thread that tells the links of the edge nodes every `every`, from one period after the
 /// start, to make each node's assignment again from the store and to send it where it differs
-/// from the one the node holds, until `stopping` holds (API-hub-link-drops-deleted-nodes §8).
+/// from the one the node holds, until `stopping` holds (API-hub-link-protocol §9).
 fn comparing(
     distribution: Arc<Distribution>,
     every: Duration,
@@ -520,7 +520,7 @@ pub enum BackupWay {
 /// hub over its admin socket, or, where no hub answers there, from the files themselves. Either
 /// way it copies the CA's record of the latest certificate of each node, and of the one each
 /// replaced, `issued/`, which decides whose certificate a renewal renews
-/// (API-node-renews-over-hub-link §3); it holds certificates alone, no key. The
+/// (API-hub-link-protocol §14); it holds certificates alone, no key. The
 /// directory is created where it does not exist. It never copies the key of the credentials nor
 /// the keys of the CA (SEC-hub-ca-one-online-key §14), and returns the id of the key the copy
 /// needs, where the copy holds a key check (SEC-hub-credential-key-in-file §12).
@@ -658,7 +658,7 @@ mod tests {
 
     // The review of ticket 27 of the hub: the backup copies `issued/` only under the shared lock
     // of the directory, so that no writer of the CA's record changes it while it copies.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol
     #[test]
     fn the_copy_of_the_record_waits_for_a_writer() {
         let base = std::env::temp_dir().join(format!("imedge-copy-issued-{}", std::process::id()));
@@ -686,7 +686,7 @@ mod tests {
 
     // A REST key of mode 0600 passes whoever owns it; one of mode 0640 passes where root or the
     // hub's user owns it; a key its group may write or execute, or others may access, never does.
-    // Verifies: SEC-rest-over-tls-in-hub
+    // Verifies: SEC-rest-tls-and-tenant-tokens
     #[test]
     fn a_rest_key_may_be_read_by_its_group_where_root_or_the_hubs_user_owns_it() {
         let hub = 990;

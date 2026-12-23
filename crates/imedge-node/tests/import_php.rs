@@ -301,7 +301,7 @@ fn every_field_of_the_php_configuration_arrives_in_the_toml_file() {
 // Criterion 15 of ticket 22 of the hub, the edge's part: the edge part of a PHP node of the role
 // all-in-one leaves out the hub-only feature and its credentials, binds the edge's socket beside
 // the hub's, and starts with that configuration.
-// Verifies: ARC-roles-by-composition, API-mysql-hub-serves-local-socket
+// Verifies: ARC-roles-and-protocol-crates, API-mysql-hub-serves-local-socket
 #[test]
 fn the_edge_part_of_an_all_in_one_node_leaves_out_the_hubs_feature_and_binds_its_own_socket() {
     let fixture = php_node("beside-hub");
@@ -394,8 +394,8 @@ fn without_the_inventory_feature_the_node_is_an_edge_node() {
 
 // The hub is a program of its own: a PHP node with a hub-only feature, enabled or only holding its
 // database credentials, is refused rather than imported as a role imedge no longer runs, which
-// still keeps the credentials off the edge (ARC-roles-by-composition §4, §5).
-// Verifies: ARC-roles-by-composition
+// still keeps the credentials off the edge (ARC-roles-and-protocol-crates §9, §10).
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_php_node_with_a_hub_only_feature_is_refused_naming_imedge_hub() {
     let fixture = php_node("enabled-inventory");
@@ -531,8 +531,8 @@ fn a_configuration_file_is_read_up_to_its_bound() {
 }
 
 // The role edge may be given; the roles hub and all-in-one, which imedge no longer runs, are
-// refused (ARC-roles-by-composition §5).
-// Verifies: ARC-roles-by-composition
+// refused (ARC-roles-and-protocol-crates §10).
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn the_role_may_be_given() {
     let fixture = php_node("role");

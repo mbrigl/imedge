@@ -67,7 +67,7 @@ fn wait_for(sweep: &Sweep) -> SweepProgress {
 
 // A sweep over a range with one answering agent hands its answer to the caller and counts the
 // requests and bytes it sent; a skipped address costs no request.
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_sweep_hands_on_the_answer_of_a_range_and_counts_what_it_sent() {
     let (port, agent) = agent();
@@ -120,7 +120,7 @@ const REPORTING: &str = "PROTO_SNMP_SWEEP_REPORTS";
 
 // A sweep that skips an IPv6 address says so on standard error in the crate's own words, and
 // names no word of the node that built it, neither its name nor a priority of its journal.
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_sweep_that_skips_an_ipv6_address_names_no_word_of_the_node() {
     if std::env::var_os(REPORTING).is_some() {

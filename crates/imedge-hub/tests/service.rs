@@ -44,7 +44,7 @@ fn receive(socket: &UnixDatagram) -> String {
     String::from_utf8_lossy(&buf[..n]).into_owned()
 }
 
-// Verifies: ARC-roles-by-composition, OPS-cargo-tests-name-all-failures
+// Verifies: ARC-roles-and-protocol-crates, OPS-cargo-tests-name-all-failures
 #[test]
 fn the_hub_reports_ready_and_stops_cleanly_on_sigterm() {
     let dir = temp_dir("notify");
@@ -81,7 +81,7 @@ fn the_hub_reports_ready_and_stops_cleanly_on_sigterm() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// Verifies: ARC-roles-by-composition
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn the_hub_refuses_a_configuration_of_the_edge_and_reports_nothing() {
     let dir = temp_dir("edge");

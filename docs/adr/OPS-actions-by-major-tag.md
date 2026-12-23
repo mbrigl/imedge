@@ -35,4 +35,5 @@ None — cheap to reverse.
 
 ## Enforcement
 
-`scripts/sensor-action-refs.sh` reports the form of every action reference.
+`scripts/host/github/sensor-action-refs.sh` reports the form of every action reference. Its
+self-test, `scripts/host/github/test-sensor-action-refs.sh`, cites this ADR with `Verifies:`.

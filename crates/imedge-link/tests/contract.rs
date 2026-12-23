@@ -1,4 +1,4 @@
-//! The contract of the hub link (API-hub-link-drops-deleted-nodes, *Enforcement*): the compiled
+//! The contract of the hub link (API-hub-link-protocol, *Enforcement*): the compiled
 //! schema keeps every field and message kind of each released version with its number and type, the
 //! golden frames of each released version decode and encode back unchanged, and a frame over 64 MiB
 //! is refused once its length arrives.
@@ -152,7 +152,7 @@ fn golden_v1() -> Vec<(&'static str, Message)> {
 }
 
 /// The golden frames of the renewal of a node's certificate that version 1 added
-/// (API-node-renews-over-hub-link): a hello and a welcome that name its kind, the request, the
+/// (API-hub-link-protocol): a hello and a welcome that name its kind, the request, the
 /// renewed certificate, a refusal, and a refusal for good.
 fn golden_v1_renewal() -> Vec<(&'static str, Message)> {
     let renewed = |certificate: &str, refused: &str| {
@@ -1062,8 +1062,8 @@ fn framed(message: Message) -> Vec<u8> {
     out.to_vec()
 }
 
-// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-hub-link-protocol, OPS-one-crate-per-port
+// Verifies: API-hub-link-protocol
 #[test]
 fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
     for (name, expected) in golden_v1() {
@@ -1088,8 +1088,8 @@ fn the_golden_frames_of_version_1_decode_and_encode_back_unchanged() {
 }
 
 // A message kind a later minor version adds arrives at this build as a frame without a message,
-// which the receiver ignores (API-hub-link-drops-deleted-nodes §5).
-// Verifies: API-hub-link-drops-deleted-nodes
+// which the receiver ignores (API-hub-link-protocol §5).
+// Verifies: API-hub-link-protocol
 #[test]
 fn a_message_kind_this_build_does_not_know_is_none() {
     // Field 100 of Frame, length-delimited, holding an empty message; 15 and 16 are the renewal's
@@ -1101,7 +1101,7 @@ fn a_message_kind_this_build_does_not_know_is_none() {
     );
 }
 
-// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
+// Verifies: API-hub-link-protocol, OPS-one-crate-per-port
 #[test]
 fn a_frame_over_64_mib_is_refused_once_its_length_arrives() {
     let over = u32::try_from(FRAME_AT_MOST + 1).unwrap();
@@ -1198,7 +1198,7 @@ impl Schema {
 
 /// Every change from the released schema `released` to `compiled` that breaks a reader within a
 /// major version: a message kind, field, or enum value removed, a field renumbered or retyped, and
-/// a reserved number reused (API-hub-link-drops-deleted-nodes §5).
+/// a reserved number reused (API-hub-link-protocol §5).
 fn breaks(released: &FileDescriptorSet, compiled: &FileDescriptorSet) -> Vec<String> {
     let (old, new) = (Schema::of(released), Schema::of(compiled));
     let mut found = Vec::new();
@@ -1242,7 +1242,7 @@ fn compiled() -> FileDescriptorSet {
     FileDescriptorSet::decode(DESCRIPTOR_SET).unwrap()
 }
 
-// Verifies: API-hub-link-drops-deleted-nodes, OPS-hub-link-crates-chosen
+// Verifies: API-hub-link-protocol, OPS-one-crate-per-port
 #[test]
 fn the_compiled_schema_keeps_every_released_version() {
     let current = compiled();
@@ -1266,7 +1266,7 @@ fn message<'a>(set: &'a mut FileDescriptorSet, name: &str) -> &'a mut Descriptor
 }
 
 // The comparison finds each change that breaks a reader, and lets an added field pass.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[test]
 fn the_comparison_finds_each_breaking_change() {
     let release = compiled();
@@ -1349,7 +1349,7 @@ fn golden_enroll_v1() -> Vec<(&'static str, Vec<u8>)> {
 // The golden frames of the enrollment decode and encode back unchanged, the released schema of
 // its package is kept, and a frame over 64 KiB is refused once its length arrives
 // (SEC-tokens-name-node-until-switch §2).
-// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-drops-deleted-nodes
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
 #[test]
 fn the_enrollment_keeps_its_golden_frames_its_schema_and_its_frame_bound() {
     use imedge_link::enroll::v1::{EnrollRequest, EnrollResponse};

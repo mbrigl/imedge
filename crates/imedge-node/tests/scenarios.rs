@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use common::Running;
 use socket2::{Domain, Socket, Type};
 
-// Verifies: ARC-protocol-neutral-scenarios, ARC-roles-by-composition
+// Verifies: ARC-scenarios-neutral-in-domain, ARC-roles-and-protocol-crates
 #[test]
 fn an_edge_node_reports_a_target_that_starts_answering() {
     let role = "edge";

@@ -14,14 +14,14 @@ imedge-wire.workspace = true
 imedge-php-schema.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 # The peer of the socket of a dump reader's Redis server (SO_PEERCRED) without unsafe code
-# (SEC-root-checks-helper-peers); the RRD adapter already brings nix.
+# (SEC-helper-sockets-guarded); the RRD adapter already brings nix.
 nix = { version = "0.31", default-features = false, features = ["socket"] }
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
-# OPS-crates-chosen-per-port §8, on ring alone (SEC-no-system-libraries §4).
+# OPS-one-crate-per-port §8, on ring alone (SEC-no-system-libraries §4).
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util.workspace = true
 uuid.workspace = true

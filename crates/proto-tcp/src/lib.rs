@@ -2,7 +2,7 @@
 //! attempts, the timeout, and the limit of parallel work its caller gives. A check closes each
 //! connection once established, without sending a byte, and answers per address what it observed.
 //!
-//! A protocol crate (ARC-protocol-crates-beside-the-core §10 to §14): it defines its own types and
+//! A protocol crate (ARC-roles-and-protocol-crates §16 to §20): it defines its own types and
 //! depends on no crate of the workspace that builds it.
 //!
 //! Mirrors im-edge/tcp-feature@c069774: the attempts of the PHP `tcp.check`: an address is

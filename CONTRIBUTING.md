@@ -81,7 +81,7 @@ scripts/host/github/  # the GitHub adapter's scripts: check-all.sh runs each sel
                       # check-github.sh reads the files of .github/, its cases in fixtures/
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
-Cargo.toml            # the Rust workspace (ARC-protocol-crates-beside-the-core); Cargo.lock pins it
+Cargo.toml            # the Rust workspace (ARC-roles-and-protocol-crates); Cargo.lock pins it
 Cargo.lock            # the resolved versions of every crate, built with --locked
 rust-toolchain.toml   # the pinned Rust toolchain and its musl targets
                       # (OPS-cargo-tests-name-all-failures)
@@ -91,7 +91,7 @@ clippy.toml           # the calls clippy refuses: queues and reads without a bou
 .cargo/               # cargo settings: the linker of the aarch64 release binary
 crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
 vendor/               # crates built from a patched copy through [patch.crates-io], each beside
-                      # its licences; NOTICE.md says what differs (OPS-async-snmp-patched-locally)
+                      # its licences; NOTICE.md says what differs (OPS-async-snmp-vendored-and-patched)
 scenarios/            # the scenario definitions, checked when the domain crate builds
 profiles/             # the device profiles, checked against the scenarios when the domain crate
                       # builds

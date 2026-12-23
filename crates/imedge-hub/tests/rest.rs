@@ -1,5 +1,5 @@
 //! The hub's REST interface as the program runs it (API-versioned-rest-management,
-//! SEC-rest-tokens-per-tenant): the hub's command manages tenants and tokens over the admin
+//! SEC-rest-tls-and-tenant-tokens): the hub's command manages tenants and tokens over the admin
 //! socket, a token reads the nodes and the inventory of its tenant from the hub's database, the
 //! token file keeps hashes alone apart from the database, and the backup carries it.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -273,7 +273,7 @@ fn two_tenants(hub: &Hub) -> Uuid {
 // database holds them, a token of the default tenant what names no tenant, and neither the other's;
 // a request without a token, with an unknown one, or with a revoked one is refused at once. The
 // token file holds no token in plain text and has mode 0600, and the hub's log holds no token.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant, G-7
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens, G-7
 #[test]
 fn a_token_reads_the_nodes_and_the_inventory_of_its_tenant() {
     let (hub, address) = rest_hub("tokens");
@@ -346,7 +346,7 @@ fn a_token_reads_the_nodes_and_the_inventory_of_its_tenant() {
 // A token outlives the replacement of the database file, since the token file lies apart from it;
 // the backup holds the token file with mode 0600, and a hub restored from the backup authorises
 // the token.
-// Verifies: SEC-rest-tokens-per-tenant
+// Verifies: SEC-rest-tls-and-tenant-tokens
 #[test]
 fn a_token_outlives_a_new_database_and_travels_with_the_backup() {
     let (hub, address) = rest_hub("token-backup");
@@ -463,7 +463,7 @@ fn get_over_tls(address: &str, ca: &TestCa, path: &str, token: &str) -> (u16, Js
 // A client that trusts the hub's CA reads the REST interface over TLS with its token, over
 // HTTP/1.1; a request in plain HTTP to the same port gets no HTTP answer, and one without a token
 // over TLS is refused.
-// Verifies: SEC-rest-over-tls-in-hub, SEC-rest-tokens-per-tenant
+// Verifies: SEC-rest-tls-and-tenant-tokens, SEC-rest-tls-and-tenant-tokens
 #[test]
 fn a_client_reads_the_interface_over_tls() {
     let (hub, address) = tls_hub("rest-tls");
@@ -513,7 +513,7 @@ fn refused_start(hub: &Hub) -> String {
 // The program refuses to start on a REST key that others may read or its group may write, naming
 // the file, and starts on one its group may read; an unreadable certificate or key is refused
 // naming its file and not as the node's.
-// Verifies: SEC-rest-over-tls-in-hub
+// Verifies: SEC-rest-tls-and-tenant-tokens
 #[test]
 fn the_hub_refuses_a_rest_key_open_to_others_and_names_its_files() {
     let (hub, _) = tls_hub("rest-key-mode");
@@ -554,7 +554,7 @@ fn the_hub_refuses_a_rest_key_open_to_others_and_names_its_files() {
 
 // The program refuses to start on a REST address beyond the loopback without a certificate and a
 // key, naming the setting, before it opens anything; on a loopback address it serves plain HTTP.
-// Verifies: SEC-rest-over-tls-in-hub
+// Verifies: SEC-rest-tls-and-tenant-tokens
 #[test]
 fn the_hub_refuses_plain_http_beyond_the_loopback() {
     let hub = Hub::new("rest-beyond");
@@ -595,7 +595,7 @@ fn the_hub_refuses_plain_http_beyond_the_loopback() {
 // A token issued with --expires is refused once it expired, with the answer of a revoked token
 // and of one the hub never issued, and the list marks it; a token without --expires does not
 // expire, and its line stays as it was.
-// Verifies: SEC-rest-tokens-per-tenant
+// Verifies: SEC-rest-tls-and-tenant-tokens
 #[test]
 fn an_expired_token_is_refused_as_a_revoked_one_and_marked_in_the_list() {
     let (hub, address) = rest_hub("token-expiry");
@@ -681,7 +681,7 @@ const LATE_DEVICE: Uuid = Uuid::from_u128(0xd9);
 // Over the hub's database: a token gets its tenant's node and target by identifier, and another
 // tenant's answer exactly as missing ones. A record the hub wrote for a target it did not know
 // stays reached by no token once a target of that identifier is added to a tenant.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[test]
 fn by_identifier_a_token_gets_its_tenants_objects_alone() {
     let (hub, address) = rest_hub("by-identifier");

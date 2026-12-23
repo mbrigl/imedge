@@ -644,11 +644,11 @@ async fn enroll_for(
 // that user: the directory of the key where it made it, the pending key, and with it the key,
 // the certificate, and the CA certificate. A directory it made further out stays as it was
 // made. A user that is not root may give a file of its own to a group it holds alone, so a
-// group of the test's user stands for the service user's here. SEC-root-gives-what-it-made §5:
+// group of the test's user stands for the service user's here. SEC-root-commands-walk-and-give §7:
 // a pending key an earlier run left as root's is refused, naming the chown, before the token is
 // sent; one of the service user's is sent again, and stays its owner's.
-// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: API-hub-link-protocol, SEC-tokens-name-node-until-switch
+// Verifies: SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_gives_its_files_to_the_service_user() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -775,7 +775,7 @@ async fn a_service_user_the_files_cannot_be_given_to_stops_the_enrollment_before
 // Review round 2 of the fix of decision 43: run as root, the enrollment refuses a pending key of
 // a third user, neither root nor the service user, before it sends it. The test runs as such a
 // third user to the service user and the root it names.
-// Verifies: SEC-tokens-name-node-until-switch, SEC-root-gives-what-it-made
+// Verifies: SEC-tokens-name-node-until-switch, SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -801,9 +801,9 @@ async fn an_enrollment_as_root_refuses_a_pending_key_of_a_third_user() {
         .unwrap_err();
     // The directories of the test's user on the way to the key are the third user's, too, so
     // the walk refuses the first of them before the key is read
-    // (SEC-root-refuses-third-user-directories); since the configuration is read through the
+    // (SEC-root-commands-walk-and-give); since the configuration is read through the
     // walk, it refuses that directory already on the way to the configuration
-    // (SEC-root-walks-to-the-configuration). The refusal of the key itself by its owner is
+    // (SEC-root-commands-walk-and-give). The refusal of the key itself by its owner is
     // the test of `At::read_key` in no_follow.rs, whose key lies in the temporary directory.
     assert_eq!(why, common::third_user(&common::first_own(&pki), owner.uid));
     assert!(
@@ -835,8 +835,8 @@ fn hub_link(config: &Path, address: &str, dir: &Path, certificates: &str, keys: 
 // sends the token, a directory of the key or of the certificate that exists and that the service
 // user cannot write to, as the migration refuses a store, naming the chown; the renewal would
 // fail there later and quietly. Here the directory is the test user's, of mode 0550.
-// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: API-hub-link-protocol, SEC-tokens-name-node-until-switch
+// Verifies: SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write_to() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -931,7 +931,7 @@ async fn an_enrollment_as_root_refuses_a_directory_the_service_user_cannot_write
 
 // Finding 5 of that review, the other half: a directory of the certificate apart from that of
 // the key, which the run makes, goes to the service user with the directory of the key.
-// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
+// Verifies: API-hub-link-protocol, SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_gives_each_directory_it_made_for_the_renewal() {
     let Some(group) = other_group() else {
@@ -965,8 +965,8 @@ async fn an_enrollment_as_root_gives_each_directory_it_made_for_the_renewal() {
 // link followed, so a directory the service user swaps for a link while the request travels
 // leads no write elsewhere: the files land in the directory the run opened, wherever it was
 // moved, and nothing in the link's target.
-// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: API-hub-link-protocol, SEC-tokens-name-node-until-switch
+// Verifies: SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_directory_swapped_for_a_link_during_the_enrollment_leads_no_write_elsewhere() {
     let (dir, config) = edge("swapped", false);
@@ -1005,7 +1005,7 @@ async fn a_directory_swapped_for_a_link_during_the_enrollment_leads_no_write_els
 // directory on the way to the files of the hub link that the service user cannot enter, as the
 // migration refuses one on the way to a store: the node could not reach its key. Here the way
 // is the test user's directory of mode 0700, and the service user another user of its group.
-// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
+// Verifies: API-hub-link-protocol, SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_way_the_service_user_cannot_enter() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -1049,10 +1049,10 @@ async fn an_enrollment_as_root_refuses_a_way_the_service_user_cannot_enter() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-root-walks-to-the-configuration §1, and the maintainer's decision D51 of 2026-12-14: the
+// SEC-root-commands-walk-and-give §19, and the maintainer's decision D51 of 2026-12-14: the
 // enrollment reads `--config` through the walk, whoever runs it. A link in the file's place is
 // refused, naming it, before the token is sent, and nothing is written.
-// Verifies: SEC-root-walks-to-the-configuration
+// Verifies: SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_refuses_a_link_at_its_configuration_before_it_sends_the_token() {
     let (dir, config) = edge("config-link", false);
@@ -1085,12 +1085,12 @@ async fn an_enrollment_refuses_a_link_at_its_configuration_before_it_sends_the_t
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-root-walks-to-the-configuration §1, §2: run as root, the enrollment refuses a directory of
+// SEC-root-commands-walk-and-give §19, §11: run as root, the enrollment refuses a directory of
 // a third user on the way to `--config`, before it sends the token, and the file stays. The
 // configuration and the key's directory lie in two directories of the test's user, so that the
 // refusal names the configuration's. Uids other than the test's own stand for root and the
 // service user, so that the test's user is the third user.
-// Verifies: SEC-root-walks-to-the-configuration, SEC-root-refuses-third-user-directories
+// Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_configuration_in_a_directory_of_a_third_user() {
     let own = nix::unistd::geteuid().as_raw();

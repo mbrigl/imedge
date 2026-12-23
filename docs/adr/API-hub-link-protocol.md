@@ -1,59 +1,33 @@
-# API-hub-link-drops-deleted-nodes: The Rust hub and Rust edge nodes speak a versioned protocol of their own, and the hub drops a node deleted while linked
+# API-hub-link-protocol: The Rust hub and Rust edge nodes speak a versioned protocol of their own over the hub link
 
 - **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Project maintainer
-- **Applies to:** the hub link between the Rust hub and Rust edge nodes, its shared crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the registration of nodes in `hub_link.rs` of `imedge-app`, and the hub settings of the node configuration
-- **Supersedes:** [API-hub-node-protocol](API-hub-node-protocol.md)
+- **Applies to:** the hub link between the Rust hub and Rust edge nodes, its crate `imedge-link`, the adapters `imedge-adapter-hub-link` and `imedge-adapter-node-link`, the registration of nodes in `hub_link.rs` and `Renewal` in `enrollment.rs` of `imedge-app`, `renewal.rs` of `imedge-node`, and the hub settings of the node configuration
 
 ## Context
 
-This ADR restates [API-hub-node-protocol](API-hub-node-protocol.md) and changes one clause of it,
-clause 6, the registration. Every other clause, the latitude, the alternatives, the sources, and
-the consequences stand as they were, apart from the additions this section names.
-
-Ticket 18 of the hub has the Rust hub in MySQL mode read the configuration of its edge nodes from
-the PHP hub's database, which Icinga Web 2 writes, and compare each linked node's assignment with
-it periodically. Its review found a gap: a node whose row of `datanode` is deleted while it is
-linked gets no new assignment. The hub logged once that it could not make one, and the node kept
-the targets and credentials of its last assignment until its link ended. The maintainer decided
-on 2026-12-07 that the hub closes the link of such a node and refuses its next link as an unknown
-node (decisions 57 and 63 of the hub plan).
-
-Clause 6 of API-hub-node-protocol has the hub register every node it does not know on its hello.
-A deleted node would register anew at once, which defeats the deletion. An accepted ADR changes
-only by supersession
-([NUC-decisions-are-proposed-then-accepted §6](NUC-decisions-are-proposed-then-accepted.md)), so
-this ADR restates the protocol with clause 6 amended.
-
-The text below is that of API-hub-node-protocol, apart from clause 6, the alternatives, the
-consequences, and the enforcement, which gain what the amendment needs.
-
-### The context of API-hub-node-protocol
-
 [API-mixed-operation-compatible §9](API-mixed-operation-compatible.md) lets step 2 replace the
 protocol between hub and nodes, and leaves the protocol between a Rust hub and Rust nodes out of
-scope. So does [ARC-php-hub-rows-in-adapter](ARC-php-hub-rows-in-adapter.md). The specification
-now says that in step 2 the Rust hub "speaks a protocol of its own with them, not the protocol of
-the PHP project". The maintainer decided on 2026-11-30 that this protocol has a clean architecture
-and an interface of its own. The first path of a Rust edge node to the Rust hub needs this
-protocol before it is built.
+scope. So does [ARC-php-schema-in-shared-crate](ARC-php-schema-in-shared-crate.md). In step 2 the
+hub became Rust, for installations whose edge nodes all run Rust. The Rust hub speaks a protocol
+of its own with them, not the protocol of the PHP project, with a clean architecture and an
+interface of its own.
 
-What the PHP protocol brings and the new one must not carry over:
+What the PHP protocol brings and the hub link must not carry over:
 
 - netstring-framed JSON-RPC with the PHP hub's method names, routing messages, and peer types;
 - change stream entries in the PHP hub's tables, columns, and checksums, at positions in the form
   of Redis stream IDs;
 - SNMP credentials as plain JSON rows over the link;
 - routing over several hops without a hop count, where a node checks the roles of the last relay,
-  not of the caller (`docs/backlog/forwarded-call-checked-against-the-relay.md`,
-  `docs/backlog/store-changes-by-the-own-hub.md`);
+  not of the caller;
 - a list of peers in place of a role for the methods that change a metric store or send a
   credential.
 
-What flows between the hub and an edge node in step 2:
+What flows between the hub and an edge node:
 
-- **Registration.** The hub registers a node by UUID and name, as clause 6 says.
+- **Registration.** The hub registers a node by UUID and name (clause 6).
 - **Change streams.** The hub follows each node's change stream from a stored position and writes
   it into the central database. An edge node buffers 72 hours of changes while its hub is
   unreachable (Q-6). The hub stores 1,000 changes per second for 100 edge nodes (Q-6).
@@ -61,71 +35,101 @@ What flows between the hub and an edge node in step 2:
   assignment and tenant (G-9). Credentials never appear in logs, are never stored in plain text on
   an edge node, and travel only to the node of their assignment (Q-4).
 - **Calls of the hub to a node.** Icinga Web 2 calls the hub's local socket, and the hub passes a
-  call that names an edge node or one of its metric stores on to that node. Later, the REST
-  interface ([API-versioned-rest-management](API-versioned-rest-management.md)) reads
-  measurements, graphs, and discovery results of edge nodes through the hub.
+  call that names an edge node or one of its metric stores on to that node. The REST interface
+  ([API-versioned-rest-management](API-versioned-rest-management.md)) reads measurements, graphs,
+  and discovery results of edge nodes through the hub.
 - **Traps.** An edge node forwards the traps it receives to the hub it follows and holds them while
   that hub is unreachable (G-10).
 - **Health.** The hub sees whether a node is connected, which version it runs, and how full its
   buffers are.
+- **Renewal.** An edge node renews its certificate of the hub's CA over its hub link once two
+  thirds of its validity have passed
+  ([SEC-tokens-name-node-until-switch §9](SEC-tokens-name-node-until-switch.md)). Its request
+  carries a PKCS #10 request of a new key with the UUID of the link. The renewal message kind
+  requires the role peer, and the hub issues the renewed certificate with the roles of the
+  current one.
 
 Why the PHP mesh has hops, and why the hub link needs none. G-6 asks a Rust node to route over two
 hops in a mesh of PHP nodes; that goal belongs to step 1. In the PHP mesh, Icinga Web 2 reaches an
 edge node through its local node and the hub, and a node routes to its worker processes and metric
 stores as further nodes. In step 2 the hub serves the local socket itself and links to every edge
-node directly. A Rust edge node already never reaches its own hub through another peer
-(`[mesh.peers]` in [`ARCHITECTURE.md`](../ARCHITECTURE.md)). Metric stores are named in a call, not
-routed to. The PHP hub accepts connections from its nodes; edge nodes open their links outward,
-often from behind NAT or a firewall.
+node directly. A Rust edge node never reaches its own hub through another peer (`[mesh.peers]` in
+[`ARCHITECTURE.md`](../ARCHITECTURE.md)). Metric stores are named in a call, not routed to. The PHP
+hub accepts connections from its nodes; edge nodes open their links outward, often from behind NAT
+or a firewall.
 
-Forces of the other ADRs:
+In MySQL mode the Rust hub reads the configuration of its edge nodes from the PHP hub's database,
+which Icinga Web 2 writes, and compares each linked node's assignment with it periodically. A node
+whose row of `datanode` is deleted while it is linked gets no new assignment. Left linked, it would
+keep the targets and credentials of its last assignment until its link ended. Registered anew on
+its next hello, it would defeat the deletion.
+
+Forces of the other ADRs and of the specification:
 
 - [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md): mTLS both ways, the node UUID
   in the certificate, a role per RPC namespace checked before the call.
 - [SEC-no-system-libraries](SEC-no-system-libraries.md) and Q-2: only `ring` and `libsqlite3-sys`
   compile C, and `ring` is the only crypto provider of rustls.
-- [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md): ports in the application crate,
-  no adapter depends on another, so code two adapters share lives in a crate that is not an
-  adapter, as `imedge-wire` does today.
-- [ARC-roles-by-composition §5](ARC-roles-by-composition.md): neither composition crate depends on
-  the other or on an adapter only the other role wires.
-- [OPS-crates-chosen-per-port §8](OPS-crates-chosen-per-port.md): peer links use `tokio-rustls`
+- [ARC-roles-and-protocol-crates §3](ARC-roles-and-protocol-crates.md) and
+  [ARC-roles-and-protocol-crates §5](ARC-roles-and-protocol-crates.md): ports in the
+  application crate, no adapter depends on another, so code two adapters share lives in a crate
+  that is not an adapter, as `imedge-wire` does.
+- [ARC-roles-and-protocol-crates §10](ARC-roles-and-protocol-crates.md): neither composition crate
+  depends on the other or on an adapter only the other role wires.
+- [OPS-one-crate-per-port §8](OPS-one-crate-per-port.md): peer links use `tokio-rustls`
   and a netstring codec on `tokio-util`.
+  [OPS-one-crate-per-port](OPS-one-crate-per-port.md) chooses the crates of the hub link.
 - [DAT-embedded-store-replaces-redis](DAT-embedded-store-replaces-redis.md): the change stream lives
   in redb, written in one transaction with the records.
-- [DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md): its clauses
-  4 and 7 keep every measurement off the hub but the sensor value in the PHP hub's table. Its
-  clause 5 lets queries of measurements reach the storing node through the mesh only. The pending
-  ADR that lets the current sensor value travel over the hub link supersedes it there.
+- [DAT-metrics-local-sensor-value-travels §4](DAT-metrics-local-sensor-value-travels.md) keeps
+  every measurement off the hub link in what a node sends unasked, but the sensor's current value
+  of [DAT-metrics-local-sensor-value-travels §7](DAT-metrics-local-sensor-value-travels.md).
+  [DAT-metrics-local-sensor-value-travels §5](DAT-metrics-local-sensor-value-travels.md) lets
+  queries of measurements reach the storing node over the mesh or over the hub link.
 - [OPS-edges-switch-one-by-one](OPS-edges-switch-one-by-one.md) switches edge nodes one at a time
-  after a shadow operation. In step 2 the Rust hub runs beside the PHP hub in shadow operation as
-  well. During it, Icinga Web 2 writes only the PHP
-  hub's database, and an edge node is linked to both hubs.
+  after a shadow operation. The Rust hub runs beside the PHP hub in shadow operation as well.
+  During it, Icinga Web 2 writes only the PHP hub's database, and an edge node is linked to both
+  hubs.
+- Q-3: a peer is accepted only with a certificate of a trusted CA that carries the expected node
+  identity. A renewal must not give a node another UUID or another role.
+- The threats: an attacker on the network between nodes, bounded by mTLS. The renewal travels
+  inside the hub link's mTLS, whose certificate names the node.
+- An edge node and its hub link stay up without an operator. A certificate that expires while the
+  node is linked cuts it off until an operator enrolls it again.
+- A node keeps its key and certificate in two files. No rename replaces two files at once.
+- [SEC-hub-ca-one-online-key §22](SEC-hub-ca-one-online-key.md) renews the hub's own certificate
+  in the same pattern, without a hub link.
 
 The questions this ADR answers:
 
-- whether the PHP-hub adapter splits, a question the backlog held until clause 13 answered it;
+- whether the PHP-hub adapter splits;
 - how credentials are protected in transit beyond mTLS;
 - whether a call is authorised at its origin;
-- whether an edge node in shadow operation speaks two protocols at once.
+- whether an edge node in shadow operation speaks two protocols at once;
+- what the hub does with a node deleted while it is linked;
+- how a node renews its certificate without an operator.
 
 ## Decision
 
 We will link the Rust hub and each Rust edge node by a hub link of their own, in versioned
-Protocol Buffers messages over mTLS.
+Protocol Buffers messages over mTLS, over which an edge node also asks the hub to renew its
+certificate of the hub's CA.
+
+**The link**
 
 1. **Topology.**
    - Each edge node must open one hub link to each hub its configuration names, and reconnect it.
    - The hub must not open a hub link, and it must not pass a message from one node on to another.
    - An edge node must not pass any message on to another node.
    - The hub link must carry messages in both directions over the one connection.
-   - Only the hub may call an operation over it; the edge node answers (clause 9).
+   - Only the hub may call an operation over it; the edge node answers (clause 10).
 2. **Transport.**
    - The hub link must run TLS 1.3 over TCP through `tokio-rustls` on `ring`.
    - Both sides must present node certificates and verify them through the verifier of
      `imedge-adapter-pki`.
    - Both sides must announce the ALPN protocol `imedge-link/1` and refuse a handshake without it.
-   - The hub link must not accept the transition mode of SEC-mtls-node-identity-roles §5.
+   - The hub link must not accept the transition mode of
+     [SEC-mtls-node-identity-roles §5](SEC-mtls-node-identity-roles.md).
    - The edge node must refuse a hub whose certificate does not carry the UUID its configuration
      names for that hub.
 3. **Framing.**
@@ -151,6 +155,9 @@ Protocol Buffers messages over mTLS.
    - A sender must use a new message kind only when the peer announced it in its hello.
    - A breaking change must start a new package, `imedge.link.v2` and so on.
    - The hub must speak the previous major version until no edge node it serves needs it.
+
+**The node's place at the hub**
+
 6. **Registration.**
    - The hello must carry the node UUID, the name, the program version, and the node's sealing key.
    - The hub must refuse a hello whose node UUID differs from the UUID of the certificate.
@@ -159,19 +166,23 @@ Protocol Buffers messages over mTLS.
      - The hub must keep the record of a known UUID as it is.
      - The hub must skip a node whose name holds `/`.
      - The hub must refuse a name another node holds, compared without regard to case.
+7. **A node deleted while linked.**
    - The hub must close the link of a node the central inventory no longer knows. It finds this
      when it reads the node's assignment:
      - The hub must refuse each hello of such a node as one of an unknown node. The refusal holds
        while the central inventory does not know the node.
-     - The hub must register the node by the rules above once the central inventory knows it
+     - The hub must register the node by the rules of clause 6 once the central inventory knows it
        again.
      - The hub must keep these nodes in memory only. After a restart of the hub, such a node
        registers anew.
      - The hub must not close the link of a node whose hello names no assignment. The hub reads no
        assignment for that node.
-7. **Streams.**
+
+**What the link carries**
+
+8. **Streams.**
    - An edge node must offer its change stream over the hub link to every hub it links to.
-   - An edge node must offer its trap stream only to the hub it follows (clause 12).
+   - An edge node must offer its trap stream only to the hub it follows (clause 17).
    - An edge node must answer a read of its trap stream by a hub it does not follow with a defined
      refusal.
    - The hub must read each stream by asking for the entries after a position, with a bound in
@@ -191,7 +202,7 @@ Protocol Buffers messages over mTLS.
    - The node must keep a change stream entry that only a hub it does not follow still needs for
      at most 72 hours. A stopped shadow hub thus cannot grow the store without bound.
    - The PHP hub's floor is the one exception to that cap. Until the operator accepts the Rust hub,
-     the node must keep every entry above the position the PHP hub stored (clause 13). Only the
+     the node must keep every entry above the position the PHP hub stored (clause 18). Only the
      limit of the state store bounds that floor.
    - The trap stream must follow a retention rule of its own, in place of the rules above for the
      change stream:
@@ -207,10 +218,9 @@ Protocol Buffers messages over mTLS.
    - A change stream entry must carry the action, the record type, the key, the fields, and the
      checksum of an inventory record.
    - A change stream entry must name them in the words of the domain.
-   - The pending ADR that lets the current sensor value travel over the hub link will supersede
-     clauses 4, 5, and 7 of DAT-metrics-stay-local-sensor-excepted. A change stream entry may carry
-     the current sensor value only once the maintainer has accepted that ADR.
-8. **Configuration.**
+   - A change stream entry may carry the current sensor value only as
+     [DAT-metrics-local-sensor-value-travels §7](DAT-metrics-local-sensor-value-travels.md) allows.
+9. **Configuration.**
    - The hub must send each edge node its whole assignment: its targets and its credentials, with
      a generation number.
    - The hub must send it after the hello and after every change of the assignment.
@@ -223,24 +233,103 @@ Protocol Buffers messages over mTLS.
    - The node must hold its sealing key apart from its TLS key, and must open a sealed secret only
      in memory.
    - The hub must send a credential only to a node of the credential's tenant and assignment.
-9. **Calls.**
-   - The hub must call an edge node only with the operations of the node's management port.
-   - The hub must authorise the origin of a call before it sends the call over the hub link.
-   - The origin is the hub itself, the local socket, or a REST token.
-   - Every call must carry its origin: its kind, its tenant, and an identifier without a secret.
-   - The node must refuse a call whose origin tenant is not the node's tenant, unless the origin
-     is the hub itself or the local socket.
-   - Each message kind must declare the certificate role it requires, and the receiver must check
-     the role before it handles the message.
-   - An operation that changes a metric store or sends a credential must require the control role.
-   - The hub must accept from an edge node only the hello, stream answers, acknowledgements,
-     responses, and health reports.
-10. **Health.**
+10. **Calls.**
+    - The hub must call an edge node only with the operations of the node's management port.
+    - The hub must authorise the origin of a call before it sends the call over the hub link.
+    - The origin is the hub itself, the local socket, or a REST token.
+    - Every call must carry its origin: its kind, its tenant, and an identifier without a secret.
+    - The node must refuse a call whose origin tenant is not the node's tenant, unless the origin
+      is the hub itself or the local socket.
+    - Each message kind must declare the certificate role it requires, and the receiver must check
+      the role before it handles the message.
+    - An operation that changes a metric store or sends a credential must require the control role.
+    - The hub must accept from an edge node only the hello, stream answers, acknowledgements,
+      responses, and health reports.
+11. **Health.**
     - Each side must send a ping after 15 seconds without a frame, and end the link after 45
       seconds without one.
     - The node must report its version, the fill of its buffers, and the state of its metric stores
       when the hub asks.
-11. **Shape.**
+
+**The renewal of a node's certificate**
+
+12. **Message kinds of the renewal.**
+    - The request `RenewCertificate` must be the message kind 15 of the frame of `imedge.link.v1`.
+      It must carry an id, a deadline, and a PKCS #10 request as a PEM document.
+    - The answer `CertificateRenewed` must be the message kind 16 of `imedge.link.v1`. It must
+      carry the request's id, and either the renewed certificate or why the hub refused.
+    - The answer must say whether the hub refused for good, in a field `enroll_again`.
+    - The renewal must require the role peer (clause 10).
+13. **Announcement of the renewal.**
+    - The welcome must name the message kinds beyond the first release that the hub takes from a
+      node, in a field `kinds`.
+    - A node must name the kind 15 in its hello where it renews over the link.
+    - A node must send a request only where the hub's welcome names the kind 15.
+    - The hub must send an answer only where the node's hello names the kind 15.
+    - The hub must accept the request from an edge node beside the messages clause 10 names.
+    - The hub must call no operation of the node through the renewal (clause 1).
+14. **The hub's side of the renewal.**
+    - The hub must check the role peer of the link's certificate before it issues.
+    - The hub must refuse a request whose node UUID is not the UUID of the link's certificate.
+    - The hub's CA must record the latest certificate of each node, and the one the latest
+      replaced.
+    - The hub must renew only the certificate its CA recorded last for the node.
+    - The link's certificate is sometimes the one the latest replaced, with a request of the
+      latest one's key. The hub must then answer with the latest certificate again, and issue
+      nothing. A node whose answer was lost, came late, or failed to be kept thus asks again, on
+      the same link or on the next one.
+    - On a link the hub has sent no certificate on, the hub must refuse any other certificate for
+      good, and issue nothing. Its refusal must say that the node must enroll again.
+    - The repeat of an enrollment must record the certificate the node holds as its latest again.
+    - The hub's backup must copy the record, which holds certificates alone, and a restore must
+      put it back.
+    - The hub's CA must hold an exclusive lock of the record from its read to its last write. Its
+      writers thus record one after the other.
+    - The hub must hold a shared lock of the record while it reads a certificate's standing or
+      copies the record into a backup.
+    - The hub's CA must take only the public key from the request, and the node UUID and the roles
+      from the link's certificate.
+    - The hub must record the renewed certificate as the node's latest, as at an enrollment.
+    - The hub must issue at most one certificate per link. Only a certificate the hub sent, issued
+      afresh or again, counts as the link's renewal.
+    - The hub must run one renewal of a link at a time.
+    - On a link that has renewed, the hub must still answer the replaced certificate's request of
+      the latest one's key with the latest certificate again.
+    - On a link that has renewed, the hub must refuse any other request until the next link, not
+      for good, and issue nothing.
+    - The hub must drop a request whose deadline has passed before its CA issues, and issue
+      nothing for it (clause 4).
+    - The hub must answer a request that does not hold with a refusal, and keep the link.
+15. **The node's side of the renewal.**
+    - The node must make a new ECDSA P-256 key for a renewal. It must keep that key beside its key
+      as a pending key until it keeps a certificate of it.
+    - The node must ask with that key on each try, across links and restarts.
+    - The node must keep a renewed certificate only where the CA of its `[hub-link]` issued it.
+    - The node must keep a renewed certificate only where it carries the node's UUID, the new key,
+      and the roles of the current certificate.
+    - The node must keep a renewed certificate only where it expires later than the current one.
+    - The node must keep a renewed certificate only where it is valid now. It must allow for the
+      few minutes by which the CA dates the start of a certificate back.
+    - The node must write the pending key before its first request, and the certificate once it
+      keeps one. It must sync each file and rename it into place.
+    - The node must rename the pending key into the key's place last.
+    - At its start, the node must take up a pending key that holds the key of the certificate
+      where the key does not.
+    - Once it has kept a renewed certificate, the node must end its current link once, in order.
+      It must then link again at once with the renewed certificate.
+    - After a failed renewal, the node must keep its current certificate and key.
+    - The node must then renew again after a delay on the same link, or on its next link. Where
+      the hub had issued already, it receives the same certificate again on either.
+    - After a refusal for good, the node must renew no more. It must log once that it must enroll
+      again with a new token.
+    - A node whose certificate has expired must send no request, and must log that it has to
+      enroll again with a new token.
+    - The node must log a warning once per link where its renewal is due and the welcome does
+      not name the kind 15. Its certificate then expires unrenewed.
+
+**The crates and the operation**
+
+16. **Shape.**
     - The application crate must hold the ports and the types the hub link carries, in the words of
       the domain.
     - The crate `imedge-link` must hold the schema, the generated code, the framing, and the
@@ -256,7 +345,7 @@ Protocol Buffers messages over mTLS.
       - a method only the PHP hub calls;
       - a routing message or a peer type of the PHP mesh;
       - a position in the form of a Redis stream ID.
-12. **Shadow operation and the followed hub.**
+17. **Shadow operation and the followed hub.**
     - An edge node in shadow operation must keep its peer link to the PHP hub and open a hub link
       to the Rust hub.
     - The node configuration may name the followed hub by its node UUID.
@@ -283,10 +372,10 @@ Protocol Buffers messages over mTLS.
     - The runbook of the switch must run that command on every edge host at the switch and at a
       rollback.
     - The hub's switch command and its rollback script must not reach an edge host.
-13. **The PHP-hub adapter and the acceptance.**
+18. **The PHP-hub adapter and the acceptance.**
     - `imedge-adapter-php-hub` must not split.
-    - Moving its translation into a shared crate is not a split in the sense of this clause. The
-      ADR on the names of the PHP hub decides that move (the maintainer, 2026-11-30).
+    - Moving its translation into a shared crate is not a split in the sense of this clause.
+      [ARC-php-schema-in-shared-crate §2](ARC-php-schema-in-shared-crate.md) decides that move.
     - The Rust hub must not wire it.
     - The node configuration must say whether the operator has accepted the Rust hub.
     - The edge's program must offer a command that records the acceptance in the node
@@ -301,23 +390,31 @@ Protocol Buffers messages over mTLS.
       them:
       - the peer link to the PHP hub, configured;
       - the transition mode for the PHP hub's own certificate, which carries no UUID and no roles
-        (SEC-mtls-node-identity-roles §5, §6);
+        ([SEC-mtls-node-identity-roles §5](SEC-mtls-node-identity-roles.md),
+        [SEC-mtls-node-identity-roles §6](SEC-mtls-node-identity-roles.md));
       - the position the PHP hub stored, as a floor of its retention, as for the followed hub
-        (clause 7).
+        (clause 8).
     - Once the operator has accepted the Rust hub, the edge node must leave out the PHP-hub adapter,
       its peer link, and the PHP hub's floor.
 
 **Out of scope:**
 
-- where the hub's MySQL adapter takes the translation of records into the PHP hub's tables from.
-  The pending ADR on where the PHP hub's names may stand decides it, and how that adapter computes
-  the PHP hub's checksums;
+- where the hub's MySQL adapter takes the translation of records into the PHP hub's tables from,
+  and how that adapter computes the PHP hub's checksums, which
+  [ARC-php-schema-in-shared-crate §2](ARC-php-schema-in-shared-crate.md) and
+  [ARC-php-schema-in-shared-crate §7](ARC-php-schema-in-shared-crate.md) decide;
 - the key of the credentials at rest on the hub, and how an edge node keeps credentials across a
   restart while its hub is unreachable;
 - the channel of enrollment and the custody of the CA key;
 - a relay between an edge node and its hub that forwards TCP without ending TLS;
 - the local socket on an all-in-one host;
-- deltas of an assignment in place of the whole one, which a later minor version may add.
+- deltas of an assignment in place of the whole one, which a later minor version may add;
+- the validity of a node certificate and when a renewal is due, which
+  [SEC-tokens-name-node-until-switch §9](SEC-tokens-name-node-until-switch.md) decides;
+- the renewal of the hub's own certificate, which
+  [SEC-hub-ca-one-online-key §22](SEC-hub-ca-one-online-key.md) decides;
+- a change of a node's roles or tenant at a renewal;
+- revocation of the certificate a renewal replaces.
 
 ## Latitude
 
@@ -325,12 +422,15 @@ Protocol Buffers messages over mTLS.
   entries of a stream answer, within the limits above. They need no ADR.
 - The layout of the `.proto` files and the names of their messages. They need no ADR.
 - The TCP port the hub listens on. It needs no ADR.
+- The deadline of a renewal's request and the delay after a failed renewal. They need no ADR.
+- The texts of a refusal of a renewal. They need no ADR.
 
 ## Alternatives considered
 
-- **Keep clause 6 as it was: a deleted node keeps its link and its last assignment.** The node
-  goes on polling the targets and holding the credentials the operator removed it from. The
-  maintainer ruled it out on 2026-12-07.
+- **Register every node the hub does not know on its hello, and leave a deleted node linked with
+  its last assignment.** The first statement of this protocol chose it. The node goes on polling
+  the targets and holding the credentials the operator removed it from, and a deleted node would
+  register anew at once, which defeats the deletion.
 - **Send a deleted node an empty assignment and keep its link.** The node stops polling, but it
   stays linked as a node the central inventory does not know, and its change stream still flows
   into the hub. A node with no record has no place in the hub's stores.
@@ -340,11 +440,10 @@ Protocol Buffers messages over mTLS.
   Kept in memory, a restart is the operator's way to admit the node again.
 - **Refuse every node the central inventory does not know.** It would end the registration on the
   hello, which the PHP hub does and the mixed operation relies on.
-
-- **Keep the PHP-hub protocol in step 2.** It keeps the netstring
-  JSON-RPC, the hub's method names, the tables in every change stream entry, and the Redis-form
-  positions. It keeps plain credentials on the wire and the relay problem of the backlog. The
-  specification now rules it out.
+- **Keep the PHP-hub protocol in step 2.** It keeps the netstring JSON-RPC, the hub's method names,
+  the tables in every change stream entry, and the Redis-form positions. It keeps plain
+  credentials on the wire and the authorisation at the last relay. The specification rules it
+  out.
 - **gRPC with `tonic` over HTTP/2.** `tonic` 0.14 offers the feature `tls-ring` and `prost`
   messages, and HTTP/2 brings streams with flow control. But a gRPC client calls a server, and the
   edge node opens the connection from behind NAT. The hub's calls to the node would need a reverse
@@ -365,9 +464,9 @@ Protocol Buffers messages over mTLS.
 - **`bincode`.** Its development ceased in 2025; RUSTSEC-2025-0141 marks it unmaintained.
 - **Multi-hop relaying over Rust nodes.** It would keep the shape of the PHP mesh. It needs the
   caller's identity carried and verified end to end, a hop count, and loop bounds, as the PHP-hub
-  adapter needs today. No goal of step 2 asks for it. A relay that forwards TCP and keeps TLS end
-  to end serves a segmented network without any of that.
-- **Authorise at the last relay, with a list of peers.** The step 1 stopgap. Without relays the
+  adapter needs. No goal of step 2 asks for it. A relay that forwards TCP and keeps TLS end to end
+  serves a segmented network without any of that.
+- **Authorise at the last relay, with a list of peers.** The stopgap of step 1. Without relays the
   hub is the origin's only gate, so the check belongs there.
 - **Credentials protected by mTLS alone.** Simpler. But a credential would then be plain text in
   every buffer, log, and frame dump of both sides, and nothing would bind it to one node. Sealing
@@ -386,19 +485,47 @@ Protocol Buffers messages over mTLS.
   Icinga Web 2. The compat RPC already calls only the management port
   ([API-icinga-via-compat-adapter §3](API-icinga-via-compat-adapter.md)).
 - **One adapter crate for both sides.** Fewer crates, but both composition crates would depend on
-  it, against ARC-roles-by-composition §5.
+  it, against [ARC-roles-and-protocol-crates §10](ARC-roles-and-protocol-crates.md).
 - **Split the PHP-hub adapter.** The split pays only where a Rust hub keeps the PHP mesh. Here it
   keeps none, so the whole adapter leaves an edge node with the PHP hub.
+- **The hub calls the node to renew.** The hub sees the link's certificate and could ask the node
+  for a request once it is due. It fits clause 1 without an exception. The node's clock and files
+  then follow the hub's call. A node linked to a hub of an older build would never renew, and
+  [SEC-tokens-name-node-until-switch §9](SEC-tokens-name-node-until-switch.md) makes the node the
+  one that renews.
+- **Renewal on a connection of its own under `imedge-enroll/1`, authenticated by the current
+  certificate.** It keeps the hub link as it is. The enrollment's listener requests no client
+  certificate, so it would need a second open path to tell a renewal apart, against
+  [SEC-tokens-name-node-until-switch §1](SEC-tokens-name-node-until-switch.md).
+- **The node announces the renewal in its hello, the hub nothing.** No field in the welcome. A
+  node would send its request to a hub of an older build too. That hub ignores a kind it does not
+  know, so the node waits for an answer that never comes, on every link.
+- **Any valid certificate of the node renews.** It needs no record and survives a lost answer.
+  The holder of a key a renewal replaced, stolen or left on an old disk, could then renew it
+  without end, and fork the node's identity.
+- **Only the latest certificate renews, without the replaced one's second ask.** Any failure
+  after the hub issued would end the node's renewal: a lost or late answer, a write that fails,
+  a stop before the write, or a clock that runs behind. Each node would then need an operator.
+  The replaced certificate gains nothing new from its second ask: only the node holds the key of
+  the latest certificate.
+- **No limit per link.** Since the hub renews only the latest certificate, a link's certificate
+  can make the CA issue once at most: after that, it is the replaced one. The limit adds no bound
+  on the CA. It exists so that a further request on a link that received a certificate, issued
+  afresh or again, whose certificate is the replaced one, receives the refusal until the next
+  link instead of the refusal for good.
+- **The node writes the certificate first and makes its key then.** It needs no pending key. The
+  key would then not fit the certificate between the two writes, and a node stopped there could
+  not link.
+- **The node keeps its key at renewal.**
+  [SEC-tokens-name-node-until-switch §9](SEC-tokens-name-node-until-switch.md) asks for a new key:
+  a new key limits what a stolen key is worth.
 
 ## Sources / Prior art
 
-- The specification, [`SPECIFICATION.md`](../SPECIFICATION.md), *Strategy* and
-  *Constraints*: step 2 and the protocol of the Rust hub.
+- The specification, [`SPECIFICATION.md`](../SPECIFICATION.md), *Strategy* and *Constraints*:
+  step 2 and the protocol of the Rust hub.
 - The PHP mesh protocol, `schema/php-hub/mesh-protocol.md`, and the PHP-hub adapter described in
   [`ARCHITECTURE.md`](../ARCHITECTURE.md).
-- The backlog entries `forwarded-call-checked-against-the-relay.md`,
-  `store-changes-by-the-own-hub.md`, `php-hub-cannot-ship-credentials-of-schema-15.md`, and
-  `php-hub-listener-blocks-on-a-peer.md`.
 - The rules of Protocol Buffers for changing a message:
   [updating a message type](https://protobuf.dev/programming-guides/proto3/#updating).
 - [`prost` 0.14](https://docs.rs/crate/prost/latest): `prost-build` needs `protoc` unless another
@@ -417,6 +544,15 @@ Protocol Buffers messages over mTLS.
 - The length-delimited codec of `tokio-util`:
   [`length_delimited`](https://docs.rs/tokio-util/latest/tokio_util/codec/length_delimited/).
 - [RUSTSEC-2025-0141](https://rustsec.org/advisories/RUSTSEC-2025-0141): `bincode` unmaintained.
+- [RFC 7030, Enrollment over Secure Transport](https://www.rfc-editor.org/rfc/rfc7030):
+  `simplereenroll` (section 4.2.2), a renewal authenticated by the current certificate, whose
+  identity the CA keeps.
+- Kubernetes, kubelet certificate rotation:
+  <https://kubernetes.io/docs/tasks/tls/certificate-rotation/>: the kubelet asks for a new
+  certificate as its current one nears expiry, and uses it for its next connections.
+- [SEC-hub-ca-one-online-key §22](SEC-hub-ca-one-online-key.md): the hub renews its own
+  certificate with a new key at two thirds of its validity.
+- The enrollment's order of writes with a pending key, `crates/imedge-node/src/enrollment.rs`.
 
 ## Consequences
 
@@ -424,13 +560,21 @@ Protocol Buffers messages over mTLS.
   - The hub link names nothing of the PHP project, so the PHP-hub adapter leaves with the PHP hub.
   - G-9 and Q-4 hold on the wire: a credential travels sealed to one node, and a frame dump shows
     no secret.
-  - Without relays, a call is authorised once at its origin on the hub. The backlog's relay
-    problem and the list of peers of the store methods have no counterpart on the hub link.
+  - Without relays, a call is authorised once at its origin on the hub. The relay problem of the
+    PHP mesh and the list of peers of the store methods have no counterpart on the hub link.
   - The schema is a contract a test compares release by release, so hub and edge nodes update
     apart.
   - Q-6 holds by construction: a frame and the own queue stay within 64 MiB, and no message is
     passed on.
   - The hub's writer sets the pace of every stream, so 100 nodes cannot flood it.
+  - A node deleted while linked loses its link, so it polls no target and holds no credential the
+    operator removed it from.
+  - A linked node keeps its certificate without an operator.
+  - The renewal cannot change a node's UUID or roles: the hub takes both from the link's
+    certificate.
+  - A node and a hub of different builds keep their link: neither sends a kind the other did not
+    name.
+  - A node stopped during its writes links again with a matching key and certificate.
 - Negative / trade-offs:
   - The management port must offer a typed operation for every call Icinga Web 2 sends to an edge
     node. The step 1 port `PeerLinks` passes JSON text unread and does not serve the hub link.
@@ -444,21 +588,42 @@ Protocol Buffers messages over mTLS.
   - The hub acknowledges only durable positions, so each ingest commit waits for a sync.
   - New crates: `prost`, `protox`, and `hpke`. `hpke` has had no paid audit.
   - A Rust edge node needs a certificate with UUID and roles from the hub's CA before it joins the
-    Rust hub, so the CA ticket comes before shadow operation with real edge nodes.
-  - A segmented network that today reaches the hub through a PHP node needs a TCP relay or a
-    firewall rule.
-  - The 4-byte length prefix differs from the netstring of OPS-crates-chosen-per-port §8, which
-    names the peer link of the PHP mesh.
-- Negative / trade-offs of the amended clause 6:
+    Rust hub, so the hub's CA comes before shadow operation with real edge nodes.
+  - A segmented network that reaches the hub through a PHP node needs a TCP relay or a firewall
+    rule.
+  - The 4-byte length prefix differs from the netstring of
+    [OPS-one-crate-per-port §8](OPS-one-crate-per-port.md), which names the peer link of
+    the PHP mesh.
   - A dropped node registers anew after a restart of the hub, since the hub keeps no durable
     record of the drop.
   - A node whose hello names no assignment stays linked after its record is deleted.
-  - The link closes only once the hub reads the node's assignment: at the next change or
-    periodic comparison, and not while the node has not acknowledged the assignment sent last.
+  - The link of a deleted node closes only once the hub reads the node's assignment: at the next
+    change or periodic comparison, and not while the node has not acknowledged the assignment
+    sent last.
+  - The hub link carries one message by which the node asks the hub for something, beside the
+    hub's own reads and calls.
+  - The welcome carries a field of the kinds the hub takes.
+  - The certificate a renewal replaces stays valid until it expires, as nothing revokes it. It
+    cannot renew, since the hub renews only the certificate it recorded last. A stolen key thus
+    links until its certificate expires, or a link it opened before then ends, and gains no
+    further certificate.
+  - The hub keeps a second record per node, the certificate the latest replaced. An answer lost
+    after the hub recorded the renewed certificate costs nothing: the node asks again with the
+    same key and receives the same certificate, on the same link or the next one. The same holds
+    for an answer the hub dropped past its deadline, a write that failed, and a clock that ran
+    behind.
+  - A certificate the hub's CA signs for a node by `imedge-hub ca sign` replaces the node's
+    record. The node's certificate of the hub link then cannot renew, and the node must enroll
+    again.
+  - A hub restored without its record refuses every node's renewal for good, so each must
+    enroll again.
+  - A hub restored from a backup older than a node's last renewal holds the certificate that
+    renewal replaced as the node's latest, while the node presents the renewed one. It refuses
+    that node for good, and the node must enroll again.
+  - The node's new key waits on its disk as the pending key until a renewal keeps a certificate
+    of it, as the enrollment's does.
+  - A node that stays unlinked past its certificate's expiry needs a new token.
 - Follow-ups:
-  - The architecture overview gains `imedge-link` and the two adapters.
-  - The crates of this ADR join the choice of crates per port.
-  - The ADR on where the PHP hub's names may stand, now that the hub link names none.
   - How an edge node keeps credentials across a restart while its hub is down.
   - A relay that forwards TCP for segmented networks, if an operator needs one.
 
@@ -472,14 +637,17 @@ Tests cite this ADR with `Verifies:`.
 - A contract test in `imedge-link` decodes the golden frames of every released version and
   encodes them back unchanged.
 - A test in `imedge-link` refuses a frame over 64 MiB once its length arrives.
+- A contract test in `imedge-link` decodes the golden frames of the renewal's request, its
+  answer, a refusal, and a refusal for good. It also decodes the welcome and the hello that name
+  the kind 15.
 - An architecture test fails when `imedge-link` or either adapter depends on `imedge-wire` or on
   `imedge-adapter-php-hub`. It also fails when the source of one of them names any of these:
   - a table of the schema description;
   - a method only the PHP hub calls;
   - a routing message or a peer type of the PHP mesh;
   - a position in the form of a Redis stream ID.
-- The dependency test of ARC-roles-by-composition fails when a composition crate wires the
-  adapter of the other role.
+- The dependency test of [ARC-roles-and-protocol-crates](ARC-roles-and-protocol-crates.md) fails
+  when a composition crate wires the adapter of the other role.
 - Integration tests run a hub and an edge node over TCP with the CA of tests. They assert:
   - a handshake without the ALPN protocol, without a node UUID, or with another hub's UUID fails;
   - a hello whose node UUID differs from the certificate's is refused;
@@ -522,3 +690,76 @@ Tests cite this ADR with `Verifies:`.
   - the hub refuses a dropped node until the central inventory knows it again (`hub_link.rs` of
     `imedge-app`);
   - a node never dropped registers as before.
+- Tests of the renewal's use case assert:
+  - a renewal keeps the link's UUID and roles;
+  - the use case refuses a request of another UUID and a link without the role peer;
+  - the use case refuses a link whose certificate is not the CA's latest for good;
+  - the replaced certificate with the latest one's key receives the latest again;
+  - two renewals of one certificate at once issue one certificate;
+  - on a link that renewed, the use case issues nothing, serves the latest certificate again, and
+    refuses anything else until the next link.
+- A test of the CA asserts that it records only while it holds the lock of the record. It also
+  asserts that the CA reads a certificate's standing only under the shared lock.
+- A test of the hub's backup asserts that it copies the record only under the shared lock.
+- Tests of the enrollment cover a repeat, and a run that lost the token to another run of the
+  same node. They assert that each records the certificate the node holds.
+- A test of the hub's backup asserts that it carries the record, and a restore puts it back.
+- Integration tests of the renewal run the hub as a process. They assert:
+  - an edge node renews over its hub link and receives a certificate of a new key with its UUID
+    and roles;
+  - the node ends its link once and links again at once;
+  - the node links again with the renewed certificate once the old one expired;
+  - the hub refuses a request of another UUID, and issues nothing;
+  - the hub answers the replaced certificate with the latest one's key with the latest
+    certificate again, and issues nothing;
+  - the hub refuses the replaced certificate with another key for good, and issues nothing;
+  - a link that received the latest certificate again counts as renewed;
+  - on such a link, a request of a new key is refused until the next link, not for good;
+  - a node whose renewal failed after the hub issued receives the same certificate on its next
+    link, and links with it;
+  - a node that asks again on the same link with the same key receives the same certificate;
+  - on that link, a request of another key is refused until the next link, not for good;
+  - the hub drops a request past its deadline, and issues nothing;
+  - the hub issues the roles of the link's certificate, whatever roles the request names;
+  - the hub issues one certificate per link;
+  - the hub refuses a link whose certificate lacks the role peer, at its hello.
+- Tests of the edge's program assert:
+  - a failed renewal leaves the files as they were, and the node renews again on its next link
+    with the same key;
+  - a refusal for good ends the renewal, and the node logs once that it must enroll again;
+  - the node keeps no certificate of another CA, other roles or key, not valid yet, or not
+    outlasting the current one;
+  - the renewed key has the mode 0600;
+  - a node whose hub does not name the renewal warns once per link;
+  - a node whose certificate has expired renews nothing and logs that it must enroll again;
+  - a pending key that holds the certificate's key is taken up at the start, and another is not.
+
+The tests that cite this ADR stand in these files, under `crates/`:
+
+- `imedge-link`: `src/lib.rs`, `tests/contract.rs`;
+- `imedge-adapter-hub-link`: `src/lib.rs`, `src/renew.rs`;
+- `imedge-adapter-node-link`: `src/lib.rs`, `src/calls.rs`;
+- `imedge-app`: `src/calls.rs`, `src/distribution.rs`, `src/enrollment.rs`, `src/hub_link.rs`,
+  `src/hub_stream.rs`, `src/ingest.rs`, `src/trap_forwarding.rs`;
+- `imedge-domain`: `src/record.rs`;
+- `imedge-adapter-admin`: `tests/admin.rs`;
+- `imedge-adapter-compat`: `tests/hub.rs`, `tests/socket.rs`;
+- `imedge-adapter-icinga`: `src/traps.rs`, `tests/icinga2.rs`;
+- `imedge-adapter-php-hub`: `tests/links.rs`;
+- `imedge-adapter-php-mysql`: `src/lib.rs`, `tests/configuration.rs`, `tests/streams.rs`;
+- `imedge-adapter-pki`: `src/custody.rs`;
+- `imedge-adapter-rest`: `tests/special.rs`;
+- `imedge-adapter-rrd`: `tests/store.rs`;
+- `imedge-adapter-sqlite`: `src/configuration.rs`, `tests/credentials.rs`, `tests/store.rs`,
+  `tests/streams.rs`, `tests/traps.rs`;
+- `imedge-adapter-store`: `tests/store.rs`, `tests/traps.rs`;
+- `imedge-hub`: `src/composition.rs`, `src/config.rs`, and `tests/ca.rs`, `calls.rs`,
+  `change_streams.rs`, `distribution.rs`, `enrollment.rs`, `hub_link.rs`, `import.rs`, `load.rs`,
+  `local_socket.rs`, `mysql.rs`, `mysql_configuration.rs`, `mysql_streams.rs`, `renewal.rs`,
+  `shadow.rs`, `switch.rs`, `traps.rs`;
+- `imedge-hub-load`: `src/lib.rs`;
+- `imedge-node`: `src/config.rs`, `src/hub_command.rs`, `src/hub_link.rs`, `src/hubs.rs`,
+  `src/main.rs`, `src/no_follow.rs`, `src/renewal.rs`, and `tests/architecture.rs`, `enroll.rs`,
+  `follow_and_accept.rs`, `hub_link_certificates.rs`, `renewal.rs`, `rust_hub_link.rs`,
+  `shadow_streams.rs`, `traps.rs`, `two_cas.rs`;
+- `imedge-contract-tests`: `rust-hub.py`, `shadow-hub.py`, `switch-hub.py`.

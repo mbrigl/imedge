@@ -1,5 +1,5 @@
 //! The configuration source of the distribution on the central schema of the PHP hub
-//! (API-hub-link-drops-deleted-nodes §8, DAT-mysql-mode-ends-with-rest §3): what one edge node may
+//! (API-hub-link-protocol §9, DAT-mysql-mode-ends-with-rest §3): what one edge node may
 //! receive, read in one transaction from the tables Icinga Web 2 writes. The use case of the
 //! application crate selects from it, the same for every store, as for the SQLite mode.
 //!

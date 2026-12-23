@@ -4,7 +4,7 @@
 //! tolerance through the port [`RrdFiles`]. It holds both hubs' records by the rows of the PHP
 //! hub's central schema, which the port [`CentralSchema`] translates them into. The hub's
 //! composition crate reads the configuration, wires the adapters, and writes the report
-//! (ARC-protocol-crates-beside-the-core §7, §8).
+//! (ARC-roles-and-protocol-crates §13, §14).
 //!
 //! It reads both sides beside the running hubs, without a lock and without a write: the MySQL
 //! adapter's reader on one snapshot, and the SQLite adapter opened read-only, read again until

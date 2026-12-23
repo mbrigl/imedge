@@ -1,5 +1,5 @@
 //! The netstring framing as a codec of `tokio-util`, for a connection that carries frames, such
-//! as a peer link or the local socket (OPS-crates-chosen-per-port §8). It frames and splits
+//! as a peer link or the local socket (OPS-one-crate-per-port §8). It frames and splits
 //! payloads; what a payload means is the caller's.
 
 use bytes::{Buf, BytesMut};

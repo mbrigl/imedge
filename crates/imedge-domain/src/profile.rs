@@ -1,7 +1,7 @@
 //! Device profiles: which device family a target belongs to, which scenarios run on it, and how
 //! a node talks to it. An operator adds a family by adding a file under `profiles/` of the
 //! repository, checked when the crate builds like a scenario definition
-//! (ARC-protocol-neutral-scenarios §5).
+//! (ARC-scenarios-neutral-in-domain §5).
 //!
 //! A profile matches a target by the longest prefix of its sysObjectID, then by a pattern on its
 //! sysDescr, then by its priority; a target that no profile matches gets the profile `generic`.

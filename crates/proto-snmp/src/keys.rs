@@ -122,7 +122,7 @@ mod tests {
 
     /// The values of each member `name` of the vectors, in their order. The file holds one member
     /// per line, so a line is read without a parser of JSON, which would be a dev-dependency
-    /// (OPS-consumers-name-async-snmp-patch §2).
+    /// (OPS-async-snmp-vendored-and-patched §10).
     fn members<'a>(vectors: &'a str, name: &str) -> Vec<&'a str> {
         let start = format!("\"{name}\": \"");
         vectors

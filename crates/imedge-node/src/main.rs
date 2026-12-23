@@ -270,8 +270,8 @@ macro_rules! mesh {
 /// `--hub-link`, for the hub link, whose files they give to the service user where they run as
 /// root, their effective uid `euid` being 0, as `enroll` does. Each reads `--config` through the
 /// walk first, trusting that user beside root, as `read` reads /etc/passwd and /etc/group
-/// (SEC-root-walks-to-the-configuration §1, §2). Without `--hub-link`, run as root, each refuses
-/// before it reads anything (SEC-mesh-commands-refuse-root).
+/// (SEC-root-commands-walk-and-give §19, §11). Without `--hub-link`, run as root, each refuses
+/// before it reads anything (SEC-root-commands-walk-and-give).
 fn certificate_command(
     command: Command,
     euid: u32,
@@ -328,7 +328,7 @@ fn certificate_command(
 
 /// Refuses `csr`, `certificate`, and `trust` without `--hub-link` where they run as root, their
 /// effective uid `euid` being 0 ([`given_as`]): they write the files of `[mesh]` by path, so the
-/// operator runs them as the service user (SEC-mesh-commands-refuse-root).
+/// operator runs them as the service user (SEC-root-commands-walk-and-give).
 fn refuse_mesh_as_root(command: &Command, euid: u32) -> Result<(), String> {
     let name = match command {
         Command::Csr { hub_link, .. } if !hub_link => "csr",
@@ -350,7 +350,7 @@ fn refuse_mesh_as_root(command: &Command, euid: u32) -> Result<(), String> {
 /// that no list of processes and no shell history holds it. Run as root, its effective uid `euid`
 /// being 0, it gives its files to the service user, as `read` reads /etc/passwd and /etc/group,
 /// and trusts that user beside root on the way to `--config`
-/// (SEC-root-walks-to-the-configuration §2).
+/// (SEC-root-commands-walk-and-give §11).
 fn enroll(
     config: &std::path::Path,
     address: Option<&str>,
@@ -384,7 +384,7 @@ fn enroll(
 
 /// The enrollment of `enroll` with the token of the text `token`: run as root, its effective uid
 /// `euid` being 0, it trusts the service user beside root on the way to `--config` and gives it its
-/// files, as `read` reads /etc/passwd and /etc/group (SEC-root-walks-to-the-configuration §2).
+/// files, as `read` reads /etc/passwd and /etc/group (SEC-root-commands-walk-and-give §11).
 fn enroll_with(
     config: &std::path::Path,
     address: Option<&str>,
@@ -419,7 +419,7 @@ fn read_table(path: &str) -> std::io::Result<String> {
 
 /// Whom `init` run as root, its effective uid `euid` being 0, trusts beside root on the way to
 /// `--output`: the service user imedge, as `read` reads /etc/passwd and /etc/group, and only where
-/// `--output` names a file; none otherwise (SEC-root-walks-named-paths §2).
+/// `--output` names a file; none otherwise (SEC-root-commands-walk-and-give §11).
 fn init_trusts(
     output: &Output,
     euid: u32,
@@ -448,7 +448,7 @@ fn service_user(read: &dyn Fn(&str) -> std::io::Result<String>) -> Result<Servic
 
 /// The commands `hub follow` and `hub accept`, which trust the service user imedge beside root
 /// where they run as root, their effective uid `euid` being 0, as `read` reads /etc/passwd and
-/// /etc/group (SEC-root-walks-named-paths §2).
+/// /etc/group (SEC-root-commands-walk-and-give §11).
 fn hub_command(
     command: HubCommand,
     euid: u32,
@@ -490,7 +490,7 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<(), String> {
     // The one read of the effective uid; a command run as root gives its files to the service
-    // user (SEC-root-gives-what-it-made §2).
+    // user (SEC-root-commands-walk-and-give §6).
     let euid = nix::unistd::geteuid().as_raw();
     match command {
         Command::Run { config } => run_node(&config),
@@ -635,7 +635,7 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
 /// effective uid `euid` being 0, the import refuses a directory on the way to a file it reads
 /// that every user may write to without the sticky bit, or that a user owns other than root and,
 /// from the home down, the owner of `home`, which already controls its files ([`given_as`],
-/// SEC-root-refuses-world-writable-directories §6, SEC-root-refuses-third-user-directories §4).
+/// SEC-root-commands-walk-and-give §12, SEC-root-commands-walk-and-give §11).
 /// Each directory above `home` must be root's. The import gives nothing.
 fn import_node(
     home: &Path,
@@ -752,7 +752,7 @@ fn id_of(table: &str, name: &str) -> Option<u32> {
 /// The local socket `rpc` calls: `socket` where the operator named one, read from nothing;
 /// otherwise the socket of the configuration `config`, read through the walk, which trusts the
 /// service user beside root where the command runs as root, its effective uid `euid` being 0, as
-/// `read` reads /etc/passwd and /etc/group (SEC-root-walks-to-the-configuration §1, §2).
+/// `read` reads /etc/passwd and /etc/group (SEC-root-commands-walk-and-give §19, §11).
 fn rpc_socket(
     socket: Option<PathBuf>,
     config: &Path,
@@ -820,7 +820,7 @@ fn read_trimmed(path: &str) -> Result<String, String> {
 /// group of the service only, since it may hold credentials. The file is written through the
 /// walk, which follows no link; run as root, its effective uid `euid` being 0, the command
 /// refuses a directory on the way that a user it does not trust, as `as_root` names, could
-/// replace the file in (SEC-root-walks-named-paths).
+/// replace the file in (SEC-root-commands-walk-and-give).
 fn write_output(
     output: &Output,
     text: &str,
@@ -871,9 +871,10 @@ mod tests {
 
     // Decision 43 of the hub's pull request: run as root, `imedge enroll` gives its files to
     // the service user imedge of the group imedge, and refuses where either does not exist; run
-    // as another user, it gives them to nobody and reads neither file. SEC-root-gives-what-it-made
-    // §2: `migrate-php` gives what it made to the user of `--owner` where the uid is 0 alone.
-    // Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
+    // as another user, it gives them to nobody and reads neither file.
+    // SEC-root-commands-walk-and-give §2: `migrate-php` gives what it made to the user of `--owner`
+    // where the uid is 0 alone.
+    // Verifies: API-hub-link-protocol, SEC-root-commands-walk-and-give
     #[test]
     fn the_files_of_a_command_run_as_root_go_to_the_service_user() {
         let tables = |passwd: &'static str, group: &'static str| {
@@ -945,13 +946,13 @@ mod tests {
         std::env::temp_dir().join(format!("imedge-import-{name}-{}", std::process::id()))
     }
 
-    // SEC-root-refuses-world-writable-directories §2, §6, and the maintainer's decision D36 of
+    // SEC-root-commands-walk-and-give §10, §12, and the maintainer's decision D36 of
     // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, refuses a
     // directory of the PHP node of mode 0777, here `.imedge/feature`, and writes no
     // configuration. Run as another user, it reads through it and writes the configuration. The
     // home lies right in the temporary directory, which root owns, since a directory above it of
-    // the test's user would be refused first (SEC-root-refuses-third-user-directories §4).
-    // Verifies: SEC-root-refuses-world-writable-directories
+    // the test's user would be refused first (SEC-root-commands-walk-and-give §11).
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn import_php_as_root_refuses_a_directory_every_user_may_write_to_and_writes_nothing() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -973,14 +974,14 @@ mod tests {
         std::fs::remove_file(&written).unwrap();
     }
 
-    // SEC-root-refuses-third-user-directories §4, and the maintainer's decisions D42 and D43 of
+    // SEC-root-commands-walk-and-give §11, and the maintainer's decisions D42 and D43 of
     // 2026-12-13: `import-php` run as root, its effective uid 0 passed as an argument, trusts the
     // owner of `--home` from the home down, as `/var/lib/imedge` is `imedge`'s below the
     // directories of root. Here the home is the test's user's, right in the temporary directory,
     // which root owns: the import reads it and writes the configuration. Where the migration's
     // service user, another uid, is trusted instead, the test's user is a third user, and the
     // import refuses the home.
-    // Verifies: SEC-root-refuses-third-user-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn import_php_as_root_reads_a_home_of_its_owner_and_refuses_a_directory_of_a_third_user() {
         let home = temp("third-user");
@@ -1010,12 +1011,12 @@ mod tests {
         std::fs::remove_file(&written).unwrap();
     }
 
-    // SEC-root-refuses-third-user-directories §4, and the maintainer's decision D43 of
+    // SEC-root-commands-walk-and-give §11, and the maintainer's decision D43 of
     // 2026-12-13: the owner of `--home` is trusted from the home down alone. A user who owns a
     // directory above the home could otherwise replace the home with one of their own and so
     // become its owner. Here the test's user owns the home and the directory above it, and
     // `import-php` run as root refuses that directory, naming it, and writes nothing.
-    // Verifies: SEC-root-refuses-third-user-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn import_php_as_root_refuses_a_home_below_a_directory_root_does_not_own() {
         let above = temp("above");
@@ -1035,7 +1036,7 @@ mod tests {
     }
 
     /// The refusal of the directory `path` of the test's user outside `--home` by `import-php`
-    /// run as root (SEC-root-refuses-third-user-directories §5).
+    /// run as root (SEC-root-commands-walk-and-give §9).
     fn outside_home(path: &std::path::Path) -> String {
         format!(
             "{path} is owned by the user {own}, not by root, which runs the command, and lies \
@@ -1047,13 +1048,13 @@ mod tests {
         )
     }
 
-    // SEC-root-refuses-third-user-directories §4, §5, the maintainer's decision D43 of
+    // SEC-root-commands-walk-and-give §11, §9, the maintainer's decision D43 of
     // 2026-12-13, and lesser finding 1 of review round 2 of item B: a directory the import reads
     // outside `--home` and not above it, here a registered metric store, is trusted to root
     // alone, even where the owner of `--home` owns it. `import-php` run as root refuses the store
     // of the test's user, which owns the home too, naming it as lying outside `--home`, and
     // writes nothing. Run as another user, it reads the store.
-    // Verifies: SEC-root-refuses-third-user-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn import_php_as_root_refuses_a_metric_store_outside_the_home_root_does_not_own() {
         let home = temp("store-home");
@@ -1090,7 +1091,7 @@ mod tests {
     }
 
     /// The refusal of the directory `path` of mode 0777 by a command run as root
-    /// (SEC-root-refuses-world-writable-directories §5).
+    /// (SEC-root-commands-walk-and-give §8).
     fn every_user(path: &std::path::Path) -> String {
         format!(
             "{path} has the mode 777, which lets every user write to it without the sticky bit, \
@@ -1100,13 +1101,13 @@ mod tests {
         )
     }
 
-    // SEC-root-walks-named-paths §1, §2, and the backlog entry
+    // SEC-root-commands-walk-and-give §3, §4, and the backlog entry
     // root-writes-by-path-outside-the-walk: `import-php` reads the environment files of
     // `--env-file` through the walk. It refuses a link in place of the file, whoever runs it. Run
     // as root, it refuses a directory of the test's user outside `--home`, where it trusts root
     // alone, and a directory every user may write to without the sticky bit, and writes no
     // configuration. Run as another user, it reads the socket the file names.
-    // Verifies: SEC-root-walks-named-paths
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn import_php_reads_no_env_file_through_a_link_or_a_directory_it_does_not_trust() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -1164,14 +1165,14 @@ mod tests {
         std::fs::remove_file(&written).unwrap();
     }
 
-    // SEC-root-walks-named-paths §1, §2, §3, and the backlog entry
+    // SEC-root-commands-walk-and-give §3, §4, §17, and the backlog entry
     // root-writes-by-path-outside-the-walk: `--output` is written new through the walk. Run as
     // root, `init` and `migrate-php` trust root and their service user, and `import-php` root
     // and, from `--home` down, the owner of `--home`: each refuses a directory of the test's user
     // where another uid stands for that user, or that lies outside `--home`, and a directory
     // every user may write to without the sticky bit. A link on the way is refused whoever runs
     // the command, and an existing file is never replaced.
-    // Verifies: SEC-root-walks-named-paths
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_output_is_written_through_the_walk_and_refused_where_root_does_not_trust_it() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -1270,11 +1271,11 @@ mod tests {
         }
     }
 
-    // SEC-root-walks-named-paths §2, the maintainer's decision D46 of 2026-12-13, and review
+    // SEC-root-commands-walk-and-give §11, the maintainer's decision D46 of 2026-12-13, and review
     // round 1 of item A, S4: `init` run as root trusts the service user imedge, which it reads
     // from /etc/passwd and /etc/group, on the way to `--output`, and reads neither table where it
     // writes to standard output or runs as another user.
-    // Verifies: SEC-root-walks-named-paths
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn init_as_root_trusts_the_service_user_on_the_way_to_its_output() {
         let read = tables(
@@ -1298,12 +1299,12 @@ mod tests {
         assert_eq!(super::init_trusts(&standard, 0, &unread), Ok(None));
     }
 
-    // SEC-root-walks-named-paths §2, the maintainer's decisions D45 and D48 of 2026-12-13, and
-    // review round 1 of item A, S4: `hub follow` and `hub accept` run as root trust the service
+    // SEC-root-commands-walk-and-give §11, the maintainer's decisions D45 and D48 of 2026-12-13,
+    // and review round 1 of item A, S4: `hub follow` and `hub accept` run as root trust the service
     // user imedge, read from /etc/passwd, beside root. Here another uid is imedge, so the
     // directory of the test's user that holds `--config` is a third user's: both commands refuse
     // it before they read the file.
-    // Verifies: SEC-root-walks-named-paths
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn hub_follow_and_accept_as_root_trust_the_service_user_imedge() {
         let own = nix::unistd::geteuid().as_raw();
@@ -1367,13 +1368,13 @@ mod tests {
             .collect()
     }
 
-    // SEC-mesh-commands-refuse-root and the maintainer's decision D58 of 2026-12-14: `csr`,
+    // SEC-root-commands-walk-and-give and the maintainer's decision D58 of 2026-12-14: `csr`,
     // `certificate`, and `trust` without `--hub-link` refuse to run as root, the effective uid 0
     // passed down, before they read anything: a reader of /etc/passwd that panics and a link at
     // `--config` would fail the test where a command read either. Run as another uid, they go on
     // and read the configuration, whose link the walk refuses. With `--hub-link`, run as root,
     // they go on to look up the service user.
-    // Verifies: SEC-mesh-commands-refuse-root
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_commands_of_the_php_mesh_refuse_to_run_as_root() {
         let own = nix::unistd::geteuid().as_raw();
@@ -1429,8 +1430,8 @@ mod tests {
     // Review r1 of item C, S2: where imedge is missing, `csr`, `certificate`, and `trust` with
     // `--hub-link`, `rpc`, and `enroll` run as root refuse before they read anything, and say why
     // they need that user: they trust it on the way to --config. Without `--hub-link`, the three
-    // refuse to run as root at all (SEC-mesh-commands-refuse-root).
-    // Verifies: SEC-root-walks-to-the-configuration
+    // refuse to run as root at all (SEC-root-commands-walk-and-give).
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_commands_that_read_the_configuration_as_root_name_why_they_need_imedge() {
         let gid = nix::unistd::getegid().as_raw();
@@ -1458,16 +1459,16 @@ mod tests {
         );
     }
 
-    // SEC-root-walks-to-the-configuration §1, §2, and the maintainer's decision D51 of
+    // SEC-root-commands-walk-and-give §19, §11, and the maintainer's decision D51 of
     // 2026-12-14: `csr`, `certificate`, and `trust` with `--hub-link`, and `rpc` without
     // `--socket`, run as root, read `--config` through the walk and trust the service user
     // imedge, read from /etc/passwd, beside root. Here another uid is imedge, so the directory of
     // the test's user that holds `--config` is a third user's: each command refuses it, and so
     // does `enroll`, which takes the same reader. Without `--hub-link`, the three refuse to run as
-    // root before that (SEC-mesh-commands-refuse-root, D58). Run as another user, a command, with
+    // root before that (SEC-root-commands-walk-and-give, D58). Run as another user, a command, with
     // or without `--hub-link`, looks no user up, and still refuses a link; `rpc` with `--socket`
     // reads neither the configuration nor a table.
-    // Verifies: SEC-root-walks-to-the-configuration, SEC-mesh-commands-refuse-root
+    // Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
     #[test]
     fn the_commands_that_read_the_configuration_as_root_trust_the_service_user_imedge() {
         let own = nix::unistd::geteuid().as_raw();
@@ -1553,7 +1554,7 @@ mod tests {
     // A build without the PHP hub's support offers none of the commands of the PHP mesh: no
     // `migrate-php`, and `csr`, `certificate`, and `trust` for the hub link alone (ticket 14 of
     // the hub), refusing the files of the mesh.
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[cfg(not(feature = "php-hub"))]
     #[test]
     fn a_build_without_the_php_hub_offers_no_command_of_the_php_mesh() {

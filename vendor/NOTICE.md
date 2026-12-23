@@ -10,8 +10,8 @@ the MIT License or the Apache License 2.0, at the choice of the recipient, whose
 it. Its authors do not endorse this project.
 
 The workspace builds it through `[patch.crates-io]` in place of the release
-([OPS-async-snmp-patched-locally](../docs/adr/OPS-async-snmp-patched-locally.md)). Three changes
-differ from the release, each marked by comments that begin `Local patch of imedge-rs`:
+([OPS-async-snmp-vendored-and-patched](../docs/adr/OPS-async-snmp-vendored-and-patched.md)). Three
+changes differ from the release, each marked by comments that begin `Local patch of imedge-rs`:
 
 - `decode_scoped_pdu` in `src/message/v3.rs` accepts up to 8 octets of DES and 3DES padding after
   the decrypted scoped PDU instead of 7, so an answer padded with a whole block is read;
@@ -27,7 +27,7 @@ differ from the release, each marked by comments that begin `Local patch of imed
 - `UdpTransportBuilder::build` in `src/transport/udp.rs` binds its socket without
   `SO_REUSEADDR`, and the comment of `bind_udp_socket` in `src/util.rs` says that this copy binds
   no socket with it
-  ([OPS-snmp-client-sockets-without-reuseaddr](../docs/adr/OPS-snmp-client-sockets-without-reuseaddr.md)),
+  ([OPS-async-snmp-vendored-and-patched](../docs/adr/OPS-async-snmp-vendored-and-patched.md)),
   so that no other socket shares a port of the adapter's client sockets and receives their
   answers; it covers the agent's sender of notifications too, which binds through
   `UdpTransport::bind`;

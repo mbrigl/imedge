@@ -15,7 +15,7 @@ imedge-app.workspace = true
 # its features dir and fs.
 nix = { version = "0.31", default-features = false, features = ["dir", "fs"] }
 # The client of the Icinga API: reqwest without default features, with rustls on ring
-# (OPS-crates-chosen-per-port §6); the roots are the Icinga CA alone, and the crypto provider the
+# (OPS-one-crate-per-port §6); the roots are the Icinga CA alone, and the crypto provider the
 # one the TLS configuration names.
 reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls-manual-roots-no-provider",

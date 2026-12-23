@@ -4,51 +4,33 @@
 - **Date:** 2026-12-12
 - **Deciders:** Project maintainer
 - **Applies to:** `packaging/imedge-traps.socket` and its installation, the capabilities of `packaging/imedge.service`, `activation.rs` of `imedge-adapter-systemd` and its crate `listenfd`, the socket of the trap receiver in `imedge-adapter-snmp`, the stop of the node in `packaging/imedge-rollback-php.sh`, and the second local change of `vendor/async-snmp`
-- **Supersedes:** [OPS-trap-port-by-socket-activation](OPS-trap-port-by-socket-activation.md)
 
 ## Context
-
-This ADR restates
-[OPS-trap-port-by-socket-activation](OPS-trap-port-by-socket-activation.md), accepted on
-2026-12-04, with two changes to its decision. That ADR counts the local changes of the vendored
-async-snmp as two: its clause 5 lets the copy go once a release makes "both changes" unneeded,
-and its *Negative* consequences and *Enforcement* say "two". On 2026-12-12 the maintainer accepted
-[OPS-snmp-client-sockets-without-reuseaddr](OPS-snmp-client-sockets-without-reuseaddr.md). It adds
-a third change, and its clause 3 widens clause 5 of the old ADR to all three. An accepted ADR is
-immutable
-([NUC-decisions-are-proposed-then-accepted §6](NUC-decisions-are-proposed-then-accepted.md)), so a
-reader of the old ADR alone still reads two. The design revision of 2026-12-12 proposes this
-restatement. Its clause 5 counts no changes. It names `vendor/NOTICE.md` as the list of the local
-changes, so that a further change does not leave this ADR stale again. Clause 3 gains a pointer
-to the clear of `SO_REUSEADDR` that the newer ADR decides. The *Negative* consequences and the
-*Enforcement* follow clause 5, and two alternatives are added. The rest of the decision is the
-old one, word for word, and the context below is the old one's.
 
 An edge node receives the SNMP traps and informs of its targets (G-10), by default on UDP port
 162. A port below 1024 needs `CAP_NET_BIND_SERVICE`. The unit `packaging/imedge.service` grants no
 capability, since rrdcached and rrdtool, which the node starts, would inherit an ambient one; the
-test `the_service_holds_no_capability_and_is_hardened` pins that. Ticket 12 of the hub therefore
-left port 162 to the operator: a redirect of the firewall, or a drop-in that grants the capability.
+test `the_service_holds_no_capability_and_is_hardened` pins that. Without more, port 162 is left to
+the operator: a redirect of the firewall, or a drop-in that grants the capability.
 
-The receiver of ticket 12 runs on the notification receiver of async-snmp
-([OPS-crates-chosen-per-port §1](OPS-crates-chosen-per-port.md)). async-snmp 0.18.1 holds the
+The trap receiver runs on the notification receiver of async-snmp
+([OPS-one-crate-per-port §1](OPS-one-crate-per-port.md)). async-snmp 0.18.1 holds the
 SNMPv3 users per receiver and binds the receiver's socket itself. Every node starts with no SNMPv3
-user, because its hub hands it the targets once it runs. So the receiver had to be built anew, on
-a new bind of the port, whenever the users changed. The review of ticket 12 found that path
-untested, and found it rebound the configured address instead of the bound one. Traps sent between
-the close and the bind were lost, and a privileged port needed the capability again.
+user, because its hub hands it the targets once it runs. So the receiver must be built anew
+whenever the users change. On a new bind of the port each time, traps sent between the close and
+the bind are lost, and a privileged port needs the capability again.
 
 systemd socket activation solves both: systemd binds the port as root and passes the socket to the
-service, which needs no capability and never binds again. The maintainer decided on 2026-12-04 to
-build it as part of the rework of ticket 12.
+service, which needs no capability and never binds again.
 
-Three things in that design are architecture-relevant:
+Three things in this design are architecture-relevant:
 
 - the new socket unit and the service's lack of any capability;
 - a new crate: the workspace forbids `unsafe_code`, and a file descriptor taken by its number
   needs unsafe code, so a small crate with a safe interface takes the socket;
 - a second change to the vendored async-snmp, which
-  [OPS-async-snmp-patched-locally §5](OPS-async-snmp-patched-locally.md) allows only by a new ADR.
+  [OPS-async-snmp-vendored-and-patched §5](OPS-async-snmp-vendored-and-patched.md) allows only by a
+  new ADR.
 
 The protocol of socket activation is `sd_listen_fds(3)`. `LISTEN_PID` must name the process.
 `LISTEN_FDS` counts the sockets from file descriptor 3 on. `LISTEN_FDNAMES` names them.
@@ -80,7 +62,7 @@ socket.
    - The node must close every other socket systemd passes it.
    - The node must bind `[traps] listen` itself only where systemd passes no socket named `traps`.
    - The node must clear `SO_REUSEADDR` on the taken socket, as
-     [OPS-snmp-client-sockets-without-reuseaddr §4](OPS-snmp-client-sockets-without-reuseaddr.md)
+     [OPS-async-snmp-vendored-and-patched §8](OPS-async-snmp-vendored-and-patched.md)
      decides.
 4. **One socket.**
    - The trap receiver must keep its one socket until the node stops.
@@ -90,17 +72,18 @@ socket.
    - `vendor/async-snmp` may add `NotificationReceiverBuilder::socket`, by which `build` takes a
      socket the caller bound instead of binding one.
    - The change must carry the comments `Local patch of imedge-rs`, as
-     [OPS-async-snmp-patched-locally §4](OPS-async-snmp-patched-locally.md) asks.
+     [OPS-async-snmp-vendored-and-patched §4](OPS-async-snmp-vendored-and-patched.md) asks.
    - `vendor/NOTICE.md` must name it.
    - The maintainer must remove it once a release of async-snmp takes a socket the caller bound.
    - This change widens
-     [OPS-async-snmp-patched-locally §3](OPS-async-snmp-patched-locally.md) by this method.
+     [OPS-async-snmp-vendored-and-patched §3](OPS-async-snmp-vendored-and-patched.md) by this
+     method.
    - `vendor/NOTICE.md` lists every local change of the copy. The ADRs in force that allow them
      decide which changes the copy may carry.
    - The maintainer must remove the copy and the patch entry of
-     [OPS-async-snmp-patched-locally §6](OPS-async-snmp-patched-locally.md) only once a release
-     makes every local change of the copy unneeded. The maintainer may drop one change from the
-     copy once a release makes that one unneeded.
+     [OPS-async-snmp-vendored-and-patched §13](OPS-async-snmp-vendored-and-patched.md) only once a
+     release makes every local change of the copy unneeded. The maintainer may drop one change from
+     the copy once a release makes that one unneeded.
 
 **Out of scope:** the socket of the hub, which
 [API-mysql-hub-serves-local-socket](API-mysql-hub-serves-local-socket.md) decides; the report of
@@ -117,15 +100,15 @@ the change to upstream, which the maintainer decides.
   capability; a bounding set would have to clear it for them.
 - **A redirect of the firewall to a port from 1024 up** — every host needs a rule of its own
   firewall, and the rebuild of the receiver still rebinds.
-- **Rebind the bound address at each change of the users** — the review's minimal fix; traps sent
+- **Rebind the bound address at each change of the users** — the minimal fix; traps sent
   in the gap are lost, and a privileged port needs the capability again.
 - **Change the users of async-snmp in place** — a larger patch of the copy: the users sit in the
   receiver's shared state, which every handler reads without a lock.
-- **Leave the old ADR as it stands until the next normalization** — a normalization restates
-  every ADR anyway, and the acceptance of this restatement moves seven `Verifies:` markers and the
-  links of the documents that name the old ADR. Until then, a reader of the old ADR alone reads
-  that the copy goes once two changes are unneeded, and only the ADR that widened it says three.
-- **Count three changes in clause 5** — the count goes stale again with a fourth change.
+- **Count the local changes of the copy in clause 5** — an earlier form of this decision counted
+  two: it let the copy go once a release made "both changes" unneeded. The clear of `SO_REUSEADDR`
+  in the client sockets added a third change, and the count went stale; a count of three goes
+  stale again with a fourth change. Clause 5 therefore names `vendor/NOTICE.md` as the list of the
+  local changes and counts none.
 - **Our own code for `LISTEN_FDS`** — a file descriptor taken by its number and `remove_var` need
   unsafe code, which the workspace forbids.
 - **The crate `sd-notify`** — it returns raw file descriptors, which need unsafe code again.
@@ -161,16 +144,18 @@ the change to upstream, which the maintainer decides.
 
 ## Enforcement
 
-These tests cite
-[OPS-trap-port-by-socket-activation](OPS-trap-port-by-socket-activation.md) and will cite this ADR
-once its acceptance moves their markers:
+These tests cite this ADR with `Verifies:`:
 
 - `the_trap_port_comes_from_a_socket_unit_and_the_service_binds_no_privileged_port` in
   `crates/imedge-node/tests/packaging.rs` holds the socket unit, its installation, and the
   service without a capability;
-- `the_socket_of_its_name_is_taken_only_when_systemd_passed_it_to_this_process` and
-  `the_node_takes_the_passed_socket_and_its_children_inherit_neither_it_nor_its_variables` of
-  `imedge-adapter-systemd` hold clause 3;
+- `the_socket_of_its_name_is_taken_only_when_systemd_passed_it_to_this_process` in
+  `crates/imedge-adapter-systemd/src/activation.rs` and
+  `the_node_takes_the_passed_socket_and_its_children_inherit_neither_it_nor_its_variables` in
+  `crates/imedge-adapter-systemd/tests/activation.rs` hold clause 3;
+- `no_other_socket_shares_the_port_of_the_passed_trap_socket` in
+  `crates/imedge-adapter-systemd/tests/activation.rs` holds the clear of `SO_REUSEADDR` in
+  clause 3;
 - `a_node_receives_traps_on_the_socket_systemd_passes_and_binds_none_itself` in
   `crates/imedge-node/tests/traps.rs` holds clause 3 at the program;
 - `snmpv3_traps_reach_the_same_address_once_the_targets_name_their_user` in
@@ -183,4 +168,4 @@ once its acceptance moves their markers:
 
 **Not mechanically decidable:** that the copy of async-snmp differs from the package only by the
 local changes `vendor/NOTICE.md` lists is review, as for
-[OPS-async-snmp-patched-locally](OPS-async-snmp-patched-locally.md).
+[OPS-async-snmp-vendored-and-patched](OPS-async-snmp-vendored-and-patched.md).

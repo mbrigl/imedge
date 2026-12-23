@@ -132,7 +132,7 @@ fn put_key_file(hub: &Hub, file: &str, content: &[u8]) {
 // and prints the fingerprint; it issues its own node certificate with its UUID and the roles
 // peer, control, and admin, which an edge node accepts on the hub link. The command prints the
 // same fingerprint.
-// Verifies: SEC-hub-ca-one-online-key, API-hub-link-drops-deleted-nodes
+// Verifies: SEC-hub-ca-one-online-key, API-hub-link-protocol
 #[tokio::test]
 async fn a_hub_that_creates_its_ca_holds_its_own_certificate_which_an_edge_node_accepts() {
     let mut hub = Hub::new("ca-creates");
@@ -164,7 +164,7 @@ async fn a_hub_that_creates_its_ca_holds_its_own_certificate_which_an_edge_node_
     assert_eq!(names.roles, Roles::of(&OWN_ROLES));
     assert!(
         names.roles.contains(Role::Control),
-        "API-hub-link-drops-deleted-nodes §9"
+        "API-hub-link-protocol §10"
     );
     assert!(ca.signed(&own), "it chains to the hub's CA");
 
@@ -268,7 +268,7 @@ async fn the_hub_renews_its_own_certificate_with_a_new_key_past_two_thirds() {
 // database copy restore a hub with its CA, whose certificates an edge node holds on. The review
 // of ticket 27 of the hub: either backup carries the CA's record `issued/` too, which the
 // restore puts back.
-// Verifies: SEC-hub-ca-one-online-key, API-node-renews-over-hub-link
+// Verifies: SEC-hub-ca-one-online-key, API-hub-link-protocol
 #[tokio::test]
 async fn the_backup_holds_no_ca_key_and_a_restore_keeps_the_ca() {
     let hub = Hub::new("ca-backup");
@@ -294,7 +294,7 @@ async fn the_backup_holds_no_ca_key_and_a_restore_keeps_the_ca() {
         );
         assert_eq!(mode(&backup.join("ca.fingerprint")), 0o600);
         // The CA's record of the latest certificate of each node, the hub's own among them, which
-        // decides whose certificate a renewal renews (API-node-renews-over-hub-link).
+        // decides whose certificate a renewal renews (API-hub-link-protocol).
         let mut kept = files(&backup.join("issued"));
         let mut recorded = files(&state.join("issued"));
         assert!(!recorded.is_empty());

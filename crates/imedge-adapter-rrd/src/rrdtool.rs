@@ -1,10 +1,10 @@
-//! rrdtool as an external program (OPS-crates-chosen-per-port §5): each command runs in a process
+//! rrdtool as an external program (OPS-one-crate-per-port §5): each command runs in a process
 //! of its own, its words, as rrdtool's pipe mode splits a line ([`words`]), passed as the
 //! process's arguments. The command's output is what the process prints; a failed command exits
 //! with an error and an `ERROR:` line on standard error. The process runs in the data directory
 //! of the store, with the configured locale and time zone, and reaches no rrdcached: the store
 //! flushes the files the command reads ([`files_read`]) over its own checked connection first
-//! (SEC-rrdtool-reaches-rrdcached-without-root).
+//! (SEC-helper-sockets-guarded).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,7 +85,7 @@ fn line_words(command: &str) -> Result<Vec<String>, String> {
 }
 
 /// The files the `DEF`s of `command` read, each once, in the order the command names them, as
-/// rrdtool 1.7.2 reads them (SEC-rrdtool-reaches-rrdcached-without-root §3): a word that starts
+/// rrdtool 1.7.2 reads them (SEC-helper-sockets-guarded §9): a word that starts
 /// with `DEF:` parts its fields at each `:` that no `\` precedes; its first field is
 /// `<vname>=<file>`, with `\:` in the file read as `:` and no other `\` in it, the second and
 /// the third hold no `=`, and each further one is an option of [`DEF_OPTIONS`].
@@ -153,7 +153,7 @@ fn def_fields(definition: &str) -> Vec<&str> {
 impl Rrdtool {
     /// Runs one command in the data directory, with the [`words`] of `command` as rrdtool's
     /// arguments. rrdtool gets no address of an rrdcached: `RRDCACHED_ADDRESS` is removed from
-    /// what it inherits (SEC-rrdtool-reaches-rrdcached-without-root §1).
+    /// what it inherits (SEC-helper-sockets-guarded §7).
     pub fn run(&self, command: &str, data: &Path) -> Result<RrdtoolOutput, Failure> {
         let words = line_words(command).map_err(Failure)?;
         let began = Instant::now();
@@ -237,11 +237,11 @@ mod tests {
         assert!(quote("a'b").is_err());
     }
 
-    // SEC-rrdtool-reaches-rrdcached-without-root §3, the maintainer's decision D53 of 2026-12-14:
+    // SEC-helper-sockets-guarded §9, the maintainer's decision D53 of 2026-12-14:
     // the store flushes the files a command reads before rrdtool reads them itself, so the files
     // named are those rrdtool 1.7.2 reads, and a DEF in a form whose file rrdtool may take from
     // another field is refused (each form probed against rrdtool 1.7.2).
-    // Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+    // Verifies: SEC-helper-sockets-guarded
     #[test]
     fn the_files_a_command_reads_are_those_rrdtool_reads() {
         let read = |command: &str| files_read(command).unwrap();

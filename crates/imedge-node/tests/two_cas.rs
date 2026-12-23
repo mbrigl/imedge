@@ -1,6 +1,6 @@
 //! An edge node in shadow operation holds two certificates: one of the PHP hub's CA for its peer
 //! link to the PHP hub, and one of the Rust hub's CA, with its UUID and roles, for its hub link
-//! (SEC-hub-ca-one-online-key §19, §21, API-hub-link-drops-deleted-nodes §2). The edge's commands
+//! (SEC-hub-ca-one-online-key §19, §21, API-hub-link-protocol §2). The edge's commands
 //! `csr`, `certificate`, and `trust` with `--hub-link` give it the second beside the first.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 #![cfg(feature = "php-hub")]
@@ -152,7 +152,7 @@ fn install_hub_certificate(config: &std::path::Path, ca: &CertificateAuthority) 
 // edge's `trust --hub-link` prints the SHA-256 fingerprint of the hub's CA (clause 21). With
 // criterion 6, the PHP hub's certificate passes the peer link as peer only, with a warning.
 // Verifies: SEC-hub-ca-one-online-key, SEC-mtls-node-identity-roles
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn the_peer_link_takes_the_php_certificate_and_the_hub_link_the_hubs() {
     let dir = std::env::temp_dir().join(format!("imedge-two-cas-{}", std::process::id()));

@@ -1,7 +1,7 @@
 //! The REST interface of the hub under `/api/v1` (API-versioned-rest-management): generic
 //! resources whose descriptions one core turns into operations, checks, and the OpenAPI document
 //! (§13 to §20), each request authorised by a bearer token bound to one tenant and one role
-//! (SEC-rest-tokens-per-tenant). The adapter calls the management port of the hub's resources
+//! (SEC-rest-tls-and-tenant-tokens). The adapter calls the management port of the hub's resources
 //! alone (§1).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -53,9 +53,9 @@ impl Drop for Serving {
     }
 }
 
-/// The TLS configuration of the interface's server (SEC-rest-over-tls-in-hub): the certificate
-/// chain `chain` and its key `key`, rustls on `ring`, its safe protocol versions, no client
-/// certificate, and HTTP/1.1 as the one ALPN protocol.
+/// The TLS configuration of the interface's server (SEC-rest-tls-and-tenant-tokens): the
+/// certificate chain `chain` and its key `key`, rustls on `ring`, its safe protocol versions, no
+/// client certificate, and HTTP/1.1 as the one ALPN protocol.
 ///
 /// # Errors
 /// When the key does not fit the certificate or rustls refuses either.
@@ -75,7 +75,7 @@ pub fn tls_config(
 /// Serves the interface of `core` on `address`, on a thread and a runtime of its own,
 /// authorising each request through `tokens`: over TLS with `tls`, plain HTTP without. Whether
 /// plain HTTP is allowed on the address is the composition's to decide
-/// (SEC-rest-over-tls-in-hub §4).
+/// (SEC-rest-tls-and-tenant-tokens §4).
 ///
 /// # Errors
 /// When the address cannot be bound or the thread not started.

@@ -2,7 +2,7 @@
 //! keep the node's key and certificate of the hub's CA and the one CA of the hub link in the files
 //! of `[hub-link]`, and refuse what would make the hub link trust or present something else
 //! (SEC-hub-ca-one-online-key §21). With or without `--hub-link`, they read the configuration
-//! through the walk, as `rpc` does without `--socket` (SEC-root-walks-to-the-configuration).
+//! through the walk, as `rpc` does without `--socket` (SEC-root-commands-walk-and-give).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;
@@ -217,11 +217,11 @@ fn mode(path: &Path) -> u32 {
 // Ticket 04 of the backlog plan (hub-link-csr-as-root-writes-a-key-the-node-cannot-read): run as
 // root, `csr --hub-link` gives the key of `[hub-link]` it makes, and the directory it made for
 // it, to the service user, which runs the node and renews the key, as `imedge enroll` does. A
-// directory it made further out stays as it was made. SEC-root-gives-what-it-made §4, §5: a key
-// that exists stays its owner's; the service user's is read, and one of root's, as an earlier
+// directory it made further out stays as it was made. SEC-root-commands-walk-and-give §13, §7: a
+// key that exists stays its owner's; the service user's is read, and one of root's, as an earlier
 // release left it, or of a third user is refused.
-// Verifies: API-node-renews-over-hub-link, SEC-mtls-node-identity-roles
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: API-hub-link-protocol, SEC-mtls-node-identity-roles
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_user() {
     let (dir, config) = edge_with("csr-owner", "hub-ca.pem", "hub-node.pem", "var/hub/key.pem");
@@ -280,7 +280,7 @@ fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_u
     };
     // The directories of the test's user on the way to the key are the third user's, too, so
     // the walk refuses the first of them before the key is read
-    // (SEC-root-refuses-third-user-directories). The refusal of the key itself by its owner is
+    // (SEC-root-commands-walk-and-give). The refusal of the key itself by its owner is
     // the test of `At::read_key` in no_follow.rs, whose key lies in the temporary directory.
     let why = certificates::hub_link_csr(&config, root() + 2, Some(third)).unwrap_err();
     assert_eq!(why, common::third_user(&common::first_own(&key), third.uid));
@@ -291,7 +291,7 @@ fn csr_for_the_hub_link_as_root_gives_the_key_and_its_directory_to_the_service_u
 // Ticket 04 of the backlog plan: run as root, `certificate --hub-link` and `trust --hub-link`
 // give the certificate and the CA certificate they write, and the directories they made for
 // them, to the service user, which reads them as it runs the node and renews the certificate.
-// Verifies: API-node-renews-over-hub-link, SEC-hub-ca-one-online-key, SEC-root-gives-what-it-made
+// Verifies: API-hub-link-protocol, SEC-hub-ca-one-online-key, SEC-root-commands-walk-and-give
 #[test]
 fn certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_service_user() {
     let (dir, config) = edge_with(
@@ -339,8 +339,8 @@ fn certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_servic
 // service user cannot write to it, naming the directory and the chown, as `imedge enroll` does:
 // the node could not renew there. Review 1, lesser 4: the CA's directory is named for the CA.
 // Here the directory is the test user's, of mode 0550, which the walk would give with its mode
-// kept (SEC-root-gives-what-it-made §4).
-// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
+// kept (SEC-root-commands-walk-and-give §13).
+// Verifies: API-hub-link-protocol, SEC-root-commands-walk-and-give
 #[test]
 fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_write_to() {
     let (dir, config) = edge_with(
@@ -408,12 +408,12 @@ fn the_hub_link_commands_as_root_refuse_a_directory_the_service_user_cannot_writ
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-root-refuses-world-writable-directories, and the example of the backlog entry
+// SEC-root-commands-walk-and-give, and the example of the backlog entry
 // root-writes-in-directories-others-may-write-to: run as root, `trust --hub-link` refuses to
 // write `hub-ca.pem` into a directory of mode 0777, where any local user could replace it with a
 // CA of their own; it names the directory and the chmod, and writes nothing there. With the
 // sticky bit, as `/tmp` has it, it writes the CA.
-// Verifies: SEC-root-refuses-world-writable-directories
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn trust_for_the_hub_link_as_root_refuses_a_directory_every_user_may_write_to() {
     let (dir, config) = edge_with(
@@ -452,13 +452,13 @@ fn trust_for_the_hub_link_as_root_refuses_a_directory_every_user_may_write_to() 
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-root-refuses-third-user-directories, and the example of the backlog entry
+// SEC-root-commands-walk-and-give, and the example of the backlog entry
 // root-walks-through-directories-of-a-third-user: run as root, `trust --hub-link` refuses to
 // write `hub-ca.pem` below a directory that a user other than root and the service user owns,
 // such as `/home/alice/pki`, where that user could replace it with a CA of their own; it names
 // the directory, its owner, and the `chown`, and writes nothing there. Uids other than the
 // test's own stand for root and the service user, so that the test's user is the third user.
-// Verifies: SEC-root-refuses-third-user-directories
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn trust_for_the_hub_link_as_root_refuses_a_directory_of_a_third_user() {
     let (dir, config) = edge_with(
@@ -490,9 +490,9 @@ fn trust_for_the_hub_link_as_root_refuses_a_directory_of_a_third_user() {
 
 // Review 1 of ticket 04 of the backlog plan, lesser 2: run as root, `csr --hub-link` parses a
 // file at the key's name as a key before it uses it. A file that holds no key is refused, naming
-// it, and stays its owner's (SEC-root-gives-what-it-made §6). The test's own group stands for the
-// owner's.
-// Verifies: API-node-renews-over-hub-link, SEC-root-gives-what-it-made
+// it, and stays its owner's (SEC-root-commands-walk-and-give §14). The test's own group stands for
+// the owner's.
+// Verifies: API-hub-link-protocol, SEC-root-commands-walk-and-give
 #[test]
 fn csr_for_the_hub_link_as_root_refuses_a_file_that_is_no_key_and_keeps_its_owner() {
     let (dir, config) = edge_with(
@@ -521,12 +521,12 @@ fn csr_for_the_hub_link_as_root_refuses_a_file_that_is_no_key_and_keeps_its_owne
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-root-walks-to-the-configuration §1, and the maintainer's decision D51 of 2026-12-14:
+// SEC-root-commands-walk-and-give §19, and the maintainer's decision D51 of 2026-12-14:
 // `csr`, `certificate`, and `trust`, with or without `--hub-link`, and `rpc` without `--socket`
 // read `--config` through the walk, whoever runs them. A link in the file's place is refused,
 // naming it, before the command acts: `csr`, `certificate`, and `trust` write nothing, and `rpc`
 // connects to no socket. `rpc` with the file itself connects to the socket it names.
-// Verifies: SEC-root-walks-to-the-configuration
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn csr_certificate_trust_and_rpc_refuse_a_link_at_their_configuration() {
     let (dir, config) = edge("config-link");

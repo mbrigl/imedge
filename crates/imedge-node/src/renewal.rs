@@ -269,7 +269,7 @@ mod tests {
     // holds the renewed certificate's key at its next start and takes it up; a pending key of
     // another certificate, such as one of a renewal that stopped before the certificate, stays
     // where it is.
-    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
     #[test]
     fn a_pending_key_of_the_certificate_is_taken_up_and_another_left() {
         let dir = std::env::temp_dir().join(format!("imedge-pending-{}", std::process::id()));

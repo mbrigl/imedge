@@ -1,5 +1,5 @@
 -- The central inventory of the hub, version 8: the traps the hub read from the trap streams of
--- its edge nodes (API-hub-node-protocol §7), each once by its node and its position in that
+-- its edge nodes (API-hub-link-protocol §8), each once by its node and its position in that
 -- node's trap stream, which identify it, and bound through its target to the target's tenant
 -- (API-versioned-rest-management §14). `bindings` holds the variable bindings as JSON
 -- `[[oid, type, value], ...]`. `hub_trap_streams` holds for each node the position of its trap

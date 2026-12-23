@@ -68,7 +68,7 @@ fn loopback_targets(count: usize) -> Vec<Target> {
         .collect()
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn ten_thousand_targets_are_polled_through_one_socket() {
     let Some(collector) =
@@ -148,7 +148,7 @@ fn a_target_that_does_not_answer_is_unreachable() {
 
 /// Polls of several slots run at the same time: two polls that each wait out the timeout for a
 /// silent target take one timeout together, not two, and each gets its own replies.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn polls_on_one_socket_run_at_the_same_time() {
     let Some(collector) = collector_or_sandbox("polls_on_one_socket_run_at_the_same_time") else {
@@ -214,7 +214,7 @@ fn system_ping(target: &str) -> Option<f64> {
 /// Needs a target in the local network, which only the environment knows:
 /// `IMEDGE_ICMP_TARGET=<address> cargo test -p imedge-adapter-icmp -- --ignored`. Without it the
 /// test measures 127.0.0.1.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 #[ignore = "needs a target in the local network and the system ping"]
 fn the_median_latency_matches_the_system_ping() {

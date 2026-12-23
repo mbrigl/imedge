@@ -1,5 +1,5 @@
 //! The translation between the words of the port and those of `proto-snmp`
-//! (ARC-protocol-crates-beside-the-core §15). Each word maps one to one, both ways, so that a
+//! (ARC-roles-and-protocol-crates §21). Each word maps one to one, both ways, so that a
 //! target receives what it received before the crate existed.
 
 use std::sync::Arc;

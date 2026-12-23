@@ -1,5 +1,5 @@
 //! The calls of the hub to its edge nodes as the hub's program runs them
-//! (API-hub-link-drops-deleted-nodes §9, §10, ticket 09 of the hub): the hub as a process with its
+//! (API-hub-link-protocol §10, §11, ticket 09 of the hub): the hub as a process with its
 //! SQLite database and REST interface, and on the other side the edge node's adapter with the use
 //! case of its answers over a metric store on rrdcached and rrdtool and a discovery of the test. A
 //! token reads the measurements and graphs of its tenant's target and the discovery jobs of its
@@ -255,7 +255,7 @@ fn metric_store(dir: &std::path::Path) -> RrdMetricStores {
 // renders on the node; an admin token starts and stops discovery jobs, and a token reads a
 // finished one with its results; a token of the default tenant reaches none of it; and the node
 // shows its version, the fill of its buffer, and whether it is connected.
-// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
+// Verifies: API-hub-link-protocol, API-versioned-rest-management
 // Verifies: DAT-metrics-local-sensor-value-travels, G-7
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
@@ -595,7 +595,7 @@ impl SnmpPort for Agent {
 // token has a scenario poll the target, flushes and forgets the file, and drops a discovery job; a
 // token of another tenant is refused as for a missing object, and a token of the role read takes
 // no action that changes the node.
-// Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
+// Verifies: API-hub-link-protocol, API-hub-calls-edge-nodes
 // Verifies: API-versioned-rest-management, G-7
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(

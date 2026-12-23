@@ -1,12 +1,12 @@
 //! The command `imedge-hub compare` of the shadow operation: it reads the hub's configuration and
 //! the file that names the PHP hub's database, wires the adapters to the ports of the comparison,
 //! runs the use case `imedge_app::compare`, and writes its report as Markdown and as JSON
-//! (ARC-protocol-crates-beside-the-core §7, §8). It reads the PHP hub's database through the
+//! (ARC-roles-and-protocol-crates §13, §14). It reads the PHP hub's database through the
 //! MySQL
 //! adapter, so only the build with the Cargo feature `mysql` carries it
 //! (DAT-mysql-mode-ends-with-rest §1); it lives in the hub's program, apart from the edge's
 //! `imedge-shadow-compare`, so that the edge's build holds no code of it
-//! (ARC-roles-by-composition §5).
+//! (ARC-roles-and-protocol-crates §10).
 //!
 //! Both sides are read beside the running hubs, without a lock and without a write: the PHP hub's
 //! database through the MySQL adapter's reader on one snapshot, renewed for a read again, and the

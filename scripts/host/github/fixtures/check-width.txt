@@ -10,7 +10,7 @@
 #
 # The rule stands in the header of scripts/host/github/check-width.sh.
 
-# A copy of async-snmp with the change of OPS-async-snmp-patched-locally: its comments are
+# A copy of async-snmp with the change of OPS-async-snmp-vendored-and-patched: its comments are
 # upstream's, and the ADR allows it to differ from the published package only in that change.
 exclude | vendor/** | the patched copy of async-snmp, upstream's code
 

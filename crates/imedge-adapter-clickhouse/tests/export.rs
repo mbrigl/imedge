@@ -268,7 +268,7 @@ fn an_answer_of_5xx_or_none_is_sent_again_and_one_of_4xx_is_refused() {
 // §5: over HTTPS the adapter takes the certificate of the CA its configuration names, and
 // refuses one of another CA; with no CA it trusts the system's store, which holds no CA of the
 // test. A plain URL beyond the loopback is refused before any request.
-// Verifies: DAT-icinga-measurements-optionally-to-clickhouse, OPS-crates-chosen-per-port
+// Verifies: DAT-icinga-measurements-optionally-to-clickhouse, OPS-one-crate-per-port
 #[test]
 fn the_adapter_trusts_the_configured_ca_alone() {
     let ca = TestCa::new("ClickHouse CA of the test");

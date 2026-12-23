@@ -12,7 +12,7 @@ imedge-domain.workspace = true
 imedge-app.workspace = true
 # The translation of records into the PHP hub's rows (ARC-php-schema-in-shared-crate §7).
 imedge-php-schema.workspace = true
-# MySQL and MariaDB through sqlx with rustls on ring (OPS-crates-chosen-per-port §4,
+# MySQL and MariaDB through sqlx with rustls on ring (OPS-one-crate-per-port §4,
 # DAT-mysql-mode-ends-with-rest §8), without the default features of sqlx: no macros, no
 # migrator, since the MySQL mode runs no migration (§4), and no RSA, so a server that asks for
 # the full authentication of caching_sha2_password gets the password over TLS or a Unix socket

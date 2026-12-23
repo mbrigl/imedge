@@ -210,7 +210,7 @@ if ((edge)); then
     chown imedge:imedge "$dest/var/lib/imedge"
   fi
   # The node renews its certificate of the hub link into pki as imedge
-  # (API-node-renews-over-hub-link). The home is imedge's, which could put a link in place of pki
+  # (API-hub-link-protocol). The home is imedge's, which could put a link in place of pki
   # while this script runs as root; so imedge makes pki itself, and root follows no link there.
   pki="$dest/var/lib/imedge/pki"
   [[ ! -L "$pki" ]] || fail "$pki is a symbolic link; it must be a directory of imedge [packaging/pki:link]"

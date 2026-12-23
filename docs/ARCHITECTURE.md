@@ -29,9 +29,9 @@ node certificates over the admin socket, import a PHP hub's database, compare th
 Rust hub in shadow operation, and switch the hub. The PHP
 node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
-[ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md) and
-[ARC-roles-by-composition](adr/ARC-roles-by-composition.md), with protocol crates beside the core
-that this node and the discovery solution share.
+[ARC-roles-and-protocol-crates](adr/ARC-roles-and-protocol-crates.md) and
+[ARC-roles-and-protocol-crates](adr/ARC-roles-and-protocol-crates.md), with protocol crates beside
+the core that this node and the discovery solution share.
 The migration plan closed with the design revision of 2026-12-23
 (`docs/plan/rust-migration/spec.md` in the history), the hub's with that of 2026-12-07
 (`docs/plan/hub/spec.md` in the history). What step 1 left open, walks of real devices, waits in
@@ -56,7 +56,7 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-domain`** — the models of the node: its identity, its node role, and the scenarios
   with their source, mapping, and destinations, and the schedule that spreads the targets of an
   interval over slots
-  ([ARC-protocol-neutral-scenarios](adr/ARC-protocol-neutral-scenarios.md)). `Spread` spreads
+  ([ARC-scenarios-neutral-in-domain](adr/ARC-scenarios-neutral-in-domain.md)). `Spread` spreads
   those of an SNMP scenario as the PHP scheduler does: 20 slots per interval at times of the wall
   clock shifted by the scenario's offset, each target in the slot of a hash of the scenario's UUID
   and its own; the nine scenarios the PHP scheduler runs carry its UUIDs, and
@@ -87,7 +87,7 @@ golden path and the test pattern an agent copies from are named here.
   IPv4-mapped IPv6 address and one of NAT64's `64:ff9b::/96` judged as IPv4. It performs no
   I/O
   and depends on pure utility crates only
-  ([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md)).
+  ([ARC-roles-and-protocol-crates](adr/ARC-roles-and-protocol-crates.md)).
   - Its build script reads every definition under `scenarios/` with `scenario/definition.rs`,
     fails the build on an error, naming the scenario, and embeds the files. It and the crate
     include `oid.rs`, the one reader of a dotted object identifier, which the SNMP port and
@@ -232,7 +232,7 @@ golden path and the test pattern an agent copies from are named here.
   (`pin_variants`), polls the health scenario on every target, and reads its SNMP contexts from its
   `snmp_context` records; `ScenarioChoice::PhpNode` plans every target on `generic` alone.
   The change streams over the hub link
-  ([API-hub-link-drops-deleted-nodes §7](adr/API-hub-link-drops-deleted-nodes.md)) have three
+  ([API-hub-link-protocol §8](adr/API-hub-link-protocol.md)) have three
   modules. `hub_link.rs` registers a node by its hello. `hub_stream.rs` is the edge node's side:
   `read_changes` answers a hub's read, which records the hub's acknowledgement in the state store,
   or says that the stream keeps the entries above its horizon alone; `Retention` trims what the
@@ -251,7 +251,7 @@ golden path and the test pattern an agent copies from are named here.
   answers for a presented token its tenant and role; and the port `DistributionPoint`, which
   receives each committed write of a type that the configuration source reads
   (`CONFIGURATION_READS`). `calls.rs` holds the calls of the hub to its edge nodes in the words of
-  the domain ([API-hub-link-drops-deleted-nodes §9, §10](adr/API-hub-link-drops-deleted-nodes.md),
+  the domain ([API-hub-link-protocol §10, §11](adr/API-hub-link-protocol.md),
   [API-hub-calls-edge-nodes](adr/API-hub-calls-edge-nodes.md)): `Origin`, the hub itself, the local
   socket, or a token with its tenant and identifier; `Call`, an operation of the node's management
   port: series and graphs of a metric store, the state and the summaries of a file, its flush,
@@ -274,7 +274,7 @@ golden path and the test pattern an agent copies from are named here.
   the run of a scenario change nothing, so a hub the node does not follow may ask them too. A
   binding travels as the parts of `value_parts`. `distribution.rs` is the distribution of
   configuration to the edge nodes
-  ([API-hub-link-drops-deleted-nodes §8](adr/API-hub-link-drops-deleted-nodes.md)): the port
+  ([API-hub-link-protocol §9](adr/API-hub-link-protocol.md)): the port
   `ConfigurationSource`, which reads for one node its tenant, its targets with what their lifecycles
   enable and their health, its discovery candidates, and the credentials they name with their
   secrets; `select`, which keeps the targets whose lifecycle enables monitoring or discovery,
@@ -375,7 +375,7 @@ golden path and the test pattern an agent copies from are named here.
   ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). It clears
   `SO_REUSEADDR`, which systemd sets on every socket it binds, on the socket it takes, and fails
   the take where it cannot, so that no later socket binds the trap port beside it
-  ([OPS-snmp-client-sockets-without-reuseaddr §4](adr/OPS-snmp-client-sockets-without-reuseaddr.md)).
+  ([OPS-async-snmp-vendored-and-patched §8](adr/OPS-async-snmp-vendored-and-patched.md)).
   Every further
   adapter is a
   crate `imedge-adapter-<name>` of its own and depends on `imedge-app`, never on another adapter.
@@ -394,13 +394,13 @@ golden path and the test pattern an agent copies from are named here.
   share. A protocol crate depends on no crate of this workspace but another protocol crate, on no
   crate of Icinga, and holds no scenario, device profile, recorded walk, or SNMP set request; an
   adapter translates between its types and those of `imedge-app`
-  ([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md),
+  ([ARC-roles-and-protocol-crates](adr/ARC-roles-and-protocol-crates.md),
   [ARC-icinga-stays-at-the-edge](adr/ARC-icinga-stays-at-the-edge.md),
-  [ARC-scenarios-stay-in-domain](adr/ARC-scenarios-stay-in-domain.md)). Each stands
+  [ARC-scenarios-neutral-in-domain](adr/ARC-scenarios-neutral-in-domain.md)). Each stands
   under `crates/` as a member of this workspace with `publish = false`
-  ([OPS-protocol-crates-start-here](adr/OPS-protocol-crates-start-here.md)), and carries
+  ([OPS-protocol-crates-here-under-mit](adr/OPS-protocol-crates-here-under-mit.md)), and carries
   `license = "MIT"`, its `LICENSE`, a `README.md`, and a `NOTICE.md` of what it rests on
-  ([OPS-protocol-crates-carry-their-notices](adr/OPS-protocol-crates-carry-their-notices.md)).
+  ([OPS-protocol-crates-here-under-mit](adr/OPS-protocol-crates-here-under-mit.md)).
   The structural test `crates/imedge-node/tests/architecture.rs` knows a protocol crate
   by its prefix `proto-` and holds these rules. The crates `imedge-wire` and `imedge-link` depend
   on no crate of the core either, but serve the mesh and the hub link, not a monitored device, and
@@ -434,7 +434,7 @@ golden path and the test pattern an agent copies from are named here.
     `[patch.crates-io]` entry a workspace that builds it adds; its test
     `des_and_3des_answers_with_a_whole_padding_block_are_read` answers from a stand-in agent of
     its own and fails without that patch
-    ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md)).
+    ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md)).
     `Sweep::start` sweeps the addresses its caller hands with one SNMPv2c get of the
     objects the caller names, sent with the caller's community at the caller's `Pacing` from a
     UDP socket of its own on two threads, and hands every answer to a request it sent to the
@@ -466,13 +466,13 @@ golden path and the test pattern an agent copies from are named here.
 - **`imedge-adapter-snmp`** — `SnmpPort`, `DiscoveryPort`, and the trap receiver on the protocol
   crate `proto-snmp` (above), which builds on async-snmp with its RustCrypto backend, for v1,
   v2c, and SNMPv3 with every authentication and privacy protocol of G-2
-  ([OPS-crates-chosen-per-port](adr/OPS-crates-chosen-per-port.md)). The workspace builds
+  ([OPS-one-crate-per-port](adr/OPS-one-crate-per-port.md)). The workspace builds
   async-snmp from a copy under `vendor/async-snmp/` with three local changes: it accepts a whole
   block of DES and 3DES padding
-  ([OPS-async-snmp-patched-locally](adr/OPS-async-snmp-patched-locally.md)), its notification
-  receiver is built on a socket it is given (below), and it binds its client sockets without
-  `SO_REUSEADDR`, so that no other socket shares their ports and receives their answers
-  ([OPS-snmp-client-sockets-without-reuseaddr](adr/OPS-snmp-client-sockets-without-reuseaddr.md)).
+  ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md)), its
+  notification receiver is built on a socket it is given (below), and it binds its client sockets
+  without `SO_REUSEADDR`, so that no other socket shares their ports and receives their answers
+  ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md)).
   Neither the adapter nor `proto-snmp` sets `SO_REUSEADDR` or `SO_REUSEPORT` on a UDP socket it
   binds or takes. `SnmpCollector` translates the port's operation, targets, and credentials into
   the words of `proto-snmp` and its answers back, one to one (`translate.rs`); `Settings` is the
@@ -509,14 +509,14 @@ golden path and the test pattern an agent copies from are named here.
   community, a user, or a key (Q-4). `tests/traps.rs` sends traps and informs with `snmptrap` of
   net-snmp.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
-  ([OPS-crates-chosen-per-port §5](adr/OPS-crates-chosen-per-port.md)): `MetricWriter` and
+  ([OPS-one-crate-per-port §5](adr/OPS-one-crate-per-port.md)): `MetricWriter` and
   `MetricStoreManagement` for the metric stores of the configuration. Each store starts its own
   rrdcached with the directories and options of the PHP metric store (`daemon.rs`), so it takes
   over a PHP store's files and journal in place. `rrdcached.rs` is the client of the rrdcached
   protocol, written here. Where the store started its rrdcached, each connection, the wait of
   `Daemon::start` among them, reads the peer of the socket (`SO_PEERCRED`, nix's `getsockopt`) and
   sends nothing where another process listens there, and a store that stopped its rrdcached connects
-  nowhere (SEC-root-checks-helper-peers); `store.rs` groups a batch into one update per measured
+  nowhere (SEC-helper-sockets-guarded); `store.rs` groups a batch into one update per measured
   instance and second, creates the file of a new instance with `CREATE -O` in the layout of
   `layout.rs` (the PHP node's file names, data source names and types, step, start, and fifteen
   RRAs), and sends the updates as one `BATCH`, counting what rrdcached refuses. `inventory.rs` keeps
@@ -529,7 +529,7 @@ golden path and the test pattern an agent copies from are named here.
   the store flushes each file the command's `DEF`s read (`files_read`) over its own checked
   connection first (`run_flushed`), and refuses a `DEF` in a form whose file it cannot tell as
   rrdtool does, or whose file holds a `\`, which rrdcached reads as an escape
-  (SEC-rrdtool-reaches-rrdcached-without-root).
+  (SEC-helper-sockets-guarded).
   `files.rs` holds `RrdFileReader`, the port `RrdFiles` of the hub's comparison of the shadow
   operation: it runs `rrdtool last` and `rrdtool fetch` on a file in the C locale, and
   `rrdtool flushcached` through the rrdcached of its socket, where it is given one; the reader of
@@ -564,9 +564,9 @@ golden path and the test pattern an agent copies from are named here.
   waits 10 seconds for a connection and 60 for an answer. Its tests run it against a test double
   of the HTTP interface, plain and over TLS.
 - **`imedge-adapter-icinga`** — the Icinga ingest of the hub
-  ([ARC-roles-by-composition §2](adr/ARC-roles-by-composition.md)), which the hub alone wires.
-  `perfdata.rs` reads a line of the performance data spool and the performance data of a check
-  as the PHP metrics feature reads them, quirks included
+  ([ARC-roles-and-protocol-crates §7](adr/ARC-roles-and-protocol-crates.md)), which the hub alone
+  wires. `perfdata.rs` reads a line of the performance data spool and the performance data of a
+  check as the PHP metrics feature reads them, quirks included
   ([`schema/php-hub/metrics-feature.md`](../schema/php-hub/metrics-feature.md)). `spool.rs` is the
   receiver of the spool: it takes the files `<name>.<digits>` in the order of their names, at most
   10,000 a scan, reads each line of up to 256 KiB, logs a failed line with the file's name and
@@ -581,7 +581,7 @@ golden path and the test pattern an agent copies from are named here.
   reading a line takes time in proportion to its length and bounded memory.
   `api.rs` holds the client of the Icinga API, HTTPS alone with `reqwest` on rustls with `ring`,
   trusting the configured CA alone, with the API user's basic authentication
-  ([OPS-crates-chosen-per-port §6](adr/OPS-crates-chosen-per-port.md)), and the receiver of the
+  ([OPS-one-crate-per-port §6](adr/OPS-one-crate-per-port.md)), and the receiver of the
   event stream `POST /v1/events` of the type `CheckResult` in a queue of the hub's: it reads each
   event of up to 1 MiB, skips a longer one, reads the host, the service, the end of the check,
   and its performance data as the spool receiver does, opens the stream again after a pause of
@@ -699,7 +699,7 @@ golden path and the test pattern an agent copies from are named here.
   ([API-mysql-hub-serves-local-socket §4](adr/API-mysql-hub-serves-local-socket.md)): a request
   whose target is a linked edge node, or a metric store that the node's last report of its health
   names, goes to that node as typed calls of `NodeCalls`, with the local socket as their origin
-  ([API-hub-link-drops-deleted-nodes §9](adr/API-hub-link-drops-deleted-nodes.md)), and its answer
+  ([API-hub-link-protocol §10](adr/API-hub-link-protocol.md)), and its answer
   comes back in the PHP node's form; a walk or a scenario names its target by address, which the hub
   finds in the node's assignment. Where no report names a store, the hub asks each linked node that
   has not reported yet for its description (`Describe`), all of them at once, and waits at most
@@ -733,7 +733,7 @@ golden path and the test pattern an agent copies from are named here.
   socket with it
   ([ARC-php-schema-in-shared-crate §3](adr/ARC-php-schema-in-shared-crate.md)). It is a crate of its
   own, not an adapter, because two adapters share it and no adapter may depend on another
-  ([ARC-protocol-crates-beside-the-core §6](adr/ARC-protocol-crates-beside-the-core.md));
+  ([ARC-roles-and-protocol-crates §5](adr/ARC-roles-and-protocol-crates.md));
   the domain and
   the application crate do not use it.
 - **`imedge-php-schema`** — the PHP hub's central schema as data
@@ -799,8 +799,8 @@ golden path and the test pattern an agent copies from are named here.
   and `ca::requested` reads the node UUID and the key digest of a request whose signature it
   verifies.
 - **`imedge-link`** — the protocol of the hub link
-  ([API-hub-link-drops-deleted-nodes §11](adr/API-hub-link-drops-deleted-nodes.md),
-  [OPS-hub-link-crates-chosen](adr/OPS-hub-link-crates-chosen.md)): the schema of the package
+  ([API-hub-link-protocol §16](adr/API-hub-link-protocol.md),
+  [OPS-one-crate-per-port](adr/OPS-one-crate-per-port.md)): the schema of the package
   `imedge.link.v1` under `proto/`, which `build.rs` compiles with `protox` and hands to
   `prost-build`, so that no build calls `protoc`; the messages of a frame so far, `Hello`,
   `Welcome`, `Refusal`, `Ping`, the hub's read of a change stream `ReadChanges`, and the node's
@@ -836,7 +836,7 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-enroll-1.<id>.<secret>.<CA fingerprint>.<hub UUID>` in hex. The request's `Debug` and
   the token's hide the secret; `contract/enroll-v1/` holds its descriptor set and golden frames.
   The renewal of a node certificate over the hub link
-  ([API-node-renews-over-hub-link](adr/API-node-renews-over-hub-link.md)) is the kind 15,
+  ([API-hub-link-protocol](adr/API-hub-link-protocol.md)) is the kind 15,
   `RenewCertificate`, with its answer `CertificateRenewed`, the kind 16 (`RENEWAL_KIND`); the
   node names it in its hello, and the hub in the `kinds` of its welcome, the kinds it takes.
 - **`imedge-adapter-hub-link`** — the edge node's side of the hub link: it connects to the
@@ -1044,9 +1044,9 @@ golden path and the test pattern an agent copies from are named here.
   configuration file, refuses the roles hub and all-in-one and an edge node that holds hub-only
   settings, wires the adapters of the role edge in `composition::run`, and translates the
   configuration of a PHP node (`import-php`). It runs the role edge alone
-  ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)), so its collectors are plain
-  dependencies, built into every build. The program refuses a configuration of the role hub, naming
-  `imedge-hub`, and one of the role all-in-one, naming both programs; `init` writes neither.
+  ([ARC-roles-and-protocol-crates](adr/ARC-roles-and-protocol-crates.md)), so its collectors are
+  plain dependencies, built into every build. The program refuses a configuration of the role hub,
+  naming `imedge-hub`, and one of the role all-in-one, naming both programs; `init` writes neither.
   `import-php` and `migrate-php` refuse a PHP node with a hub-only feature, enabled or configured,
   and the roles hub and all-in-one, naming `imedge-hub switch` and `imedge-hub migrate-php`; with
   `--beside-hub` they import the edge part of a PHP node of the role all-in-one, leaving out the
@@ -1072,7 +1072,7 @@ golden path and the test pattern an agent copies from are named here.
   health. `[node] followed-hub` names the followed hub, the Rust hub of `[hub-link]` or a PHP hub of
   `[mesh.peers]`; without it the node follows the PHP hub while `[mesh.peers]` names one, else the
   Rust hub. `[node] accepted-hub` records the operator's acceptance of the Rust hub the node
-  follows (API-hub-link-drops-deleted-nodes §13): `Config::peer_mesh` and `Config::php_hubs` are
+  follows (API-hub-link-protocol §18): `Config::peer_mesh` and `Config::php_hubs` are
   then empty, so the node opens no peer link and keeps no floor of the PHP hub. `Config::retention`
   gives the retention of `hub_stream.rs`, which `Following` holds and a thread applies every 10
   minutes; the hub link, the PHP-hub adapter's methods, and that thread read it at each use, so that
@@ -1083,9 +1083,9 @@ golden path and the test pattern an agent copies from are named here.
   walk of `no_follow` opened (`replace_named`). It reads the file through the same walk before it
   acts on it (`read_named`). It follows no link on the way or in the file's place, and run as root
   it refuses a directory there that every user may write to without the sticky bit, or that a user
-  other than root and `imedge` owns (SEC-root-walks-named-paths). Before it names the PHP hub, it
-  compares the node's oldest kept position with the PHP hub's floor, read from the running node or,
-  read-only, from the state store of a stopped one (`imedge_adapter_store::kept_positions`). A
+  other than root and `imedge` owns (SEC-root-commands-walk-and-give). Before it names the PHP hub,
+  it compares the node's oldest kept position with the PHP hub's floor, read from the running node
+  or, read-only, from the state store of a stopped one (`imedge_adapter_store::kept_positions`). A
   running node takes the
   change through the local methods `node.getHubSettings` and `node.reloadHubSettings`
   (`HubControl`), which `hubs.rs` serves:
@@ -1151,7 +1151,7 @@ golden path and the test pattern an agent copies from are named here.
   a second CA while the transition mode is on and `transition-ca` is not set, and prints the SHA-256
   fingerprint of each CA it adds. Without `--hub-link`, `main.rs` refuses the three run as root
   before they read anything, since they reach the files of `[mesh]` by path
-  (SEC-mesh-commands-refuse-root). With `--hub-link`, run as root, the three give the files they
+  (SEC-root-commands-walk-and-give). With `--hub-link`, run as root, the three give the files they
   write to the service user `imedge` and refuse a directory that user cannot write to, through the
   walk of `enroll`. `enrollment.rs` serves the command `enroll`, in any build: it
   reads the token from standard input and enrolls at the address `--address` or `[hub-link]` names,
@@ -1167,13 +1167,13 @@ golden path and the test pattern an agent copies from are named here.
   back, and restores it, through the walk of `no_follow` (`Config::read_named`, `replace_named`),
   so it follows no link there and keeps the file's owner, group, and permission bits; run as root,
   it refuses a directory on the way that the two directory rules refuse, trusting `imedge`
-  (SEC-root-walks-to-the-configuration).
+  (SEC-root-commands-walk-and-give).
   It renames the pending key into the key's place last, so a rerun finishes a run
   stopped at any point. It opens each directory from `/` with no link followed and reads, writes,
   and renames the files through it (`no_follow::replace_at`, `rename_at`), so a directory swapped
   for a link meanwhile leads no write elsewhere. Run as root, it gives the service user `imedge`
-  only what its walk made, through the walk module `no_follow` (SEC-root-gives-what-it-made): the
-  pending key and the certificates, so that the renewal replaces them as that user, and the
+  only what its walk made, through the walk module `no_follow` (SEC-root-commands-walk-and-give):
+  the pending key and the certificates, so that the renewal replaces them as that user, and the
   directory of a file where it made it, of mode 0755, or where it finds any directory of root's
   there empty, whose mode it keeps; a directory further out stays root's. It refuses a pending key
   of root's and an existing key of root's, naming the `chown`, and sends a pending key of the
@@ -1181,8 +1181,8 @@ golden path and the test pattern an agent copies from are named here.
   directory on the way that user cannot enter, and one it writes to that that user cannot write
   to, and it checks that again on the descriptor it writes through. It refuses a directory of its
   walk that every user may write to without the sticky bit, naming the `chmod`, in both passes
-  (SEC-root-refuses-world-writable-directories). It refuses one, too, that a user other than root
-  and the service user owns (SEC-root-refuses-third-user-directories).
+  (SEC-root-commands-walk-and-give). It refuses one, too, that a user other than root
+  and the service user owns (SEC-root-commands-walk-and-give).
   `renewal.rs` is the
   composition's `Renewing` of the renewal over the hub link, over the files of `[hub-link]`: it
   makes the new key and writes it as the pending key before its first request, asks with that key
@@ -1197,7 +1197,7 @@ golden path and the test pattern an agent copies from are named here.
   (`Config::load_named`), as `csr`, `certificate`, and `trust` do, with or without `--hub-link`;
   run as root, `main.rs` looks up `imedge` (`owner_as`) for the walk to trust beside root, for
   `rpc` and the three with `--hub-link`
-  (SEC-root-walks-to-the-configuration).
+  (SEC-root-commands-walk-and-give).
   The composition root builds the node's `NodeInfo` once and hands it to the
   compat RPC and to the PHP-hub adapter's methods. Each method an adapter offers carries its access
   class (`imedge_app::peer::Access`) beside it: `Local`, on the local socket alone; `PeerRole`, over
@@ -1429,8 +1429,8 @@ golden path and the test pattern an agent copies from are named here.
   token file `api-tokens` of the state directory, mode 0600, apart from the database: per token
   its id, tenant, role, the SHA-256 hash of the 32 random bytes the hub shows once, and the
   expiry of a token issued with a lifetime
-  ([SEC-rest-tokens-per-tenant](adr/SEC-rest-tokens-per-tenant.md)). An expired token is refused
-  as a revoked one is, and `tokens` marks it. The requests `lifecycles`, `environments`,
+  ([SEC-rest-tls-and-tenant-tokens](adr/SEC-rest-tls-and-tenant-tokens.md)). An expired token is
+  refused as a revoked one is, and `tokens` marks it. The requests `lifecycles`, `environments`,
   `lifecycle-create`, `lifecycle-change`, `environment-create`, and `environment-change` manage
   the shared lifecycles and environments
   ([API-versioned-rest-management §15](adr/API-versioned-rest-management.md)), and `node-move`
@@ -1464,7 +1464,7 @@ golden path and the test pattern an agent copies from are named here.
   with an unused enrollment token cannot be deleted.
 - **`imedge-adapter-rest`** — the REST interface of the hub
   ([API-versioned-rest-management](adr/API-versioned-rest-management.md), on `axum` and `utoipa`
-  by [OPS-crates-chosen-per-port §7](adr/OPS-crates-chosen-per-port.md)). Each object type is a
+  by [OPS-one-crate-per-port §7](adr/OPS-one-crate-per-port.md)). Each object type is a
   resource description, as data (`description.rs`): its fields and their types, its reference
   fields, its tenant binding (own tenant, through a parent, shared, or own and shared), the roles
   that read and write it, its operations, its filters and those a list must name, its validation
@@ -1541,14 +1541,14 @@ golden path and the test pattern an agent copies from are named here.
   The coverage table of today's module and the extract of its accesses lie in
   `imedge-contract-tests/coverage/`, with their test.
 - **`imedge-hub`** — the composition crate of the hub and the program `imedge-hub`
-  ([ARC-roles-by-composition §5](adr/ARC-roles-by-composition.md)). It reads a configuration of
-  the role hub, `/etc/imedge-hub/hub.toml` by default, with `[hub] state_directory` and
-  `admin_socket` defaulting to `/var/lib/imedge-hub` and `/run/imedge-hub/admin.sock`, and refuses
-  the roles edge and all-in-one by naming the programs that run them. `composition::run` opens the
-  central database, records the hub in it as a node, serves the admin socket, and then wires the
-  service manager and the stop request of systemd to `run_node`, so it reports ready only with
-  its store open. Built with the Cargo feature `mysql`, and with `[store] backend = "mysql"` and
-  its `[store.mysql]` section, `mysql.rs` runs the hub in MySQL mode on the PHP hub's database
+  ([ARC-roles-and-protocol-crates §10](adr/ARC-roles-and-protocol-crates.md)). It reads a
+  configuration of the role hub, `/etc/imedge-hub/hub.toml` by default, with `[hub] state_directory`
+  and `admin_socket` defaulting to `/var/lib/imedge-hub` and `/run/imedge-hub/admin.sock`, and
+  refuses the roles edge and all-in-one by naming the programs that run them. `composition::run`
+  opens the central database, records the hub in it as a node, serves the admin socket, and then
+  wires the service manager and the stop request of systemd to `run_node`, so it reports ready only
+  with its store open. Built with the Cargo feature `mysql`, and with `[store] backend = "mysql"`
+  and its `[store.mysql]` section, `mysql.rs` runs the hub in MySQL mode on the PHP hub's database
   through `imedge-adapter-php-mysql` instead
   ([DAT-mysql-mode-ends-with-rest](adr/DAT-mysql-mode-ends-with-rest.md)): with the admin
   socket and the hub link, whose change streams the ingest writes into the PHP hub's tables
@@ -1644,7 +1644,7 @@ golden path and the test pattern an agent copies from are named here.
   PHP hub of `php-mesh.py` ingested a walk and stopped, compares that hub's database with its
   import through the repository ports;
   `imedge-hub compare <file>`, in the build with the feature `mysql` alone and refused as root
-  (SEC-rrdtool-reaches-rrdcached-without-root §4), compares in shadow
+  (SEC-helper-sockets-guarded §10), compares in shadow
   operation the PHP hub's database that `[store.mysql]` of the file names with the hub's own
   store (`compare.rs` reads the configuration, wires the adapters, and writes the report; the
   comparison is the use case `compare.rs` of `imedge-app`): it opens both read-only beside the
@@ -1715,7 +1715,7 @@ golden path and the test pattern an agent copies from are named here.
   of Icinga performance data, which the edge's program writes (`imedge import-php --beside-hub`)
   behind the port `EdgeProgram` of the systemd adapter, since the hub's crate does not depend on
   the edge's (`migrate_php.rs`); neither runs a process itself, which the structural test holds
-  (ARC-protocol-crates-beside-the-core §9);
+  (ARC-roles-and-protocol-crates §15);
   `crates/imedge-contract-tests/switch-hub.py` follows the README's runbook *Switching the hub*
   against the PHP hub of `php-mesh.py`, with commands of its own in place of systemd; the README's
   *What the Dev Container proves* says what it covers, and that no test applies `systemd-tmpfiles`
@@ -1758,9 +1758,9 @@ golden path and the test pattern an agent copies from are named here.
   Where `[rest]` names a `certificate` and a `key`, the interface speaks HTTPS on rustls with
   `ring` through `tokio-rustls`, each handshake in a task of its own within ten seconds; without
   them it speaks plain HTTP, and the configuration refuses a `listen` address beyond the loopback
-  then ([SEC-rest-over-tls-in-hub](adr/SEC-rest-over-tls-in-hub.md)). The hub refuses a key that
-  others may access, and one its group may read unless root or the hub's user, the owner of the
-  state directory, owns it.
+  then ([SEC-rest-tls-and-tenant-tokens](adr/SEC-rest-tls-and-tenant-tokens.md)). The hub refuses a
+  key that others may access, and one its group may read unless root or the hub's user, the owner of
+  the state directory, owns it.
   Where
   `[hub-link]` names a `listen` address, `hub_link.rs` binds it before the hub reports ready and
   serves `imedge-adapter-node-link` on a runtime of its own, presenting the hub's own node
@@ -1878,9 +1878,9 @@ golden path and the test pattern an agent copies from are named here.
   `imedge-node` or `imedge-hub` depends on the other, or on an adapter only the other role wires:
   for the hub, the collectors, the state store, the PHP-hub adapter, and the hub-link adapter of
   the edge, and for the edge, the SQLite, admin, and node-link adapters of the hub
-  ([ARC-roles-by-composition](adr/ARC-roles-by-composition.md)). Every step runs with `PROTOC` set
-  to a file that does not exist, so that no build calls `protoc`
-  ([OPS-hub-link-crates-chosen §2](adr/OPS-hub-link-crates-chosen.md)). Every test runs once in
+  ([ARC-roles-and-protocol-crates](adr/ARC-roles-and-protocol-crates.md)). Every step runs with
+  `PROTOC` set to a file that does not exist, so that no build calls `protoc`
+  ([OPS-one-crate-per-port §13](adr/OPS-one-crate-per-port.md)). Every test runs once in
   the step *Tests*. The step *Tests of each role* then builds each composition crate alone, with
   the features of its own build: `imedge-node` with its defaults, without any feature, linted too,
   so that the feature `php-hub` stays one the node can leave out, and with the feature `bench`, and
@@ -1924,7 +1924,7 @@ golden path and the test pattern an agent copies from are named here.
   dependency whose dev-dependencies the consumer's workspace does not resolve, so `proto-tcp`
   (dev-dependency `socket2`) is only built. Without the patch entry
   `proto-snmp` does not build, which the script reports as expected
-  ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md), G-13).
+  ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md), G-13).
   It runs on instruction, as a check that needs a crate no build of the workspace fetches
   ([OPS-outside-consumer-check-on-instruction](adr/OPS-outside-consumer-check-on-instruction.md));
   its self-test runs in `scripts/check-all.sh`.
@@ -2176,7 +2176,7 @@ alone.
 ## Traps sent to Icinga
 
 The hub reads the trap stream of each edge node that follows it (ticket 13 of the hub,
-[API-hub-link-drops-deleted-nodes §7](adr/API-hub-link-drops-deleted-nodes.md)) and, where
+[API-hub-link-protocol §8](adr/API-hub-link-protocol.md)) and, where
 `[icinga.api]` is set, sends each trap to Icinga 2 as the result of a passive service, by the
 maintainer's decision 37 of 2026-12-04:
 
@@ -2430,7 +2430,7 @@ None is a failed case, and each needs the maintainer's acceptance:
 
 systemd starts `/usr/bin/imedge run --config /etc/imedge/node.toml` as the user `imedge`. The
 program loads the file and refuses a role the build does not carry, the roles hub and all-in-one,
-and an edge node with the settings of a hub-only PHP feature (ARC-roles-by-composition §4). It
+and an edge node with the settings of a hub-only PHP feature (ARC-roles-and-protocol-crates §9). It
 registers the signal handlers, opens the state store, starts the rrdcached of each metric store,
 which report their RRD files to the state store, those not reported yet at the start and every
 five minutes, binds the local socket of the compat RPC, starts the writer of the measurement
@@ -2454,16 +2454,16 @@ store, and `IMEDGE_SOCKET` of the unit's environment files. The settings of the 
 metric stores are kept as found, under `[features.<name>]` and `[metric-stores."<directory>"]`,
 until the ticket of each reads them. Run as root, `import-php` refuses a directory of the PHP
 node that every user may write to without the sticky bit, and so does the import step of
-`migrate-php` (SEC-root-refuses-world-writable-directories). Both refuse one that a user other
-than root and the service user owns (SEC-root-refuses-third-user-directories). `import-php` has
+`migrate-php` (SEC-root-commands-walk-and-give). Both refuse one that a user other
+than root and the service user owns (SEC-root-commands-walk-and-give). `import-php` has
 no service user and gives nothing: its walk, `Walker::reading_from`, trusts the owner of `--home`
 from the home down, which `import_php::home_of` reads with the home's inode from its descriptor,
 and only root outside it. Both commands write a new file of mode
 0640 owned by the group `imedge`, which the service runs as. `output.rs` writes it, as for `init`,
 through the walk of `no_follow` (`write_new_named`), and the import reads the files of
 `--env-file` so too: no link is followed, and run as root each directory on the way must pass
-both rules, with the user each command trusts (SEC-root-walks-named-paths). `migrate-php` checks
-`--output` so before it writes anything (`check_new_named`).
+both rules, with the user each command trusts (SEC-root-commands-walk-and-give). `migrate-php`
+checks `--output` so before it writes anything (`check_new_named`).
 
 `imedge migrate-php` switches a stopped PHP edge node to this node
 ([OPS-edges-switch-one-by-one](adr/OPS-edges-switch-one-by-one.md)): the import above, plus
@@ -2501,19 +2501,19 @@ migration runs as root (`RunAs` of the RRD adapter, std's `CommandExt::uid` and 
 directories the migration's walk made for it and gave to that user first (`ready_store`), so
 its journal and RRD files are the service user's. The migration gives the service user only what
 its walk made, through the walk module `no_follow` and the descriptor it opened
-(SEC-root-gives-what-it-made): the key, the certificate, the CA certificate, the state store, a
+(SEC-root-commands-walk-and-give): the key, the certificate, the CA certificate, the state store, a
 dump reader's private directory and its copy (`NodeFiles::private_dir`), and each store's
 inventory, which the RRD adapter writes through the store's descriptor
 (`composition::open_metric_stores_through`, `RrdMetricStores::open_through`). Run as root, it
 refuses a directory of its walk that every user may write to without the sticky bit, a store,
 rrdcached's directories, and the directories of the PHP node's files it reads among them
-(SEC-root-refuses-world-writable-directories), and each of them that a user other than root and
-the user of `--owner` owns (SEC-root-refuses-third-user-directories). rrdcached's socket and a
+(SEC-root-commands-walk-and-give), and each of them that a user other than root and
+the user of `--owner` owns (SEC-root-commands-walk-and-give). rrdcached's socket and a
 dump's Redis socket are still opened by path. After each connect to the socket of
 rrdcached or of a dump's Redis server, the adapter that started it sends nothing until the peer of
 the socket (`SO_PEERCRED`) shows the process it started; a socket the service user put there is
 refused before the first command, and a dump reader sends it no `SHUTDOWN`
-(SEC-root-checks-helper-peers).
+(SEC-helper-sockets-guarded).
 Both run in the process that util-linux `setsid` was started in, rrdcached with `-g`; the Dev
 Container's `redis-server`, `bench/redis-server-shim`, `exec`s the real server for this. Text
 of the service user's choosing that reaches root's terminal, such as a refused file name, a

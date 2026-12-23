@@ -366,13 +366,13 @@ fn migrate_as_root(
 
 // The review of 2026-11-29: the runbook had root run chown -R on files in directories of the
 // service user, which could swap a directory for a link and so get a directory of root's. The
-// migration gives what its walk made to the service user itself (SEC-root-gives-what-it-made
+// migration gives what its walk made to the service user itself (SEC-root-commands-walk-and-give
 // §7): the key, the certificate, and the CA certificate, and their directory, the state store,
 // and each store's inventory, and the directories of rrdcached it made. The test runs the
 // migration by the library, the test's user standing for root, which it passes as root's uid,
 // and for the service user, with a group of the test's user other than its own, since only root
 // can give a file to another user; rrdcached and the Redis server run as the test's user.
-// Verifies: OPS-edges-switch-one-by-one, SEC-root-gives-what-it-made
+// Verifies: OPS-edges-switch-one-by-one, SEC-root-commands-walk-and-give
 #[test]
 fn the_migration_gives_what_it_wrote_to_the_service_user() {
     if !available() {
@@ -423,13 +423,13 @@ fn refused_before_any_write(node: &PhpNode, last: StreamPosition, open: &Path) {
     assert!(!Layout::of_store(&node.store).journal().exists());
 }
 
-// SEC-root-refuses-world-writable-directories §2, and the maintainer's decisions D33 of
+// SEC-root-commands-walk-and-give §10, and the maintainer's decisions D33 of
 // 2026-12-13 and review round 2: run as root, the migration reads the PHP node's files through
 // no directory every user may write to without the sticky bit. A local user swapped the CA in
 // the directory of trusted CAs, of mode 0777, which the migration lists and reads; the key's
 // directory of mode 0777 is one it reads from alone. Each is refused, naming the directory and
 // the chmod, before the migration writes anything.
-// Verifies: SEC-root-refuses-world-writable-directories
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_swapped_ca_in_a_directory_every_user_may_write_to_is_refused_before_the_migration_writes() {
     if !available() {
@@ -451,12 +451,12 @@ fn a_swapped_ca_in_a_directory_every_user_may_write_to_is_refused_before_the_mig
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
-// SEC-root-refuses-world-writable-directories §2, and the maintainer's decision D36 of
+// SEC-root-commands-walk-and-give §10, and the maintainer's decision D36 of
 // 2026-12-13: run as root, the migration's import step reads the PHP node's configuration
 // through no directory every user may write to without the sticky bit either. Here the
 // directory of the features' settings has the mode 0777; it is refused before the migration
 // writes anything.
-// Verifies: SEC-root-refuses-world-writable-directories
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_feature_directory_every_user_may_write_to_is_refused_before_the_migration_writes() {
     if !available() {
@@ -471,13 +471,13 @@ fn a_feature_directory_every_user_may_write_to_is_refused_before_the_migration_w
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
-// SEC-root-refuses-third-user-directories §2, §4, and the backlog entry
+// SEC-root-commands-walk-and-give §10, §11, and the backlog entry
 // root-walks-through-directories-of-a-third-user: run as root, the migration reads the PHP node's
 // files through no directory of a user other than root and the user of `--owner`. Uids other than
 // the test's own stand for root and the service user, so that the test's user owns the PHP node's
 // directories as a third user. The migration refuses the first of them, naming it and its owner,
 // before it writes anything.
-// Verifies: SEC-root-refuses-third-user-directories
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_php_node_below_a_directory_of_a_third_user_is_refused_before_the_migration_writes() {
     if !available() {
@@ -529,11 +529,11 @@ fn a_php_node_below_a_directory_of_a_third_user_is_refused_before_the_migration_
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
-// SEC-root-gives-what-it-made §2: run by another user than root, the migration gives nothing,
+// SEC-root-commands-walk-and-give §6: run by another user than root, the migration gives nothing,
 // but it checks the access of the user of `--owner` all the same, and refuses a metric store
 // that user cannot write to before it writes anything, naming the store. Here the store is the
 // test user's, of mode 0755, and `--owner` another uid of its group.
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_migration_by_another_user_refuses_a_store_the_owner_cannot_write_to_before_any_write() {
     if !available() {
@@ -566,10 +566,10 @@ fn a_migration_by_another_user_refuses_a_store_the_owner_cannot_write_to_before_
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
-// SEC-root-walks-named-paths §3, §4: the migration checks `--output` before it writes anything.
-// A link in the file's place, here one that leads nowhere yet, is refused as a file that exists,
-// and the migration writes nothing, neither its files nor where the link leads.
-// Verifies: SEC-root-walks-named-paths
+// SEC-root-commands-walk-and-give §17, §18: the migration checks `--output` before it writes
+// anything. A link in the file's place, here one that leads nowhere yet, is refused as a file that
+// exists, and the migration writes nothing, neither its files nor where the link leads.
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_link_in_place_of_the_output_is_refused_before_the_migration_writes() {
     if !available() {
@@ -603,10 +603,10 @@ fn a_link_in_place_of_the_output_is_refused_before_the_migration_writes() {
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
-// SEC-root-gives-what-it-made §5, §7: a link the service user puts in place of a metric store,
+// SEC-root-commands-walk-and-give §7, §15: a link the service user puts in place of a metric store,
 // to a store elsewhere, is refused before anything is written, and nothing is written where it
 // leads.
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_link_in_place_of_a_metric_store_is_refused_before_anything_is_written() {
     if !available() {
@@ -1056,10 +1056,10 @@ fn a_connection_without_its_hub_is_refused_and_nothing_is_written() {
     std::fs::remove_dir_all(&node.dir).unwrap();
 }
 
-// The hub is a program of its own (ARC-roles-by-composition §5): until the switch of the hub
+// The hub is a program of its own (ARC-roles-and-protocol-crates §10): until the switch of the hub
 // imports a PHP node's hub, the migration refuses a PHP node with a hub-only feature, enabled or
 // only configured, and the roles hub and all-in-one, naming imedge-hub, and writes nothing.
-// Verifies: ARC-roles-by-composition, OPS-edges-switch-one-by-one
+// Verifies: ARC-roles-and-protocol-crates, OPS-edges-switch-one-by-one
 #[test]
 fn a_php_node_with_the_duties_of_a_hub_is_refused_naming_imedge_hub_and_nothing_is_written() {
     if !available() {

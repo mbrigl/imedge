@@ -423,7 +423,7 @@ behind one address, such as a NAT, that enroll at once see the third connection 
 then says that it is safe to run it again with the same token, and a later run succeeds.
 
 A linked node renews its certificate of the hub's CA itself, over its hub link
-([API-node-renews-over-hub-link](docs/adr/API-node-renews-over-hub-link.md)): once two thirds of its
+([API-hub-link-protocol](docs/adr/API-hub-link-protocol.md)): once two thirds of its
 validity have passed, it makes a new key, and the hub issues the certificate with the node's UUID
 and the roles of its current one. The new key waits as `<key>.pending` until the node keeps a
 certificate of it. The node writes the key and the certificate where `[hub-link]` names them, so the
@@ -449,7 +449,7 @@ linked logs that it must enroll again. For either, issue a new token that names 
 
 An edge node in shadow operation links to the PHP hub over `[mesh.peers]` and to the Rust hub
 over `[hub-link]`, and follows one of them
-([API-hub-link-drops-deleted-nodes §12](docs/adr/API-hub-link-drops-deleted-nodes.md)): it takes the
+([API-hub-link-protocol §17](docs/adr/API-hub-link-protocol.md)): it takes the
 targets and credentials of that hub alone, and refuses the other hub's calls that change a metric
 store or send a credential. Both hubs read its change stream, each from its own position. Without
 `followed-hub` in `[node]`, the node follows the PHP hub while `[mesh.peers]` names one. The switch
@@ -489,7 +489,7 @@ run writes the file and has the node take it once more, so that both agree. A no
 program from before these commands does not know them; restart it with the new program first.
 
 Once the Rust hub serves every node, the operator accepts it
-([API-hub-link-drops-deleted-nodes §13](docs/adr/API-hub-link-drops-deleted-nodes.md)):
+([API-hub-link-protocol §18](docs/adr/API-hub-link-protocol.md)):
 
 ```console
 $ imedge hub accept
@@ -587,7 +587,7 @@ Web 2 writes the configuration into its database alone. The Rust hub in shadow o
   ([API-mysql-hub-serves-local-socket §4, §7](docs/adr/API-mysql-hub-serves-local-socket.md));
 - names no `[icinga.api]`, so it writes nothing to Icinga, and asks for no trap stream, which an
   edge node offers only to the hub it follows
-  ([API-hub-link-drops-deleted-nodes §7](docs/adr/API-hub-link-drops-deleted-nodes.md));
+  ([API-hub-link-protocol §8](docs/adr/API-hub-link-protocol.md));
 - in SQLite mode, reads with `[icinga] spool_directory` a copy of the performance data spool,
   never the PHP hub's, and writes its own RRD files below `/var/lib/imedge-hub`. A hub in MySQL
   mode has no Icinga ingest
@@ -724,7 +724,7 @@ PHP hub of `php-mesh.py`, for MySQL mode.
 The switch makes the Rust hub the production hub in one maintenance window, and a rollback takes
 the PHP hub back until the operator accepts the Rust hub. The command `imedge-hub switch` runs on
 the hub host and reaches no edge host
-([API-hub-link-drops-deleted-nodes §12](docs/adr/API-hub-link-drops-deleted-nodes.md)); the runbook
+([API-hub-link-protocol §17](docs/adr/API-hub-link-protocol.md)); the runbook
 runs `imedge hub follow` on each edge host.
 
 **Before.** Every edge node runs Rust, holds a certificate of the hub's CA, and is linked to the
@@ -819,7 +819,7 @@ disabled; `imedge-hub certificates` lists the certificates still to reissue.
 **The bound until the acceptance.** Until the acceptance, each edge node keeps its peer link to
 the PHP hub, the transition mode for the PHP hub's certificate, and every entry of its change
 stream above the PHP hub's position, past 72 hours
-([API-hub-link-drops-deleted-nodes §7, §13](docs/adr/API-hub-link-drops-deleted-nodes.md)). Accept
+([API-hub-link-protocol §8, §18](docs/adr/API-hub-link-protocol.md)). Accept
 within 7 days of the switch. A node keeps at most 500,000 entries of its stream; a node that writes
 more than about 70,000 entries a day reaches that sooner and trims entries the PHP hub would need,
 so accept before `500,000 / entries per day` days have passed for it. Its health report does not
@@ -864,7 +864,7 @@ REST since the switch is lost**, since the PHP hub's database never received it.
 
 **A PHP node of the role all-in-one**, the PHP hub where it polls as well, splits into the hub
 and an edge node beside it on the same host
-([ARC-roles-by-composition §3](docs/adr/ARC-roles-by-composition.md)), in this order:
+([ARC-roles-and-protocol-crates §8](docs/adr/ARC-roles-and-protocol-crates.md)), in this order:
 
 1. Before the switch, with the PHP node running, after `packaging/install.sh --hub`, which
    installs the hub alone there, without the edge's program and `/etc/imedge`: the edge's program

@@ -170,8 +170,8 @@ impl Simulator {
     /// Starts snmpsim on one endpoint, or None with a notice when it is not installed outside CI;
     /// the Dev Container installs it (.devcontainer/devcontainer.json), and so does the checks job
     /// of CI (.github/workflows/checks.yml). In CI it panics without snmpsim, since the test of
-    /// the patch of OPS-async-snmp-patched-locally and the simulator cases of G-2 would then pass
-    /// without querying anything.
+    /// the patch of OPS-async-snmp-vendored-and-patched and the simulator cases of G-2 would then
+    /// pass without querying anything.
     ///
     /// It panics when the pysnmp of snmpsim cannot decrypt, since G-2 is then not shown for any
     /// privacy protocol, unless `IMEDGE_SNMP_SIMULATOR_WITHOUT_PRIVACY=1` asks to leave those

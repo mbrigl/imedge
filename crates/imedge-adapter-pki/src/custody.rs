@@ -321,7 +321,7 @@ impl HubCa {
     }
 
     /// Writes `certificate` as the latest certificate of `node`, and the latest one it replaces,
-    /// where it is another, as the previous one (API-node-renews-over-hub-link §3). It holds an
+    /// where it is another, as the previous one (API-hub-link-protocol §14). It holds an
     /// exclusive lock of the directory of the record from the read to the last write, so that
     /// the writers of the hub, its enrollment, its renewals, its own certificate, and the verb
     /// `ca-sign` of its admin socket, record one after the other, and a reader that holds the
@@ -966,7 +966,7 @@ mod tests {
     // lock of the record's directory, which another writer of the hub, such as the verb
     // `ca-sign` of the admin socket, holds while it records; and it reads the standing of a
     // certificate only under the shared lock, so that it reads one record.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol
     #[test]
     fn a_record_waits_for_the_lock_of_another_writer() {
         let der = |pem: &str| certificates(pem.as_bytes(), "").unwrap()[0].to_vec();
@@ -1025,7 +1025,7 @@ mod tests {
     // The CA records the latest certificate of each node it issues, tells whether a certificate
     // is the one it recorded last for a node, and the overview's reader finds the certificates
     // without UUID or roles among those of a directory.
-    // Verifies: SEC-hub-ca-one-online-key, API-node-renews-over-hub-link
+    // Verifies: SEC-hub-ca-one-online-key, API-hub-link-protocol
     #[test]
     fn issued_certificates_are_recorded_and_unidentified_ones_found() {
         let state = state("issued");

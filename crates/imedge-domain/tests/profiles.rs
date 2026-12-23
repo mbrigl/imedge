@@ -1,5 +1,5 @@
 //! Device profiles are data under `profiles/`, checked when the workspace builds like the
-//! scenario definitions (ARC-protocol-neutral-scenarios §5): a profile matches a target by the
+//! scenario definitions (ARC-scenarios-neutral-in-domain §5): a profile matches a target by the
 //! longest prefix of its sysObjectID, then by a pattern on its sysDescr, then by its priority, and
 //! picks the scenarios that run on it, a vendor variant by its probe.
 //!
@@ -35,7 +35,7 @@ fn classify(oid: &str, descr: &str) -> String {
         .clone()
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn each_target_gets_its_most_specific_profile_and_one_without_a_match_the_generic() {
     // A Nexus matches both ciscoProducts' enterprise prefix of cisco-ios and the longer
@@ -83,7 +83,7 @@ fn each_target_gets_its_most_specific_profile_and_one_without_a_match_the_generi
 /// image keeps cisco-ios, and an IOS-XE device whose image name no pattern knows lands on
 /// cisco-ios, which offers every scenario of cisco-ios-xe (ticket 34). The sysDescr of the
 /// ASR 1001-X is that of Datadog's public walk; the IOS one is made up.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn an_ios_xe_17_router_that_does_not_name_ios_xe_runs_the_ios_xe_scenarios() {
     assert_eq!(
@@ -128,7 +128,7 @@ fn an_ios_xe_17_router_that_does_not_name_ios_xe_runs_the_ios_xe_scenarios() {
     }
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_probe_picks_the_variant_whose_table_the_target_answers() {
     let profile = Profiles::embedded().get("cisco-ios").unwrap();
@@ -193,7 +193,7 @@ fn a_probe_picks_the_variant_whose_table_the_target_answers() {
     assert!(profile.select(&[]).contains(&"system-info".to_owned()));
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn every_profile_names_defined_scenarios_and_the_checks_a_guess_needs() {
     let profiles = Profiles::embedded().all();
@@ -244,7 +244,7 @@ fn a_profile_that_rests_on_a_guess_without_a_device_check_is_refused() {
 
 /// Each device check of each profile has a provisional answer from a public source, or one that
 /// says no public source answers it, until a walk of a real device confirms or corrects it.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn every_device_check_has_a_provisional_answer_with_its_source() {
     for profile in Profiles::embedded().all() {
@@ -349,7 +349,7 @@ fn recognised() {
     println!("profile={}", classify(oid, descr));
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_family_added_as_a_profile_file_is_recognised() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("added-profile");
@@ -366,7 +366,7 @@ fn a_family_added_as_a_profile_file_is_recognised() {
     assert!(output.contains("profile=acme-switch"), "{output}");
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_profile_with_an_error_fails_the_build_naming_the_profile() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("broken-profile");
@@ -446,7 +446,7 @@ const VARIANTS_OF_THE_WALKS: &[(&str, &str)] = &[
     ("cisco-nx-os", "cisco-enhanced-mempool"),
 ];
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_test_walk_of_each_profile_is_classified_to_it_and_feeds_every_scenario_it_selects() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/profiles");
@@ -568,7 +568,7 @@ const DATADOG: &[(&str, &str, &[&str])] = &[
     ),
 ];
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_walks_of_datadog_are_classified_and_feed_the_scenarios_of_their_vendor_mibs() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/profiles/datadog");
@@ -590,7 +590,7 @@ fn the_walks_of_datadog_are_classified_and_feed_the_scenarios_of_their_vendor_mi
     }
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_bgp_rows_of_datadog_have_the_index_of_their_mib_but_no_address_that_decodes() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/profiles/datadog");
@@ -672,7 +672,7 @@ fn replay(name: &str, walk: &RecordedWalk) -> Vec<String> {
 /// A neighbour of LLDP that the agent learnt again stands under a new time mark; the record is
 /// keyed by the local port and the remote index alone, so the rows of one port and index give one
 /// record, the last row's (the maintainer's decision of 2026-11-24).
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_neighbour_of_lldp_under_two_time_marks_gives_one_record() {
     let walk = RecordedWalk::parse(
@@ -691,7 +691,7 @@ fn a_neighbour_of_lldp_under_two_time_marks_gives_one_record() {
 /// out as the MIB states it, the intervals of BFD in microseconds, the sizes of memory in bytes,
 /// counters as counters, and enumerations as their words in a record and their numbers in a
 /// measurement.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_synthetic_walks_of_bfd_and_the_cisco_memory_pool_yield_their_values_as_the_mib_states() {
     let bfd = walk_at("mibs/bfd-std-mib.snmprec");
@@ -736,7 +736,7 @@ fn the_synthetic_walks_of_bfd_and_the_cisco_memory_pool_yield_their_values_as_th
 /// written from that MIB under `tests/profiles/mibs/` with documentation addresses: the profile
 /// picks the vendor's scenario, which yields the sessions as the draft states them, and a router
 /// that serves BFD-STD-MIB keeps bfd-sessions (ticket 34).
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_router_that_serves_only_its_vendors_bfd_mib_reports_its_sessions() {
     let cisco = walk_at("mibs/cisco-ietf-bfd-mib.snmprec");
@@ -790,7 +790,7 @@ fn a_router_that_serves_only_its_vendors_bfd_mib_reports_its_sessions() {
 /// do not run, and the components of jnxOperatingTable, in a walk written from Juniper's Chassis
 /// MIB, report their state, temperature, and load (ticket 34). The profile's own test walk answers
 /// both.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_junos_device_without_entity_mib_reports_the_components_of_its_chassis() {
     let chassis = walk_at("mibs/juniper-chassis-mib.snmprec");
@@ -837,7 +837,7 @@ fn selected_on(profile: &str, walk: &RecordedWalk) -> Vec<String> {
 /// each the variant whose table it answers, and the enhanced table yields its pools by the
 /// physical entity and the pool, the index of CISCO-ENHANCED-MEMPOOL-MIB. Ticket 12 pins the
 /// variant once chosen, as for every list of variants.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn each_cisco_target_gets_the_memory_pool_table_it_answers() {
     let memory = |selected: &[String]| -> Vec<String> {
@@ -872,7 +872,7 @@ fn each_cisco_target_gets_the_memory_pool_table_it_answers() {
 
 /// The profile generic stays the nine scenarios the scheduler of the PHP node runs, without a
 /// variant, so the shadow comparison of ticket 21 polls what the PHP node polls.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_profile_generic_selects_the_nine_scenarios_of_the_php_node_alone() {
     let generic = Profiles::embedded().get("generic").unwrap();
@@ -926,7 +926,7 @@ fn instances(name: &str, walk: &RecordedWalk) -> Vec<String> {
 /// address and address-less index, laTable by laIndex. A record of LLDP is keyed by the local port
 /// and the remote index alone, without the time mark (the maintainer's decision of 2026-11-24);
 /// one of OSPF by the routing instance besides the index, default in the default context.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_walks_of_datadog_yield_the_rows_of_the_standard_mibs_by_the_index_of_their_mib() {
     for (file, scenario, expected) in DATADOG_STANDARD {
@@ -1032,7 +1032,7 @@ const DATADOG_STANDARD: &[(&str, &str, &[&str])] = &[
 /// but indexes its four rows of cempMemPoolTable by one sub-identifier where the MIB has two,
 /// entPhysicalIndex and cempMemPoolIndex: no row decodes, and the scenario yields nothing rather
 /// than a pool of a wrong entity. Which index a real Nexus serves is a device check of the profile.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_mempool_rows_of_datadogs_nexus_have_one_index_part_where_the_mib_has_two() {
     let walk = walk_at("datadog/cisco-nexus.snmprec");
@@ -1057,7 +1057,7 @@ fn the_mempool_rows_of_datadogs_nexus_have_one_index_part_where_the_mib_has_two(
 
 // Ticket 12, the maintainer's decision of 2026-11-22: the variant chosen for a target is pinned,
 // so a later plan keeps it even where the probe now answers otherwise.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_pinned_variant_is_kept_whatever_the_probe_answers_now() {
     let profile = Profiles::embedded().get("cisco-ios").unwrap();
@@ -1080,7 +1080,7 @@ fn a_pinned_variant_is_kept_whatever_the_probe_answers_now() {
 // Ticket 12, criterion 11: a Junos target learns the names of its routing instances from
 // mplsL3VpnVrfTable, a FortiGate the names of its VDOMs from fgVdTable, and each name becomes an
 // SNMP context of the target with the VRF of that name.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn junos_and_fortigate_name_their_instances_and_vdoms_as_contexts() {
     use imedge_domain::SnmpContext;

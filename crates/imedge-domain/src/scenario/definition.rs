@@ -1,4 +1,4 @@
-//! Scenario definitions as data (ARC-protocol-neutral-scenarios §5): the TOML files under
+//! Scenario definitions as data (ARC-scenarios-neutral-in-domain §5): the TOML files under
 //! `scenarios/` of the repository, read and checked here. The build script of the crate includes
 //! this file to refuse a definition with an error before anything compiles; the crate includes it
 //! to read the same definitions at run time. So it uses no other module of the crate

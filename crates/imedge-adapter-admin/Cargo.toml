@@ -11,7 +11,7 @@ publish.workspace = true
 imedge-app.workspace = true
 # The text of an enrollment token, which the node reads (SEC-tokens-name-node-until-switch §3).
 imedge-link.workspace = true
-# The random bytes of a new API token and its hash (SEC-rest-tokens-per-tenant §3), RustCrypto.
+# The random bytes of a new API token and its hash (SEC-rest-tls-and-tenant-tokens §9), RustCrypto.
 getrandom = { version = "0.4", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 # The comparison in constant time of the digest of an enrollment token's secret

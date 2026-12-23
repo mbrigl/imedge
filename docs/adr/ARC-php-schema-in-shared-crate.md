@@ -4,46 +4,52 @@
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the crates `imedge-adapter-php-hub`, `imedge-php-schema`, and `imedge-adapter-php-mysql`, scenario destinations, inventory records in the domain and the state store, the peer link of an edge node in step 1, and the hub's local socket in MySQL mode
-- **Supersedes:** [ARC-php-hub-rows-in-adapter](ARC-php-hub-rows-in-adapter.md)
 
 ## Context
 
-[ARC-php-hub-rows-in-adapter](ARC-php-hub-rows-in-adapter.md) puts everything an edge node does
-only for the PHP hub into `imedge-adapter-php-hub`. Its clause 6 lets no other crate name a table
-or a column of the PHP hub's schema, a method only the hub calls, or a routing message or a peer
-type of the PHP mesh. Its clause 2 puts the translation of inventory records into the PHP hub's
-rows into that adapter. The architecture test `no_crate_but_the_php_hub_adapter_names_the_php_hub`
-in `crates/imedge-node/tests/architecture.rs` enforces clause 6 for tables, methods, routing
-messages, and peer types. It does not find columns.
+In step 1 a Rust edge node talks to the unchanged PHP hub
+([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). The hub expects the node
+to do a number of things:
 
-Step 2 breaks that boundary in three places:
+- speak its wire format: netstring framing, JSON-RPC forms, routing messages, and peer types;
+- trust its RSA CA and accept PHP certificates in a transition mode
+  ([SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md));
+- answer its calls: `node.getName`, `node.getAvailableMethods`, `snmp.setCredentials`, and
+  `snmp.setKnownTargets` with credentials in plain text, under the peer role;
+- serve `node.streamDbChanges` with positions in the form of Redis stream IDs. The hub writes each
+  entry into its MySQL database without translating it, so every entry names a table, a key,
+  column values, and a checksum.
 
-- In MySQL mode the hub reads and writes the tables and columns of the `inventory-feature` schema
-  ([DAT-hub-optionally-on-php-mysql §3](DAT-hub-optionally-on-php-mysql.md)). Its MySQL adapter
-  must name them.
-- In MySQL mode the hub writes the change streams of its edge nodes as the PHP hub does (G-4). It
-  needs the same translation, value conversions, and checksums that the edge's adapter holds.
-- In MySQL mode the hub's local socket serves Icinga Web 2. Icinga Web 2 shows a node's change
-  stream through `node.getDbStream`, in the PHP hub's tables
-  (`docs/plan/hub/19-icinga-web-2-through-the-hub.md`).
+In step 1 an edge node's only peer link is the one to the hub. Calls that Icinga Web 2 forwards to
+remote nodes run over that link too. Everything an edge node does only for the PHP hub stands in
+one adapter, `imedge-adapter-php-hub`, so that the edge can drop it once its hub has switched.
+
+The Rust hub of step 2 needs part of the same knowledge in MySQL mode:
+
+- It reads and writes the tables and columns of the `inventory-feature` schema
+  ([DAT-mysql-mode-ends-with-rest §3](DAT-mysql-mode-ends-with-rest.md)). Its MySQL adapter
+  names them.
+- It writes the change streams of its edge nodes as the PHP hub does (G-4). It needs the same
+  translation, value conversions, and checksums as the edge.
+- Its local socket serves Icinga Web 2. Icinga Web 2 shows a node's change stream through
+  `node.getDbStream`, in the PHP hub's tables.
 
 The hub must not depend on `imedge-adapter-php-hub`.
-[ARC-hexagonal-ports-adapters §6](ARC-hexagonal-ports-adapters.md) forbids an adapter to depend on
-another, and [API-hub-node-protocol §13](API-hub-node-protocol.md) forbids the Rust hub to wire
-it. [ARC-roles-by-composition §5](ARC-roles-by-composition.md) forbids a composition crate to
-depend on an adapter only the other role wires. API-hub-node-protocol leaves the source of the
-hub's translation to this decision.
+[ARC-roles-and-protocol-crates §5](ARC-roles-and-protocol-crates.md) forbids an
+adapter to depend on another, and [API-hub-link-protocol §18](API-hub-link-protocol.md) forbids
+the Rust hub to wire it. [ARC-roles-and-protocol-crates §10](ARC-roles-and-protocol-crates.md)
+forbids a composition crate to depend on an adapter only the other role wires.
 
-The edge already joins its adapters in the composition crate.
-`crates/imedge-node/src/stream_view.rs` hands the compat adapter a view of the change stream. The
-view is built on the `Translation` of the PHP-hub adapter. The translation is data,
-`translation.toml`, and code in `lib.rs` and `rows.rs` of the adapter. It performs no I/O.
+A composition crate may join two adapters. `crates/imedge-node/src/stream_view.rs` hands the
+compat adapter a view of the change stream, built on the translation of `imedge-php-schema`. The
+translation is data, `translation.toml`, and code in `lib.rs`, `rows.rs`, and `stored.rs` of that
+crate. It performs no I/O.
 
 The edge's PHP-hub adapter leaves an edge node once its hub has switched. The MySQL mode stays on
 the hub until the Icinga Web 2 module uses REST. So the translation outlives the edge's adapter.
 
 The default build of the hub must carry no code of the PHP schema
-([DAT-hub-optionally-on-php-mysql §1](DAT-hub-optionally-on-php-mysql.md)). Code that rests on the
+([DAT-mysql-mode-ends-with-rest §1](DAT-mysql-mode-ends-with-rest.md)). Code that rests on the
 upstream schema names `inventory-feature` as its source, as
 [`docs/CONVENTIONS.md`](../CONVENTIONS.md) says.
 
@@ -116,7 +122,7 @@ PHP mesh in the edge's adapter.
 - whether the hub serves the local socket outside MySQL mode, which
   [API-mysql-hub-serves-local-socket](API-mysql-hub-serves-local-socket.md) decides;
 - the tools for shadow operation and rollback, which do not run in a node;
-- the hub link, which [API-hub-node-protocol](API-hub-node-protocol.md) decides.
+- the hub link, which [API-hub-link-protocol](API-hub-link-protocol.md) decides.
 
 ## Latitude
 
@@ -124,22 +130,33 @@ None.
 
 ## Alternatives considered
 
-- **Narrow clause 6 of ARC-php-hub-rows-in-adapter in a second ADR, and leave the rest.** An
-  accepted ADR changes only by supersession. A second ADR beside it would leave clause 2 in force,
-  which puts the translation in the edge's adapter, and the hub could not use it.
+- **Everything a node does for the PHP hub in one adapter, the translation included.**
+  An earlier decision chose this for step 1: `imedge-adapter-php-hub` held the translation, and
+  no other crate named a table or a column of the PHP hub's schema. The hub in MySQL mode
+  needs the same translation and must not depend on the edge's adapter, so it did not stand.
+  Narrowing only its boundary in a second ADR beside it would have left the translation in the
+  edge's adapter.
+- **Spread the PHP specifics over the domain, the scenarios, the state store, and the mesh and PKI
+  adapters, as a straight port would.** That is the smallest translation from PHP. The switch of
+  the hub would then have to unpick it from every layer.
+- **Keep the PHP wire format and the PHP CA in the mesh and PKI adapters as switchable modes.** In
+  step 1 the only peer is the PHP hub. Splitting its link over three crates would hide which part
+  the switch of the hub drops.
+- **Translate inside the compat RPC adapter.** That adapter stays for Icinga Web 2. Mixing in what
+  serves only the PHP hub would hide the part the switch of the hub drops.
 - **The hub's MySQL adapter keeps a translation of its own.** Each crate stays alone. Two
   translations of the same schema drift apart, and G-4 compares exactly what they write.
-- **The hub's MySQL adapter depends on `imedge-adapter-php-hub`.** It reuses the translation as it
-  stands. It breaks ARC-hexagonal-ports-adapters §6 and API-hub-node-protocol §13, and brings the
-  PHP mesh and its CA into the hub.
+- **The hub's MySQL adapter depends on `imedge-adapter-php-hub`.** It reuses the edge's code as it
+  stands. It breaks ARC-roles-and-protocol-crates §5 and API-hub-link-protocol §18, and
+  brings the PHP mesh and its CA into the hub.
 - **The translation moves into `imedge-wire`.** `imedge-wire` already holds shared PHP forms. Every
   edge build would carry the schema, a build without `php-hub` included. The compat adapter
   depends on `imedge-wire`, and the default hub would carry the schema against
-  DAT-hub-optionally-on-php-mysql §1.
+  DAT-mysql-mode-ends-with-rest §1.
 - **The translation moves into the domain or the application crate.** Both are free of the PHP
-  hub's names today, and the default hub would then carry them.
+  hub's names, and the default hub would then carry them.
 - **One adapter for both sides, the PHP-hub adapter grown to serve the hub's MySQL mode.** It
-  breaks ARC-roles-by-composition §5: both composition crates would wire one adapter.
+  breaks ARC-roles-and-protocol-crates §10: both composition crates would wire one adapter.
 - **The hub's local socket answers `node.getDbStream` with entries in the words of the domain.** It
   needs no translation on the hub. Icinga Web 2 reads tables and checksums of the PHP hub, so its
   view of a node's change stream would break.
@@ -148,14 +165,12 @@ None.
 
 ## Sources / Prior art
 
-- [ARC-php-hub-rows-in-adapter](ARC-php-hub-rows-in-adapter.md) and its enforcement in
-  `crates/imedge-node/tests/architecture.rs`.
-- `crates/imedge-adapter-php-hub/src/lib.rs`, `rows.rs`, and `translation.toml`: the translation
-  this ADR moves.
-- `crates/imedge-node/src/stream_view.rs`: the composition crate joining two adapters.
-- The hub plan, `docs/plan/hub/spec.md`, *ADR impact* decision 5, and its tickets 16 to 20.
-- `inventory-feature` at the analysed commit of [`reference/README.md`](../reference/README.md),
+- The PHP hub's handling of a node connection and its ingest of `node.streamDbChanges`, in
+  `inventory-feature` at the analysed commit of [`reference/README.md`](../reference/README.md),
   as `schema/php-hub/central-schema.md` describes it.
+- [Target architecture, section 10](../reference/de/zielarchitektur.md).
+- `crates/imedge-php-schema/src/`: the translation, its value conversions, and its checksums.
+- `crates/imedge-node/src/stream_view.rs`: the composition crate joining two adapters.
 - Alistair Cockburn, [Hexagonal architecture](https://alistair.cockburn.us/hexagonal-architecture/):
   an adapter per technology around ports, sharing no adapter.
 
@@ -166,44 +181,63 @@ None.
     operation. A golden file proves it for all of them.
   - The edge keeps its rule: no crate of the edge but its adapter names the PHP mesh or the hub's
     calls.
+  - A further technique such as gNMI writes the same records.
   - The default hub holds no code of the PHP schema.
   - The edge's adapter can leave an edge node while the hub keeps the translation.
 - Negative / trade-offs:
-  - One more crate, and a move of the translation and its tests out of the edge's adapter.
-  - Three crates may name the schema, where one did.
-  - The search of the architecture test still finds tables only, not columns.
-  - Every citation of ARC-php-hub-rows-in-adapter moves to this ADR when it is accepted.
+  - One more translation layer, in a crate of its own. Golden comparisons with the PHP node pass
+    through it.
+  - Three crates may name the schema.
+  - The edge's adapter is large, since it holds the whole link to the PHP hub.
+  - The search of the architecture test finds tables only, not columns.
 - Follow-ups:
-  - The convention of commits of their own for PHP-hub work, which names only the edge's adapter,
-    extends to the two new crates.
-  - Whether moving the translation counts as a split under API-hub-node-protocol §13.
+  - The convention of commits of their own for PHP-hub work extends to all three crates.
+  - Whether the move of the translation out of the edge's adapter counts as a split under
+    API-hub-link-protocol §18.
 
 ## Enforcement
 
 The architecture test in `crates/imedge-node/tests/architecture.rs` cites this ADR with
-`Verifies:`, and changes as follows:
+`Verifies:`:
 
-- The exempt list splits in two. The search for table names skips `imedge-php-schema`,
-  `imedge-adapter-php-hub`, `imedge-adapter-php-mysql`, and `imedge-contract-tests`. The search for
-  hub-only methods, routing messages, and peer types skips `imedge-adapter-php-hub` and
-  `imedge-contract-tests` alone (clause 6).
-- A test of the test asserts that a table name in `imedge-adapter-php-mysql` passes, and that a
-  hub-only method or a peer type there fails.
-- A check of the dependency graph fails when a crate outside clause 8 depends on
-  `imedge-php-schema`. It also fails when a composition crate depends on it other than optionally.
-- The same check fails when a crate but the hub's composition crate depends on
-  `imedge-adapter-php-mysql`, or when that adapter depends on `imedge-wire` (clause 7).
+- `no_crate_but_the_php_hub_adapter_names_the_php_hub` searches with an exempt list in two parts.
+  The search for table names skips `imedge-php-schema`, `imedge-adapter-php-hub`,
+  `imedge-adapter-php-mysql`, and `imedge-contract-tests`. The search for hub-only methods, routing
+  messages, and peer types skips `imedge-adapter-php-hub` and `imedge-contract-tests` alone
+  (clause 6). Its tests of the test are `a_php_hub_table_or_method_outside_the_adapter_is_found`,
+  `a_php_hub_table_of_one_word_is_found_only_as_a_table`, and
+  `a_php_hub_table_of_one_word_counts_in_a_rust_source_only_in_a_string`.
+- `the_mysql_adapter_may_name_tables_and_no_call_of_the_php_mesh` asserts that a table name in
+  `imedge-adapter-php-mysql` passes, and that a hub-only method or a peer type there fails.
+- `the_php_schema_and_the_mysql_adapter_are_used_as_the_adr_says`, with its test of the test
+  `a_use_of_the_schema_or_the_mysql_adapter_against_the_adr_is_found`, checks the dependency graph.
+  It fails when a crate outside clause 8 depends on `imedge-php-schema`, or a composition crate
+  depends on it other than optionally. It also fails when a crate but the hub's composition crate
+  depends on `imedge-adapter-php-mysql`, or when that adapter depends on `imedge-wire`
+  (clause 7).
 
 Further tests cite this ADR with `Verifies:`:
 
-- A test in `imedge-php-schema` replays the golden scenario results through the translation. It
-  compares them with the PHP node's stream entries in table, action, key, checksum, key
-  properties, and value (clause 2).
-- Two hubs, a PHP hub and the Rust hub in MySQL mode, ingest the same change streams. The
-  comparison of their rows finds no difference (clauses 2 and 7).
-- The compatibility contract suite against the hub's local socket in MySQL mode passes
-  `node.getDbStream`. It lists `node.streamDbChanges` as a deviation, with this ADR as its reason
-  (clause 9).
+- `crates/imedge-php-schema/tests/golden.rs` replays the golden scenario results through the
+  translation. It compares them with the PHP node's stream entries in table, action, key,
+  checksum, key properties, and value (clause 2). `crates/imedge-php-schema/src/` and its other
+  tests, `producers.rs`, `rrd_files.rs`, and `schema.rs`, test the translation too.
+- `crates/imedge-contract-tests/hub-rows.py` lets two hubs, a PHP hub and the Rust hub in MySQL
+  mode, ingest the same change streams. The comparison of their rows finds no difference
+  (clauses 2 and 7). `crates/imedge-adapter-php-mysql/tests/mysql.rs`,
+  `crates/imedge-adapter-php-mysql/tests/streams.rs`, `crates/imedge-hub/tests/mysql.rs`, and
+  `crates/imedge-hub/tests/mysql_streams.rs` test the MySQL adapter and its wiring (clause 7).
+- `crates/imedge-contract-tests/rust-hub.py` runs the compatibility contract suite against the
+  hub's local socket in MySQL mode. It runs the cases of `node.getDbStream`, and lists the cases
+  of `node.streamDbChanges` as deviations, each with its reason in the architecture overview
+  (clause 9). `crates/imedge-hub/tests/local_socket.rs` tests the same socket.
+- The edge's PHP-hub adapter, its link, trust, and calls (clauses 3 to 5):
+  `crates/imedge-adapter-php-hub/src/link.rs`, `crates/imedge-adapter-php-hub/src/stream.rs`,
+  `crates/imedge-adapter-php-hub/src/targets.rs`, and the tests `links.rs`, `mesh.rs`, and
+  `withheld.rs` under `crates/imedge-adapter-php-hub/tests/`; on the edge,
+  `crates/imedge-node/src/peer_links.rs` and the tests `compat_over_links.rs`, `golden_stream.rs`,
+  `peer_links.rs`, `php_hub_peer_link.rs`, `rrd_files.rs`, and `switched_rows.rs` under
+  `crates/imedge-node/tests/`; and `crates/imedge-app/src/calls.rs`.
 
 `scripts/check-build.sh` fails when `cargo tree` of `imedge-hub` without the MySQL feature lists
 `imedge-php-schema` or `imedge-adapter-php-mysql` (clause 8).

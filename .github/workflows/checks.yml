@@ -123,7 +123,7 @@ jobs:
       # of the MySQL mode of the hub start a MariaDB server of their own with mariadbd,
       # mariadb-install-db, and mariadb of the package mariadb-server, and fail in CI without them
       # (crates/imedge-adapter-php-mysql/src/testing.rs). The simulator tests of the SNMP adapter,
-      # the test of the patched async-snmp among them (OPS-async-snmp-patched-locally), and the
+      # the test of the patched async-snmp among them (OPS-async-snmp-vendored-and-patched), and the
       # tests of the hub that poll an agent start snmpsim-command-responder of snmpsim, which pipx
       # installs with the package cryptography as in the Dev Container, and fail in CI without it
       # (crates/imedge-adapter-snmp/tests/common/mod.rs,

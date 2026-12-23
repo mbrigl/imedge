@@ -7,19 +7,17 @@
 
 ## Context
 
-The edge node and the hub are done enough to run outside the Dev Container. Until now an operator
-built the release binaries in a copy of the repository and ran `packaging/install.sh` there
-([README, *Installing the node*](../../README.md#installing-the-node)). No release existed, and
-every crate shared the version `0.1.0` of the workspace.
-
-The maintainer asked on 2026-12-14 for a workflow that releases the edge node and the hub as
-separate versions. The two programs move at different speeds:
+An operator installs the edge node and the hub outside the Dev Container with
+`packaging/install.sh` ([README, *Installing the node*](../../README.md#installing-the-node)). A
+release archive spares the operator a toolchain and a copy of the repository. The maintainer asks
+for the edge node and the hub to be released as separate versions. The two programs move at
+different speeds:
 
 - An installation runs one hub and many edge nodes. Edge nodes switch one at a time
   ([OPS-edges-switch-one-by-one](OPS-edges-switch-one-by-one.md)), so a fix of the edge node has to
   ship without a new hub, and the other way round.
 - They talk over a hub link whose major versions each build announces and negotiates
-  ([API-hub-link-drops-deleted-nodes](API-hub-link-drops-deleted-nodes.md); `VERSIONS` of
+  ([API-hub-link-protocol](API-hub-link-protocol.md); `VERSIONS` of
   `crates/imedge-link/src/lib.rs`). A shared version is therefore not what keeps them compatible.
 - The hub has two builds. The Cargo feature `mysql` compiles the MySQL mode in, and a build
   without it holds no MySQL client
@@ -32,17 +30,11 @@ RPM (2026-11-29).
 A production build needs a base of the roles extension of its own, from the build variable
 `IMEDGE_ROLES_OID_BASE`. Without it, the build takes the test base `1.3.6.1.4.1.32473` of
 RFC 5612. Every node and hub of an installation must share the base
-([README, *Build, Test & Run*](../../README.md#build-test--run)).
+([README, *Build, Test & Run*](../../README.md#build-test--run)). The maintainer has no enterprise
+number yet.
 
-`packaging/install.sh --hub` installed the edge node too on a host without the PHP node, and so
-needed the edge's binaries. With separate archives, a hub archive would then not install alone.
-
-The maintainer chose on 2026-12-14:
-
-- tags `node-v<version>` and `hub-v<version>`;
-- two hub archives, without and with the feature `mysql`;
-- `--hub` installs the hub alone;
-- without a base of its own, a build with the test base, marked as a pre-release with a warning.
+With separate archives, a hub archive installs alone only if `packaging/install.sh --hub` needs
+no binary of the edge node.
 
 ## Decision
 
@@ -127,8 +119,9 @@ archives that a workflow drafts.
   SQLite mode then carries a MySQL client it never uses, against the reason of
   [DAT-mysql-mode-ends-with-rest §1](DAT-mysql-mode-ends-with-rest.md). The maintainer chose two
   archives.
-- **A hub archive that also carries the edge node.** `install.sh` stays as it was. The hub archive
-  then pins a version of the edge node, which separate versions exist to avoid.
+- **A hub archive that also carries the edge node, and `install.sh --hub` that installs the edge
+  node too on a host without the PHP node.** `install.sh` stays as it was. The hub archive then
+  pins a version of the edge node, which separate versions exist to avoid.
 - **Refuse a release without a base of its own.** No archive with the test base can reach an
   operator. The maintainer has no enterprise number yet and chose a pre-release with a warning.
 - **A release published at once.** Saves a click. A draft lets the maintainer read the notes and
@@ -161,8 +154,8 @@ archives that a workflow drafts.
 - Positive: `VERSION` says which base of the roles extension and which hub link a build has, so
   an operator can check that the edge nodes and the hub of an installation fit together.
 - Negative: two versions to keep apart, and a pull request that raises a version before each tag.
-- Negative: a host with both programs installs two archives, and `install.sh --hub` no longer
-  installs the edge node there.
+- Negative: a host with both programs installs two archives, and `install.sh --hub` does not
+  install the edge node there.
 - Negative: every archive carries all of `packaging/`, so a hub archive holds the edge's
   `imedge.tmpfiles` too. `install.sh --hub` never installs it, as
   [API-mysql-hub-serves-local-socket §5](API-mysql-hub-serves-local-socket.md) asks of the hub's

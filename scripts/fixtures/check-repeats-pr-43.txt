@@ -30,11 +30,11 @@ walks in protocol crates, and no hivevm-pki or hivevm-tls.
 
 Lands ticket 01 of docs/plan/protocol-crates and deletes it.
 
-Implements ARC-protocol-crates-beside-the-core
+Implements ARC-roles-and-protocol-crates
 Implements ARC-icinga-stays-at-the-edge
-Implements OPS-protocol-crates-start-here
-Implements OPS-protocol-crates-carry-their-notices
-Implements ARC-scenarios-stay-in-domain
+Implements OPS-protocol-crates-here-under-mit
+Implements OPS-protocol-crates-here-under-mit
+Implements ARC-scenarios-neutral-in-domain
 Implements OPS-pki-stays-until-mesh-ends
 
 === c2a4790b
@@ -52,9 +52,9 @@ findings:
   patched; it requires publish = false only while the patch exists.
 - proto-tcp drops the unused allow of clippy's disallowed methods.
 
-Implements ARC-protocol-crates-beside-the-core
+Implements ARC-roles-and-protocol-crates
 Implements ARC-icinga-stays-at-the-edge
-Implements OPS-protocol-crates-start-here
+Implements OPS-protocol-crates-here-under-mit
 Implements OPS-pki-stays-until-mesh-ends
 
 === 99978c7d
@@ -68,7 +68,7 @@ proto-icmp depends on socket2 as well, so the existing test would have
 to change. The ticket's Mode stops there; its file records the state
 and the three-line fix of the fixture for the maintainer's decision.
 
-Implements ARC-protocol-crates-beside-the-core
+Implements ARC-roles-and-protocol-crates
 
 === 88d0d02c
 feat(proto-icmp): extract the ICMP echo into a protocol crate
@@ -94,9 +94,9 @@ the check is unchanged.
 
 Lands ticket 02 of docs/plan/protocol-crates and deletes it.
 
-Implements ARC-protocol-crates-beside-the-core
-Implements OPS-protocol-crates-start-here
-Implements OPS-protocol-crates-carry-their-notices
+Implements ARC-roles-and-protocol-crates
+Implements OPS-protocol-crates-here-under-mit
+Implements OPS-protocol-crates-here-under-mit
 
 === 72eab66d
 feat(proto-snmp): extract the SNMP client into a protocol crate
@@ -129,10 +129,10 @@ and 05.
 
 Lands ticket 03 of docs/plan/protocol-crates and deletes it.
 
-Implements ARC-protocol-crates-beside-the-core
-Implements OPS-consumers-name-async-snmp-patch
-Implements OPS-protocol-crates-start-here
-Implements OPS-protocol-crates-carry-their-notices
+Implements ARC-roles-and-protocol-crates
+Implements OPS-async-snmp-vendored-and-patched
+Implements OPS-protocol-crates-here-under-mit
+Implements OPS-protocol-crates-here-under-mit
 
 === 65d608f8
 fix(proto-snmp): take the findings of the review of 72eab66d
@@ -140,14 +140,14 @@ fix(proto-snmp): take the findings of the review of 72eab66d
 - NOTICE.md and README.md of proto-snmp name both changes of the
   patched async-snmp the crate rests on: the limit of DES and 3DES
   padding and the client sockets bound without SO_REUSEADDR
-  (OPS-snmp-client-sockets-without-reuseaddr).
+  (OPS-async-snmp-vendored-and-patched).
 - The doc of the module testing names no consumer.
 - The adapter's clients.rs and des.rs, which hold only their unit
   tests, are declared #[cfg(test)] in lib.rs instead of each import;
   the test bodies stay byte-identical.
 
-Implements OPS-consumers-name-async-snmp-patch
-Implements OPS-protocol-crates-carry-their-notices
+Implements OPS-async-snmp-vendored-and-patched
+Implements OPS-protocol-crates-here-under-mit
 
 === 1058b715
 feat(proto-snmp): move the sweep of discovery into the protocol crate
@@ -157,8 +157,8 @@ proto-snmp with types of its own; the adapter passes the objects of
 discovery, the community, and the pacing, and translates the answers
 and the progress back. Deletes ticket 04 of docs/plan/protocol-crates/.
 
-Implements ARC-protocol-crates-beside-the-core
-Implements OPS-protocol-crates-carry-their-notices
+Implements ARC-roles-and-protocol-crates
+Implements OPS-protocol-crates-here-under-mit
 
 === 3fccf73f
 test(proto-snmp): name the type of what a sweep's caller heard
@@ -166,7 +166,7 @@ test(proto-snmp): name the type of what a sweep's caller heard
 Clippy's type_complexity refused the inline type of the new test of
 the sweep; a type alias names it.
 
-Implements ARC-protocol-crates-beside-the-core
+Implements ARC-roles-and-protocol-crates
 
 === c84892dd
 docs(proto-snmp): say that only IPv4 addresses of a sweep receive the community
@@ -174,7 +174,7 @@ docs(proto-snmp): say that only IPv4 addresses of a sweep receive the community
 The sweep skips an IPv6 address the caller hands, so the README names
 the IPv4 addresses handed as Ok(Some(_)) as the only receivers.
 
-Implements ARC-protocol-crates-beside-the-core
+Implements ARC-roles-and-protocol-crates
 
 === 68706d52
 fix(proto-snmp): take the findings of the review of 65d608f8..8b44770d
@@ -182,15 +182,15 @@ fix(proto-snmp): take the findings of the review of 65d608f8..8b44770d
 - The sweep and its test decode from a Vec turned into async-snmp's
   Bytes, so proto-snmp no longer depends on bytes; the manifest, the
   NOTICE.md, and the README drop it.
-- The new test of the sweep cites ARC-protocol-crates-beside-the-core
+- The new test of the sweep cites ARC-roles-and-protocol-crates
   with Verifies:, as the tests of the sibling crates do, in place of
   the deleted ticket.
 - The doc of imedge-app's clock names the copy of now_ms in the sweep
   of proto-snmp.
 - Sweep implements Debug with its number alone; it holds no community.
 
-Implements ARC-protocol-crates-beside-the-core
-Implements OPS-protocol-crates-carry-their-notices
+Implements ARC-roles-and-protocol-crates
+Implements OPS-protocol-crates-here-under-mit
 
 === 4a003e49
 feat(proto-snmp): move the trap receiver into the protocol crate
@@ -227,8 +227,8 @@ community, the user, or a password.
 
 Lands ticket 05 of docs/plan/protocol-crates and deletes it.
 
-Implements ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here,
-OPS-protocol-crates-carry-their-notices, OPS-consumers-name-async-snmp-patch
+Implements ARC-roles-and-protocol-crates, OPS-protocol-crates-here-under-mit,
+OPS-protocol-crates-here-under-mit, OPS-async-snmp-vendored-and-patched
 
 === 4db21c6f
 fix(proto-snmp): take the findings of the review of 1f82eacf
@@ -239,13 +239,13 @@ of Users::unchecked, the crate's module doc, and the README say that the
 receiver reports the caller's names of unchecked credentials as they
 are, so a name must not be a community, a user, or a key.
 
-Implements ARC-protocol-crates-beside-the-core
+Implements ARC-roles-and-protocol-crates
 
 === a3587875
 docs(adr): say that a build without the async-snmp patch now fails
 
 The trap receiver of proto-snmp needs change 2 of the patched copy, so
-the Context of OPS-consumers-name-async-snmp-patch no longer holds that
+the Context of OPS-async-snmp-vendored-and-patched no longer holds that
 nothing fails at build time (review of 1f82eacf).
 
 === 53a0f588
@@ -270,7 +270,7 @@ neither this workspace's build nor CI downloads, so it runs on
 instruction; its self-test runs in check-all.sh.
 
 Lands docs/plan/protocol-crates/06-outside-consumer.md.
-Implements OPS-consumers-name-async-snmp-patch
+Implements OPS-async-snmp-vendored-and-patched
 
 === cdeb169e
 fix(scripts): wrap the lines of the outside consumer check at 100 columns
@@ -320,9 +320,9 @@ without it (G-13).
 ## Related
 
 - Ticket: docs/plan/protocol-crates/01 to 06, each deleted by the commit that lands it
-- Implements: ARC-protocol-crates-beside-the-core, ARC-icinga-stays-at-the-edge,
-  OPS-protocol-crates-start-here, OPS-consumers-name-async-snmp-patch,
-  OPS-protocol-crates-carry-their-notices, ARC-scenarios-stay-in-domain,
+- Implements: ARC-roles-and-protocol-crates, ARC-icinga-stays-at-the-edge,
+  OPS-protocol-crates-here-under-mit, OPS-async-snmp-vendored-and-patched,
+  OPS-protocol-crates-here-under-mit, ARC-scenarios-neutral-in-domain,
   OPS-pki-stays-until-mesh-ends (all proposed)
 - ADRs reviewed at: aa6a3c0d with its revisions, merged in pull request 42; revised here in
   a3587875 (ADR only)
@@ -365,7 +365,7 @@ without it (G-13).
 
 ## Documents and decisions
 
-- ADR: OPS-consumers-name-async-snmp-patch amended in a3587875 (the build now fails without the
+- ADR: OPS-async-snmp-vendored-and-patched amended in a3587875 (the build now fails without the
   patch); no new ADR
 - ARCHITECTURE.md: the protocol crates and the outside consumer check
 - Glossary: none

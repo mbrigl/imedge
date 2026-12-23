@@ -1,5 +1,5 @@
 //! The change streams of edge nodes over the hub link, as the hub's program writes them into its
-//! central inventory (API-hub-link-drops-deleted-nodes §7, DAT-central-store-own-schema §5, §18,
+//! central inventory (API-hub-link-protocol §8, DAT-central-store-own-schema §5, §18,
 //! §19): the hub as a process over TCP on the loopback, and on the other side the edge node's
 //! adapter over the node's state store, filled by the polls of a recorded walk. The hub reads each
 //! stream from its committed position, stops a stream on an entry it cannot write until the
@@ -28,7 +28,7 @@ use uuid::Uuid;
 // writes on to two thirds, the edge node links again there, before the end of the stream, and
 // the hub continues each time at its stored position, so that its records equal those of the
 // node's state store, none lost and none twice.
-// Verifies: API-hub-link-drops-deleted-nodes, DAT-central-store-own-schema
+// Verifies: API-hub-link-protocol, DAT-central-store-own-schema
 #[test]
 fn the_hub_holds_the_records_of_the_nodes_state_store_across_restarts() {
     let hub = Hub::new("streams");
@@ -96,7 +96,7 @@ fn the_hub_holds_the_records_of_the_nodes_state_store_across_restarts() {
 // the operator clears the error with the hub's command, which reaches the hub over its admin
 // socket and opens no database file, and the hub reads the stream on within 12 seconds, so that
 // the same entry stops it again. Without a running hub, the command finds none to ask.
-// Verifies: API-hub-link-drops-deleted-nodes, API-mysql-hub-serves-local-socket
+// Verifies: API-hub-link-protocol, API-mysql-hub-serves-local-socket
 // Verifies: DAT-central-store-own-schema
 #[test]
 fn a_stopped_stream_reads_on_once_the_operator_cleared_its_error() {
@@ -153,7 +153,7 @@ fn a_stopped_stream_reads_on_once_the_operator_cleared_its_error() {
 // Criterion 11 of ticket 04 of the hub: a node whose state store trimmed its stream at its limit
 // answers the hub's read from the start with the defined error and the position above which it
 // keeps every entry, and the hub stores that error for the node.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[test]
 fn a_read_below_what_the_node_keeps_stores_the_nodes_error() {
     let hub = Hub::new("gone");
@@ -197,7 +197,7 @@ fn a_read_below_what_the_node_keeps_stores_the_nodes_error() {
 // recorded walk with a tenant, the edge node registers without one, as a node of the default
 // tenant, and the create the node's stream brings for that target stops the stream at the
 // position before it, with the error stored; the hub writes no record of that target.
-// Verifies: API-hub-link-drops-deleted-nodes, DAT-central-store-own-schema
+// Verifies: API-hub-link-protocol, DAT-central-store-own-schema
 #[test]
 fn a_create_under_the_target_of_another_tenant_stops_the_nodes_stream() {
     let hub = Hub::new("foreign");

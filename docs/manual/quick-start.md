@@ -53,7 +53,7 @@ On the hub host, install the hub, make a certificate for REST, and write its con
 ```
 
 The self-signed certificate is for a trial; in production take one of your own CA
-([SEC-rest-over-tls-in-hub](../adr/SEC-rest-over-tls-in-hub.md)).
+([SEC-rest-tls-and-tenant-tokens](../adr/SEC-rest-tls-and-tenant-tokens.md)).
 
 `/etc/imedge-hub/hub.toml`, owned by root with the group `imedge-hub`, mode 0640:
 

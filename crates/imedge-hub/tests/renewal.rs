@@ -1,5 +1,5 @@
 //! The renewal of a node's certificate of the hub's CA over its hub link
-//! (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link): the hub as a process
+//! (SEC-tokens-name-node-until-switch §9, API-hub-link-protocol): the hub as a process
 //! over TCP on the loopback, and on the other side the edge's program, or a peer of the test that
 //! speaks the hub link itself where it asks for what a node must not get.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -78,7 +78,7 @@ fn recorded(hub: &Hub, node: Uuid) -> Option<String> {
 // certificate, and keeps it in the files of [hub-link]. It then ends its link once and links
 // again at once, long before its old certificate expires. Once the old certificate has expired
 // and the hub restarts, the node links again, which only the renewed certificate and key can.
-// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
 // Verifies: SEC-mtls-node-identity-roles
 #[test]
 fn a_node_renews_over_its_hub_link_and_links_again_with_the_renewed_certificate() {
@@ -245,7 +245,7 @@ fn record(hub: &Hub, node: Uuid, issued: &Issued) {
 // a request whose UUID is not the UUID of the link and issues nothing; it issues a request of the
 // link's UUID with the roles of the link's certificate, whatever roles the request asks for; and
 // it renews one certificate per link.
-// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
 // Verifies: SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_hub_refuses_a_request_of_another_uuid_and_issues_the_links_roles_alone() {
@@ -311,7 +311,7 @@ async fn the_hub_refuses_a_request_of_another_uuid_and_issues_the_links_roles_al
 // the request never reaches the renewal; the use case's own check of the role is decided by its
 // test in imedge-app,
 // a_renewal_keeps_the_links_node_and_roles_and_refuses_another_node_or_no_peer.
-// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
 // Verifies: SEC-mtls-node-identity-roles
 #[tokio::test]
 async fn the_hub_refuses_the_renewal_of_a_certificate_without_the_role_peer() {
@@ -366,7 +366,7 @@ async fn the_hub_refuses_the_renewal_of_a_certificate_without_the_role_peer() {
 // renewed certificate is due, is refused until the next link, not for good. On a link that
 // received no certificate, the replaced certificate with a request of another key is refused for
 // good, and the CA issues nothing: the refusal says that the node must enroll again.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn the_hub_renews_only_its_latest_certificate_and_answers_a_lost_answer_again() {
     let hub = Hub::new("renewal-replaced");
@@ -436,7 +436,7 @@ async fn the_hub_renews_only_its_latest_certificate_and_answers_a_lost_answer_ag
 // asks again on the same link with a request of the same key, and receives the same certificate
 // again, while the CA issues nothing. A request of another key on that link, which would issue
 // afresh, is refused until the next link, not for good.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn a_node_that_asks_again_on_the_same_link_receives_the_same_certificate() {
     let hub = Hub::new("renewal-same-link");
@@ -480,7 +480,7 @@ async fn a_node_that_asks_again_on_the_same_link_receives_the_same_certificate()
 
 // The review of ticket 27 of the hub: a request whose deadline passed when the hub takes it up
 // is dropped unanswered, and the CA issues nothing; the link may renew after it.
-// Verifies: API-node-renews-over-hub-link, API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol, API-hub-link-protocol
 #[tokio::test]
 async fn the_hub_drops_a_renewal_past_its_deadline_and_issues_nothing() {
     let hub = Hub::new("renewal-deadline");
@@ -513,7 +513,7 @@ async fn the_hub_drops_a_renewal_past_its_deadline_and_issues_nothing() {
 // the certificate, leaves the node's certificate and key as they were. The node renews again on
 // its next link with a request of the same key, and the hub sends it the same certificate again,
 // issuing nothing; the node keeps it, and links with it.
-// Verifies: API-node-renews-over-hub-link, SEC-tokens-name-node-until-switch
+// Verifies: API-hub-link-protocol, SEC-tokens-name-node-until-switch
 #[test]
 fn a_node_whose_renewal_failed_after_the_issue_receives_the_same_certificate_again() {
     let hub = Hub::new("renewal-again");

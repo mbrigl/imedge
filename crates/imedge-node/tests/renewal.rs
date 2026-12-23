@@ -1,5 +1,5 @@
 //! The edge's program renews its certificate of the hub's CA over its hub link
-//! (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link): a hub of the test
+//! (SEC-tokens-name-node-until-switch §9, API-hub-link-protocol): a hub of the test
 //! plays the Rust hub over TCP on the loopback, answers the node's renewal as the test asks, and
 //! the test reads the files of `[hub-link]` and the node's log. `tests/renewal.rs` of `imedge-hub`
 //! runs the renewal against the Rust hub itself.
@@ -577,7 +577,7 @@ fn unkept(ca: &TestCa, now: SystemTime, case: usize, request: &str) -> (&'static
 // a little ahead, replaces them with the certificate of the new key, the key of mode 0600. The
 // node then ends its link once and links again at once with the renewed certificate. The node
 // names the renewal in its hello, and sends a request of its UUID.
-// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
 #[tokio::test]
 async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
     let dir = temp_dir("failed");
@@ -698,7 +698,7 @@ async fn a_failed_renewal_keeps_the_files_and_the_node_renews_again_later() {
 // its next link. The hub of the test holds its welcome back after the hello until the node logs
 // the link as given up, by the node's own guard, and passes over that link to the next, which the
 // node takes up and asks its renewal on.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn a_link_the_node_gives_up_in_its_handshake_is_passed_over_and_the_next_renews() {
     let dir = temp_dir("given-up");
@@ -736,7 +736,7 @@ async fn a_link_the_node_gives_up_in_its_handshake_is_passed_over_and_the_next_r
 
 // Criterion 6 of ticket 27 of the hub: a node whose certificate has expired renews nothing, and
 // its log says that it must enroll again with a new token.
-// Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
 #[tokio::test]
 async fn a_node_whose_certificate_expired_renews_nothing_and_must_enroll_again() {
     let dir = temp_dir("expired");
@@ -778,7 +778,7 @@ async fn a_node_whose_certificate_expired_renews_nothing_and_must_enroll_again()
 // certificate, but before it moved its pending key into place, takes the pending key up at its
 // next start, since it holds the certificate's key and the key does not; it links with them.
 // Ticket 02 of takeover-hardening: the key it keeps is of mode 0600, which the start requires.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn a_node_stopped_before_its_last_write_takes_up_the_pending_key_at_its_start() {
     let dir = temp_dir("pending");
@@ -813,7 +813,7 @@ async fn a_node_stopped_before_its_last_write_takes_up_the_pending_key_at_its_st
 // The review of ticket 27 of the hub: a node whose renewal is due on a link to a hub whose welcome
 // does not name the renewal, such as a hub of an older build, sends no request and warns once per
 // link that its certificate expires unrenewed.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn a_node_whose_hub_does_not_renew_warns_once_per_link() {
     let dir = temp_dir("unrenewed");
@@ -849,7 +849,7 @@ async fn a_node_whose_hub_does_not_renew_warns_once_per_link() {
 // The review of ticket 27 of the hub: a hub that refuses the renewal for good, since the node's
 // certificate is not the one it issued last, ends the renewal: the node logs once that it must
 // enroll again, asks no more on its next link, and keeps its files.
-// Verifies: API-node-renews-over-hub-link
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn a_refusal_for_good_ends_the_renewal_and_the_node_must_enroll_again() {
     let dir = temp_dir("for-good");

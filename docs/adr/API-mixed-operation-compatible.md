@@ -7,11 +7,15 @@
 
 ## Context
 
-The maintainer split the migration into two steps. In step 1 only the edge nodes become Rust. The
-PHP hub and its MySQL database stay unchanged. The Icinga Web 2 module also stays unchanged: it
-reads and writes that database and reaches the nodes through its local node and the mesh. In
-step 2 the hub becomes Rust; it serves Rust nodes only. G-1, G-3, G-6, and G-11 compare with the
-PHP behaviour.
+The migration runs in two steps. In step 1 only the edge nodes become Rust. The PHP hub and its
+MySQL database stay unchanged. The Icinga Web 2 module also stays unchanged: it reads and writes
+that database and reaches the nodes through its local node and the mesh. In step 2 the hub becomes
+Rust; it serves Rust nodes only. Edge nodes switch one at a time, so PHP and Rust edge nodes share
+one mesh and one PHP hub until the last edge node has switched.
+
+G-3, G-6, and G-11 compare with the PHP behaviour. G-1 holds a scenario to its golden file, which
+is the PHP node's output for a scenario the PHP node runs; for those scenarios it compares with
+the PHP node too.
 
 The PHP hub (`inventory-feature` at the commit of
 [`reference/README.md`](../reference/README.md), `ConnectionSubscriber.php`,
@@ -50,7 +54,7 @@ serves PHP nodes.
 **Out of scope:** the protocol between a Rust hub and Rust nodes in step 2, and the central
 database of the Rust hub, which
 [DAT-central-store-own-schema](DAT-central-store-own-schema.md) and
-[DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) decide.
+[DAT-mysql-mode-ends-with-rest](DAT-mysql-mode-ends-with-rest.md) decide.
 
 ## Latitude
 
@@ -60,10 +64,9 @@ None.
 
 - **A new protocol for Rust nodes** — the PHP hub would have to change, and step 1 promises an
   unchanged hub.
-- **Switch the hub first** — the earlier plan; the hub and its store change before the first Rust
-  node runs.
-- **Keep the PHP protocol in step 2 as well** — the maintainer chose to let the Rust hub serve Rust
-  nodes only, so that step 2 may carry encrypted credentials and per-node data.
+- **Switch the hub first** — the hub and its store change before the first Rust node runs.
+- **Keep the PHP protocol in step 2 as well** — the Rust hub serves Rust nodes only, so that step
+  2 may carry encrypted credentials and per-node data.
 
 ## Sources / Prior art
 
@@ -79,7 +82,8 @@ None.
   as PHP nodes do; it still stores them protected (Q-4).
 - Negative / trade-offs: the protocol, the change stream format, and the PHP hub's quirks are
   frozen until the hub switches.
-- Follow-ups: the protocol between the Rust hub and Rust nodes in step 2.
+- Follow-ups: none; the protocol between the Rust hub and Rust nodes has a record of its own
+  ([API-hub-link-protocol](API-hub-link-protocol.md)).
 
 ## Enforcement
 
@@ -92,3 +96,22 @@ cover:
   for a PHP edge node;
 - mesh calls in both directions with PHP nodes;
 - identical RRD values.
+
+The tests that cite this ADR stand in these files:
+
+- `crates/imedge-adapter-php-hub/tests/links.rs`, `tests/mesh.rs`, and `tests/php_node.rs`, and
+  the unit tests of `src/stream.rs` and `src/targets.rs` of that crate;
+- `crates/imedge-adapter-compat/tests/snmp.rs` and `crates/imedge-adapter-compat/tests/socket.rs`;
+- `crates/imedge-adapter-icinga/tests/php_parity.rs`, `crates/imedge-adapter-icinga/tests/spool.rs`,
+  and the unit tests of `src/api.rs` and `src/perfdata.rs` of that crate;
+- `crates/imedge-adapter-rrd/tests/php_parity.rs`, `crates/imedge-adapter-rrd/tests/store.rs`, and
+  the unit tests of `src/layout.rs` and `src/store.rs` of that crate;
+- the unit tests of `crates/imedge-app/src/targets.rs`;
+- `crates/imedge-contract-tests/tests/suite.rs`, `crates/imedge-contract-tests/hub-rows.py`, and
+  `crates/imedge-contract-tests/switch-edge.py`;
+- `crates/imedge-domain/tests/definitions.rs`;
+- `crates/imedge-hub/tests/icinga.rs` and `crates/imedge-hub/tests/import.rs`;
+- `crates/imedge-node/tests/compat_over_links.rs`, `tests/golden_stream.rs`,
+  `tests/migrate_php.rs`, `tests/php_hub_peer_link.rs`, `tests/rrd_adopted.rs`, and
+  `tests/rrd_files.rs` of that crate;
+- `crates/imedge-php-schema/tests/rrd_files.rs`.

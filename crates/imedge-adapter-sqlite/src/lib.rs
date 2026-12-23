@@ -1,5 +1,5 @@
 //! The central inventory of the hub in SQLite (DAT-central-store-own-schema,
-//! OPS-crates-chosen-per-port §3): one database file in the hub's state directory, with a schema
+//! OPS-one-crate-per-port §3): one database file in the hub's state directory, with a schema
 //! of the project's own that only its migrations change (§2, §6).
 //!
 //! The store runs SQLite in WAL mode with one writing connection, which syncs each commit with

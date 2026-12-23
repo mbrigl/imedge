@@ -622,7 +622,7 @@ fn a_store_inside_a_terminal() {
 // values the RRD file holds for the period, as rrdtool's own fetch gives them, and a graph is the
 // PNG image rrdtool renders. A file outside the data directory, a name that is no data source or
 // no function, and an empty read are refused before rrdtool runs.
-// Verifies: API-hub-link-drops-deleted-nodes, API-versioned-rest-management
+// Verifies: API-hub-link-protocol, API-versioned-rest-management
 #[test]
 fn a_read_of_series_gives_the_values_the_file_holds_and_a_graph_its_image() {
     use imedge_app::management::{Column, GraphRequest, SeriesRequest};
@@ -859,13 +859,13 @@ fn a_first_measurement_on_the_full_hour_is_written() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-root-gives-what-it-made §7: the migration, run as root, opens each store through the
+// SEC-root-commands-walk-and-give §15: the migration, run as root, opens each store through the
 // descriptor its walk opened, and the store writes its inventory through that descriptor. Here
 // the store's path is swapped for a link once the directory was opened, as the service user may
 // swap it while root runs: the inventory lands in the directory that was opened, wherever it
 // went, and nothing lands where the link leads. No rrdcached runs, since the store starts none
 // without its program and opening reaches no socket.
-// Verifies: SEC-root-gives-what-it-made
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_store_opened_through_its_descriptor_writes_its_inventory_there() {
     use std::os::fd::OwnedFd;
@@ -930,13 +930,13 @@ fn nothing_was_sent(listener: &std::os::unix::net::UnixListener) {
     assert!(connections > 0, "nothing connected");
 }
 
-// SEC-root-checks-helper-peers, the maintainer's decision D29 of 2026-12-13: after each
+// SEC-helper-sockets-guarded, the maintainer's decision D29 of 2026-12-13: after each
 // connect to the socket of an rrdcached the store started, the store checks the peer of the
 // socket (SO_PEERCRED). A socket of another process in place of rrdcached's, here the test's
 // own, is sent no command: neither a write nor a management call reaches it, and each refusal
 // names the process. Once rrdcached's own socket is back, the store writes again. Once the store
 // stopped its rrdcached, it connects nowhere.
-// Verifies: SEC-root-checks-helper-peers
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn a_socket_of_another_process_in_place_of_rrdcacheds_is_sent_no_command() {
     if !available() {
@@ -999,10 +999,10 @@ fn rrdcached_that_never_listens(record: &std::path::Path) -> std::path::PathBuf 
     program
 }
 
-// SEC-root-checks-helper-peers, at the start: the store waits for the rrdcached it
+// SEC-helper-sockets-guarded, at the start: the store waits for the rrdcached it
 // started to answer on its socket. Another process that listens there first, here the test's
 // own, while the started program listens nowhere, is sent no PING: the start is refused.
-// Verifies: SEC-root-checks-helper-peers
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn a_socket_of_another_process_is_refused_at_the_start_of_rrdcached() {
     if !available() {
@@ -1047,14 +1047,14 @@ fn a_socket_of_another_process_is_refused_at_the_start_of_rrdcached() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-rrdtool-reaches-rrdcached-without-root, the maintainer's decision D53 of 2026-12-14: rrdtool
+// SEC-helper-sockets-guarded, the maintainer's decision D53 of 2026-12-14: rrdtool
 // gets no address of an rrdcached, not even one the node's environment names, here one where
 // nothing listens, which rrdtool would fail on. The store flushes the files a command reads over
 // its own checked connection first: with the test's socket in place of rrdcached's, each command
 // is refused, naming the test's process, and nothing is sent; with rrdcached's socket back,
 // rrdtool reads the values that rrdcached held before the command, and rrdcached holds them no
 // more. The test runs itself again in a process whose environment names that rrdcached.
-// Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn rrdtool_reaches_no_rrdcached_and_reads_what_the_store_flushed() {
     if !available() {
@@ -1180,11 +1180,11 @@ fn missing_and_outside_refused(stores: &imedge_adapter_rrd::RrdMetricStores, sta
     assert!(why.contains("names a file with a `\\`"), "{why}");
 }
 
-// SEC-rrdtool-reaches-rrdcached-without-root §2, the whole-branch review of 2026-12-14: the store
+// SEC-helper-sockets-guarded §8, the whole-branch review of 2026-12-14: the store
 // flushes each file a command reads, not only the first, and names it to rrdcached escaped, here
 // a file whose name holds a blank. Both files hold values only in rrdcached before the export,
 // and the export reads them all.
-// Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn each_file_an_export_reads_is_flushed_by_its_own_name() {
     use std::io::{BufRead, Write};

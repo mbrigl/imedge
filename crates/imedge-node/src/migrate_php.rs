@@ -39,7 +39,7 @@
 //!   directories rrdcached needs through its walk and gives them to the service user first;
 //! - it opens each metric store through the descriptor its walk opened, the RRD adapter writes the
 //!   store's inventory through it, and the migration gives the inventory on a descriptor opened
-//!   through it (SEC-root-gives-what-it-made §7).
+//!   through it (SEC-root-commands-walk-and-give §15).
 //!
 //! Run as another user than root, it gives nothing and starts no helper as another user, but it
 //! still refuses a directory the user of `--owner` cannot enter or write to, before it writes
@@ -147,7 +147,7 @@ pub struct Migrated {
     pub warnings: Vec<String>,
 }
 
-/// Who the migration acts for (SEC-root-gives-what-it-made §2). `main.rs` reads the effective
+/// Who the migration acts for (SEC-root-commands-walk-and-give §6). `main.rs` reads the effective
 /// uid once, and derives `given` and `helpers` from it.
 #[derive(Debug, Clone, Copy)]
 pub struct Owners {
@@ -180,7 +180,7 @@ impl Owners {
 /// for the PHP node's certificate in `options.pki` and its peers, and the state store in the
 /// home directory, which is the node's default with the PHP node's home; nothing is written yet.
 /// The import reads as the migration of `owners` runs: as root, it refuses a directory every user
-/// may write to without the sticky bit (SEC-root-refuses-world-writable-directories).
+/// may write to without the sticky bit (SEC-root-commands-walk-and-give).
 ///
 /// # Errors
 /// When the import refuses the configuration, a connection has no peer of `options.peers` or a
@@ -237,7 +237,7 @@ pub fn configuration(
 /// positions, which the stream records it lacks the entries up to, adopts the rows as unconfirmed
 /// records, and takes over the RRD files of each metric store, whose rrdcached runs as the
 /// helpers' user of `owners`. It gives what its walk made to the service user where `owners` names
-/// one ([`Owners`], SEC-root-gives-what-it-made). The node's
+/// one ([`Owners`], SEC-root-commands-walk-and-give). The node's
 /// first poll of a target then compares with what the hub holds: a row that changed becomes an
 /// update, and the rows that no scenario of the target yields once each polled it completely are
 /// deleted. A failure of the first phase leaves nothing behind; the caller writes the configuration
@@ -370,7 +370,7 @@ const FOR_RRDCACHED: &str = "rrdcached runs as that user in the metric store. Gi
 /// directory on the way the service user cannot enter, and a store or directory of rrdcached it
 /// cannot write to; where `walker` gives, it refuses a directory every user may write to without
 /// the sticky bit, on the way, the store, or one of rrdcached
-/// (SEC-root-refuses-world-writable-directories). With `make`, it makes a directory of rrdcached
+/// (SEC-root-commands-walk-and-give). With `make`, it makes a directory of rrdcached
 /// that is missing and gives it to the service user where `walker` gives; without, a missing one
 /// passes and nothing changes.
 fn ready_store(
@@ -413,7 +413,7 @@ struct NoFollow {
 impl NoFollow {
     /// The walk of the migration's reads, which give nothing: where the migration runs as root,
     /// they refuse a directory every user may write to without the sticky bit
-    /// (SEC-root-refuses-world-writable-directories §2).
+    /// (SEC-root-commands-walk-and-give §10).
     fn walker(&self) -> Walker {
         Walker::giving(self.root, self.given)
     }
@@ -447,8 +447,8 @@ impl NodeFiles for NoFollow {
 
     /// The private directory of a dump reader, of mode 0700, and the empty file of its copy, of
     /// mode 0600, made by the walk below `base` and given to the service user before a byte is
-    /// written (SEC-root-gives-what-it-made §7); none where the migration gives nothing, where the
-    /// reader makes its own.
+    /// written (SEC-root-commands-walk-and-give §16); none where the migration gives nothing, where
+    /// the reader makes its own.
     fn private_dir(
         &self,
         base: &Path,
@@ -768,10 +768,10 @@ mod tests {
 
     // Decided by the dispatcher on 2026-11-29, and the review of 2026-11-29 (review 3), finding
     // 1: the migration runs as root, and starts the Redis server of each dump as the service
-    // user, in a directory the walk gave that user. SEC-root-gives-what-it-made §2: run by another
-    // user, it gives nothing and starts no helper as another user, and the reader makes its own
-    // directory.
-    // Verifies: OPS-edges-switch-one-by-one, SEC-root-gives-what-it-made
+    // user, in a directory the walk gave that user. SEC-root-commands-walk-and-give §6: run by
+    // another user, it gives nothing and starts no helper as another user, and the reader makes its
+    // own directory.
+    // Verifies: OPS-edges-switch-one-by-one, SEC-root-commands-walk-and-give
     #[test]
     fn redis_runs_as_the_service_user_only_where_the_migration_gives() {
         let service = ServiceUser { uid: 990, gid: 985 };
@@ -797,12 +797,12 @@ mod tests {
         );
     }
 
-    // SEC-root-gives-what-it-made §7: the walk makes the private directory of a dump reader, of
-    // mode 0700, under a name nothing holds yet, a link or a directory planted under a name
+    // SEC-root-commands-walk-and-give §16: the walk makes the private directory of a dump reader,
+    // of mode 0700, under a name nothing holds yet, a link or a directory planted under a name
     // refused and the next one taken, and the file of its copy in it, of mode 0600, and gives
     // both to the service user while the file is still empty. A group of the test's user stands
     // for the service user's.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_walk_gives_a_dump_readers_private_directory_and_its_empty_copy() {
         let (base, owner) = scratch("private");
@@ -871,7 +871,7 @@ mod tests {
     // cannot write to. The first pass refuses a missing one, here the journal of a store open to
     // that user, before the migration writes anything; nothing is made. Where the service user
     // is the caller's own user, it passes.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_missing_directory_of_rrdcached_that_a_migration_by_another_user_would_make_is_refused_first()
      {
@@ -907,11 +907,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-refuses-world-writable-directories §2: run as root, the migration refuses a
+    // SEC-root-commands-walk-and-give §10: run as root, the migration refuses a
     // metric store of mode 0777, and a store below a directory of that mode, in the first pass
     // and the second, naming the directory and the chmod; nothing is made in it. The sticky bit
     // passes.
-    // Verifies: SEC-root-refuses-world-writable-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_metric_store_every_user_may_write_to_is_refused_before_the_migration_writes() {
         let (dir, owner) = scratch("every-user");
@@ -942,8 +942,8 @@ mod tests {
     // runs as the service user in the store, so the store must be open to it, and a link in place
     // of one of rrdcached's directories would have it work elsewhere. The migration refuses both
     // before it starts rrdcached, and makes the directories missing through its walk, given to the
-    // service user (SEC-root-gives-what-it-made §7).
-    // Verifies: OPS-edges-switch-one-by-one, SEC-root-gives-what-it-made
+    // service user (SEC-root-commands-walk-and-give §15).
+    // Verifies: OPS-edges-switch-one-by-one, SEC-root-commands-walk-and-give
     #[test]
     fn a_store_is_readied_for_its_rrdcached_as_the_service_user() {
         let (dir, owner) = scratch("ready");

@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 imedge-app.workspace = true
 # The HTTP client of the export: reqwest without default features, with rustls on ring
-# (OPS-crates-chosen-per-port §6, DAT-icinga-measurements-optionally-to-clickhouse §4); the
+# (OPS-one-crate-per-port §6, DAT-icinga-measurements-optionally-to-clickhouse §4); the
 # roots are the configured CA or the system's trust store, and the crypto provider the one the
 # TLS configuration names.
 reqwest = { version = "0.12", default-features = false, features = [

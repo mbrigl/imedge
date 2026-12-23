@@ -253,7 +253,7 @@ fn holds(dir: &Path, device: &str, metric: &str) -> bool {
 
 // Criterion 9 of ticket 10 of the hub: Icinga 2 runs checks, and the spool receiver and the
 // receiver of the event stream write their performance data into a metric store each.
-// Verifies: ARC-roles-by-composition, OPS-crates-chosen-per-port
+// Verifies: ARC-roles-and-protocol-crates, OPS-one-crate-per-port
 #[test]
 #[ignore = "needs the program icinga2 on the PATH; run with --ignored"]
 fn the_receivers_write_what_icinga_2_checks() {
@@ -328,7 +328,7 @@ fn the_receivers_write_what_icinga_2_checks() {
 // the result of the passive service `SNMP Traps` of the target's host in Icinga 2, a WARNING whose
 // output ends with the node UUID and the trap's position and whose check source is the node; a
 // host without that service refuses the event for good.
-// Verifies: G-10, API-hub-link-drops-deleted-nodes, OPS-crates-chosen-per-port
+// Verifies: G-10, API-hub-link-protocol, OPS-one-crate-per-port
 #[test]
 #[ignore = "needs the program icinga2 on the PATH; run with --ignored"]
 fn icinga_2_records_the_event_of_a_trap_on_the_service_of_its_host() {

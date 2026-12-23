@@ -1,7 +1,7 @@
 //! The switch of the PHP hub to the Rust hub (`imedge-hub switch`, the README's runbook *Switching
 //! the hub*), in the hub's MySQL mode and in its SQLite mode: the wiring of the use case
 //! [`imedge_app::switch`], which holds the order of the steps, the undo of each, and the refusals,
-//! and lists what each failure leaves (ARC-protocol-crates-beside-the-core §8). This module reads
+//! and lists what each failure leaves (ARC-roles-and-protocol-crates §14). This module reads
 //! the
 //! configuration and the PHP hub's files into the use case's plan, refusing, changing nothing,
 //! where it cannot, and implements the use case's ports of the hub's files ([`HubFiles`]) and of
@@ -24,7 +24,7 @@
 //! `CA/ca_cert.pem` and the certificates of `CA/signed` for the overview of the certificates
 //! without UUID and roles, never `CA/ca_key.pem`, and changes nothing below the PHP hub's
 //! directory `CA` (SEC-hub-ca-one-online-key §15 to §18). It names the certificates that keep the
-//! transition mode on. The command reaches no edge host (API-hub-link-drops-deleted-nodes §12): the
+//! transition mode on. The command reaches no edge host (API-hub-link-protocol §17): the
 //! runbook runs `imedge hub follow` there.
 
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};

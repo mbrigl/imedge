@@ -70,7 +70,7 @@ const REPORTED_AT_ONCE: usize = 100;
 pub const SCHEDULED_AT_MOST: usize = 10_000;
 
 /// Refuses an rrdtool command that could write a file or reach an rrdcached, before rrdtool reads
-/// it; rrdtool reaches none (SEC-rrdtool-reaches-rrdcached-without-root §1):
+/// it; rrdtool reaches none (SEC-helper-sockets-guarded §7):
 ///
 /// - `graph` and `graphv` write their image to standard output alone: their file is `-`, the
 ///   word right after the verb, which `getopt` takes as the first operand;
@@ -225,7 +225,7 @@ impl RrdStore {
     /// Opens the store as [`RrdStore::open`] does, but through `dir`, the store's directory as a
     /// walk opened it: it makes no directory, and opens and writes its inventory through `dir`
     /// alone, so that a link swapped in place of the store's path leads it nowhere
-    /// (SEC-root-gives-what-it-made §7). The migration, run as root, opens a store so.
+    /// (SEC-root-commands-walk-and-give §15). The migration, run as root, opens a store so.
     pub fn open_through(
         info: MetricStoreInfo,
         dir: &OwnedFd,
@@ -271,7 +271,7 @@ impl RrdStore {
     /// A connection to the store's rrdcached. Where the store started it, each connection is
     /// refused before its first command unless the peer of the socket is that process, which
     /// the store has not reaped yet, so its id is no other process's
-    /// (SEC-root-checks-helper-peers). Once the store stopped it, none is made. The lock of the
+    /// (SEC-helper-sockets-guarded). Once the store stopped it, none is made. The lock of the
     /// rrdcached is held until the peer is checked, so that no stop reaps it in between.
     fn connect(&self) -> io::Result<RrdCached> {
         let daemon = lock(&self.daemon);
@@ -818,7 +818,7 @@ impl RrdStore {
     }
 
     /// Runs an rrdtool command once the store's rrdcached wrote each file the command reads
-    /// (SEC-rrdtool-reaches-rrdcached-without-root §2): rrdtool reads the files itself and reaches
+    /// (SEC-helper-sockets-guarded §8): rrdtool reads the files itself and reaches
     /// no rrdcached. The flushes go over one connection of [`RrdStore::connect`], which checks the
     /// peer where the store started its rrdcached; a command that reads no file connects nowhere.
     /// rrdcached's `-B` refuses the flush of a file outside the data directory, as it refused

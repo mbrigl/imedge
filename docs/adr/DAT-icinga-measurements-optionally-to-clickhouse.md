@@ -7,19 +7,15 @@
 
 ## Context
 
-The hub stores the performance data of Icinga 2 in a metric store of its own
-(`docs/plan/hub/10-icinga-performance-data-into-rrd.md`). User story 16 of the hub plan asks to
-analyse these measurements in ClickHouse over long periods. RRD files consolidate old values, so
-they cannot serve that analysis. The export is an outbound flow of measurements that no ADR
-decides (decision 2 of the hub plan's *ADR impact*).
+The hub stores the performance data of Icinga 2 in a metric store of its own, in RRD files. An
+operator wants to analyse these measurements in ClickHouse over long periods. RRD files
+consolidate old values, so they cannot serve that analysis.
 
-[DAT-metrics-local-sensor-value-travels](DAT-metrics-local-sensor-value-travels.md), which
-supersedes the earlier ADR on measurements before the export's ticket, keeps the
-measurements of edge nodes on their node and off every link to a hub
-([DAT-metrics-local-sensor-value-travels §4](DAT-metrics-local-sensor-value-travels.md)). Its
-clause 7 lets one value through: the current value of a sensor in its inventory record. It leaves
-the measurements of Icinga out of scope, which the hub stores itself. So the hub holds no
-measurement of an edge node that it could export, and this ADR must not open such a path.
+[DAT-metrics-local-sensor-value-travels §4](DAT-metrics-local-sensor-value-travels.md) keeps the
+measurements of edge nodes on their node and off every link to a hub. Its clause 7 lets one value
+through: the current value of a sensor in its inventory record. It leaves the measurements of
+Icinga out of scope, which the hub stores itself. So the hub holds no measurement of an edge node
+that it could export, and the export must not open such a path.
 
 Forces at play:
 
@@ -28,10 +24,10 @@ Forces at play:
   ([SEC-no-system-libraries](SEC-no-system-libraries.md)).
 - The password of the export is a secret of the hub, like the database password of the MySQL mode.
   Q-4 names SNMP credentials only, but the same care applies: no log, no URL.
-- [OPS-crates-chosen-per-port §6](OPS-crates-chosen-per-port.md) chooses `reqwest` without default
+- [OPS-one-crate-per-port §6](OPS-one-crate-per-port.md) chooses `reqwest` without default
   features and with rustls on `ring` for HTTP clients.
-- The ticket fixes the overload rule: a full queue drops the oldest batch and counts it, and the
-  RRD files lose nothing.
+- The overload rule: a full queue drops the oldest batch and counts it, and the RRD files lose
+  nothing.
 
 ClickHouse offers two interfaces. The HTTP interface listens on port 8123, or 8443 with TLS. It
 takes the user and password in the headers `X-ClickHouse-User` and `X-ClickHouse-Key`. The native
@@ -47,7 +43,8 @@ The crates checked on 2026-11-30:
   change.
 - `reqwest` 0.13.5 of 2026-09-08. Built without default features, with `rustls-no-provider` and
   `rustls` on `ring`, only `ring` compiles C. It brings `openssl-probe`, which only finds
-  certificate paths and compiles nothing.
+  certificate paths and compiles nothing. The workspace builds the export on `reqwest` 0.12, as
+  the client of the Icinga API does.
 - For the native protocol, `klickhouse` 0.16.0 of 2026-10-12 and `clickhouse-arrow` 0.2.1 of
   2025-12-14.
 
@@ -79,7 +76,7 @@ only when an operator configures it.
    - The export must send each batch as one request of `INSERT INTO <database>.<table> FORMAT
      JSONEachRow` to the HTTP interface of ClickHouse.
    - The adapter `imedge-adapter-clickhouse` must send it through `reqwest` of
-     OPS-crates-chosen-per-port §6, with rustls on `ring`.
+     OPS-one-crate-per-port §6, with rustls on `ring`.
    - The adapter must not depend on a ClickHouse client crate or on the native protocol.
    - Only the composition crate of the hub may wire the adapter.
 5. **TLS.**
@@ -196,40 +193,77 @@ only when an operator configures it.
   - An operator analyses the measurements of Icinga over long periods, at full resolution.
   - The default hub opens no outbound flow of measurements.
   - The export adds no crate that compiles C. It uses the HTTP client that
-    OPS-crates-chosen-per-port §6 already chooses.
+    OPS-one-crate-per-port §6 already chooses.
   - The ClickHouse user of the export can insert and do nothing else.
 - Negative / trade-offs:
   - A long outage of ClickHouse loses the oldest batches; the RRD files still hold them.
   - The operator creates the table from the reference DDL before the first export.
   - `JSONEachRow` costs more bytes and CPU than a binary format.
   - Exact once needs the deduplication window in the table.
+  - deny.toml keeps `aws-lc-rs` banned, since `reqwest` can select it.
 - Follow-ups:
   - A tenant column, once the hub's metric store knows the tenant of a check.
   - An export of edge measurements, should an operator ask for one, needs an ADR that supersedes
     DAT-metrics-local-sensor-value-travels.
-  - deny.toml keeps `aws-lc-rs` banned when `reqwest` joins the workspace.
 
 ## Enforcement
 
 Tests cite this ADR with `Verifies:`:
 
 - An integration test runs ClickHouse in a rootless Podman container. It asserts that the table
-  holds every measurement of the hub's metric store with its time, in the columns of clause 8.
+  holds every measurement of the hub's metric store with its time, in the columns of clause 8:
+  `clickhouse_holds_the_measurements_the_hub_took_in_the_table_of_the_reference_ddl` in
+  `crates/imedge-hub/tests/clickhouse_server.rs`.
 - A test of the queue with a fake sink in the application crate asserts clause 3. A full queue
-  drops the oldest batch and counts it, and the metric store still receives every measurement.
+  drops the oldest batch and counts it, and the metric store still receives every measurement:
+  `a_full_export_queue_drops_its_oldest_batch_and_the_store_takes_every_measurement` in
+  `crates/imedge-app/src/performance.rs`.
 - A test asserts that a hub without an export setting opens no connection to a listening fake
-  ClickHouse (clause 2).
+  ClickHouse (clause 2): `a_hub_without_the_export_setting_opens_no_connection_to_clickhouse` in
+  `crates/imedge-hub/tests/clickhouse.rs`.
 - A test asserts that the hub refuses an `http` URL with a host that is not a loopback address
-  (clause 5).
+  (clause 5):
+  `the_export_to_clickhouse_reads_its_section_and_refuses_plain_http_beyond_the_loopback` in
+  `crates/imedge-hub/src/config.rs`.
 - A test runs a fake ClickHouse over HTTPS. The adapter accepts its certificate of the configured
-  CA file and refuses one of another CA (clause 5).
+  CA file and refuses one of another CA (clause 5): `the_adapter_trusts_the_configured_ca_alone`
+  in `crates/imedge-adapter-clickhouse/tests/export.rs`.
 - A test asserts that the hub refuses to start with a password file of mode 0640 or 0604. It also
-  refuses one that belongs to another user (clause 6).
+  refuses one that belongs to another user (clause 6):
+  `the_hub_refuses_a_password_file_of_the_export_open_to_others` in
+  `crates/imedge-hub/tests/clickhouse.rs`.
 - A test asserts that a request carries the user and the password only in the headers. The
-  secrets search finds the password in no log line (clause 6).
-- A test asserts the retry on 5xx with one token, and the drop on 4xx (clause 7).
+  secrets search finds the password in no log line (clause 6):
+  `a_batch_is_one_insert_with_its_token_and_the_credentials_in_headers_alone` in
+  `crates/imedge-adapter-clickhouse/tests/export.rs`.
+- A test asserts the retry on 5xx with one token, and the drop on 4xx (clause 7):
+  `an_answer_of_5xx_or_none_is_sent_again_and_one_of_4xx_is_refused` in
+  `crates/imedge-adapter-clickhouse/tests/export.rs`.
 - The architecture test asserts that only the composition crate of the hub depends on
-  `imedge-adapter-clickhouse` (clause 4).
+  `imedge-adapter-clickhouse` (clause 4): `only_the_hub_wires_the_export_to_clickhouse` in
+  `crates/imedge-node/tests/architecture.rs`.
+- Further tests that cite this ADR, by file:
+  - `crates/imedge-adapter-clickhouse/src/lib.rs`:
+    `the_time_of_a_row_is_its_utc_text_with_milliseconds`,
+    `a_batch_is_one_line_of_json_per_measurement_in_the_columns_of_the_table`,
+    `an_answer_is_redacted_before_it_is_cut`,
+    `the_user_is_replaced_where_it_is_a_word_of_its_own`, `the_settings_show_no_credential`,
+    `the_url_is_https_or_plain_http_to_the_loopback_and_holds_no_credential`,
+    `a_database_or_table_is_a_plain_name`;
+  - `crates/imedge-adapter-rrd/tests/store.rs`:
+    `the_store_reports_the_values_it_took_and_none_it_refused`;
+  - `crates/imedge-app/src/export.rs`: `each_measurement_becomes_one_row_with_its_time_and_unit`,
+    `a_full_queue_drops_its_oldest_batch_and_counts_it`,
+    `the_queue_holds_its_batches_while_clickhouse_is_unreachable_and_sends_them_after`,
+    `a_refused_batch_is_dropped_and_counted`, `the_pause_between_retries_grows_to_its_bound`,
+    `a_batch_that_does_not_fill_is_sent_after_its_wait`, `the_stop_ends_a_pause_between_retries`;
+  - `crates/imedge-app/src/performance.rs`: `the_export_gets_only_the_values_the_store_took`;
+  - `crates/imedge-hub/src/icinga.rs`:
+    `a_password_file_is_read_from_the_file_checked_and_never_through_a_link`,
+    `the_password_file_of_the_export_is_the_hubs_users_alone`;
+  - `crates/imedge-hub/tests/clickhouse.rs`:
+    `the_hub_exports_what_its_store_takes_and_holds_it_while_clickhouse_is_away`,
+    `a_full_queue_drops_the_oldest_batch_and_the_store_keeps_every_measurement`.
 
 `scripts/check-build.sh` fails when `cargo tree -i cc` lists a crate other than `ring` and
 `libsqlite3-sys`. `cargo deny check` fails on a banned crate.

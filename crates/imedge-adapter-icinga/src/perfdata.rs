@@ -589,7 +589,7 @@ mod tests {
     // The review of ticket 10 of the hub: a long line from a monitored host costs time in
     // proportion to its length, and its values take bounded memory. The lines are as long as the
     // spool reads one; reading them took seconds before the bound.
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_long_line_is_read_in_time_and_its_values_take_bounded_memory() {
         let started = std::time::Instant::now();
@@ -640,7 +640,7 @@ mod tests {
     // of their instance, so that a long instance followed by many labels is read in time in
     // proportion to the line's length. Reading this line took seconds when each label looked
     // its instance up anew.
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_long_instance_of_check_multi_is_read_once_for_the_labels_after_it() {
         let long = "i".repeat(200 * 1024);

@@ -1,4 +1,4 @@
-//! The schedule of a poll collector (ARC-protocol-neutral-scenarios §4): the interval of a source
+//! The schedule of a poll collector (ARC-scenarios-neutral-in-domain §4): the interval of a source
 //! is cut into slots, and its targets are spread over them, so that a scenario with many targets
 //! polls a few of them in each slot instead of all at once.
 //!
@@ -118,7 +118,7 @@ fn number(uuid: Uuid) -> u64 {
 mod tests {
     use super::*;
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_slots_of_an_interval_poll_every_target_once() {
         let schedule = Schedule::new(Duration::from_secs(60), Schedule::SLOT_LENGTH);

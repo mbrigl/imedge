@@ -1,5 +1,5 @@
 //! No other socket takes a port of the adapter's client sockets
-//! (OPS-snmp-client-sockets-without-reuseaddr).
+//! (OPS-async-snmp-vendored-and-patched).
 //!
 //! async-snmp 0.18.1 binds its client sockets with `SO_REUSEADDR`. On Linux another socket with
 //! that option may then bind the same port, by chance at an ephemeral bind or on purpose, and the
@@ -133,7 +133,7 @@ fn bind_shared(port: u16, reuse_port: bool) -> std::io::Result<Socket> {
     Ok(socket)
 }
 
-// Verifies: OPS-snmp-client-sockets-without-reuseaddr
+// Verifies: OPS-async-snmp-vendored-and-patched
 #[test]
 fn no_other_socket_takes_a_port_of_the_adapter_and_a_get_through_it_is_answered() {
     let runtime = tokio::runtime::Builder::new_multi_thread()

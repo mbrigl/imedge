@@ -321,7 +321,7 @@ fn write_a_target(c: &Client, admin: &str, read: &str, credential: &str) -> Stri
 // write reaches the point of the distribution, which logs it. A credential no node could use is
 // refused naming the field, never the value, and a read shows only which secrets are set.
 // Verifies: API-versioned-rest-management, SEC-hub-credential-key-in-file
-// Verifies: SEC-rest-tokens-per-tenant, DAT-central-store-own-schema
+// Verifies: SEC-rest-tls-and-tenant-tokens, DAT-central-store-own-schema
 #[test]
 fn an_admin_token_writes_targets_and_credentials_and_no_secret_leaves_the_hub() {
     let (hub, address) = rest_hub("rest-writes");
@@ -500,7 +500,7 @@ fn references_across_tenants(
 // nothing changes. The targets without a tenant reach the default tenant's token alone. A name
 // is unique among the objects of a tenant: one that another tenant holds is free, and no
 // lifecycle or environment of a tenant takes the name of a shared one.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[test]
 fn tenants_share_the_defaults_and_reach_no_other_tenants_objects() {
     let (hub, address) = rest_hub("rest-tenants");

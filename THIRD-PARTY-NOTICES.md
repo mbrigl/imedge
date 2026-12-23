@@ -33,7 +33,7 @@ follows.
   [`imedge-contract-tests`](crates/imedge-contract-tests/cases/NOTICE.md).
 - A protocol crate leaves this repository when another workspace builds it, so it carries its
   own `NOTICE.md` with the items that rest on them and the licence text below
-  ([OPS-protocol-crates-carry-their-notices](docs/adr/OPS-protocol-crates-carry-their-notices.md)):
+  ([OPS-protocol-crates-here-under-mit](docs/adr/OPS-protocol-crates-here-under-mit.md)):
   [`proto-tcp`](crates/proto-tcp/NOTICE.md), [`proto-icmp`](crates/proto-icmp/NOTICE.md), and
   [`proto-snmp`](crates/proto-snmp/NOTICE.md).
 

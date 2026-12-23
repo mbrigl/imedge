@@ -1,4 +1,4 @@
-//! The mapping of a scenario (ARC-protocol-neutral-scenarios §2): how its raw values become
+//! The mapping of a scenario (ARC-scenarios-neutral-in-domain §2): how its raw values become
 //! rows of fields, by SNMP context, table index, and join. The model of the mapping stands in
 //! `scenario.rs`; its behaviour stands here.
 
@@ -422,7 +422,7 @@ mod tests {
         values = [{ name = "as", field = "remote_as", type = "gauge" }]
     "#;
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn an_address_without_a_length_labels_and_flags_map_as_the_definition_says() {
         let scenario = snmp(PEERS);
@@ -457,7 +457,7 @@ mod tests {
         );
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_rows_of_each_snmp_context_carry_its_vrf() {
         let scenario = snmp(PEERS);
@@ -489,7 +489,7 @@ mod tests {
         );
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_join_adds_the_fields_of_the_row_whose_field_matches() {
         let scenario = snmp(

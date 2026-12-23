@@ -6,7 +6,7 @@
 //! One receiver thread reads every reply from the socket and hands it to the echo that waits for
 //! its round, so echoes of several callers run at the same time and none waits for another.
 //!
-//! A protocol crate (ARC-protocol-crates-beside-the-core §10 to §14): it defines its own types and
+//! A protocol crate (ARC-roles-and-protocol-crates §16 to §20): it defines its own types and
 //! depends on no crate of the workspace that builds it.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

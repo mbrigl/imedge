@@ -1,4 +1,4 @@
-# The IMEdge hub (ARC-roles-by-composition, API-mysql-hub-serves-local-socket §1): its own service
+# The IMEdge hub (ARC-roles-and-protocol-crates, API-mysql-hub-serves-local-socket §1): its own service
 # user imedge-hub, its state in /var/lib/imedge-hub with mode 0700, and its admin socket in
 # /run/imedge-hub, which the tmpfiles entry /usr/lib/tmpfiles.d/imedge-hub.conf creates. It takes
 # /run/imedge/node.sock from imedge-hub.socket alone, which the installation does not ship: the

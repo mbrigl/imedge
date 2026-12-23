@@ -306,7 +306,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_target_runs_the_scenarios_of_its_profile_and_the_variant_it_answers() {
         let agents = Agents::default()

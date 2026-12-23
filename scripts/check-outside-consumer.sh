@@ -5,7 +5,7 @@
 # patch entry of async-snmp that crates/proto-snmp/README.md states, and runs the tests of
 # proto-icmp and proto-snmp there. The test of the padding,
 # des_and_3des_answers_with_a_whole_padding_block_are_read, must pass among them
-# (OPS-consumers-name-async-snmp-patch §2). The same workspace without the patch entry must then
+# (OPS-async-snmp-vendored-and-patched §10). The same workspace without the patch entry must then
 # fail, and the script says how:
 #
 #   - proto-snmp does not build: the release of async-snmp lacks
@@ -36,7 +36,7 @@
 # crates and their dependencies build in about 20 seconds in the Dev Container, live in a temporary
 # directory, which the script removes on exit.
 #
-# Verifies: G-13, OPS-consumers-name-async-snmp-patch
+# Verifies: G-13, OPS-async-snmp-vendored-and-patched
 #
 # Usage:
 #     scripts/check-outside-consumer.sh [--root <dir>] [--print-manifest]

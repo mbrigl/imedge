@@ -1,4 +1,4 @@
-//! Scenarios (ARC-protocol-neutral-scenarios): what to collect, as a source, a mapping, and
+//! Scenarios (ARC-scenarios-neutral-in-domain): what to collect, as a source, a mapping, and
 //! destinations. A collector hands raw values to the scenario; the scenario turns them into
 //! measurements, inventory records, and events. No collector maps (§2). Every scenario is defined
 //! as data under `scenarios/` of the repository (§5), checked when the crate builds.
@@ -900,7 +900,7 @@ mod tests {
         assert!("192.0.2.1:70000".parse::<Target>().is_err());
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_tcp_scenario_maps_raw_values_to_measurements_of_its_metric() {
         let scenario = Scenario::configured(
@@ -931,7 +931,7 @@ mod tests {
         assert!(events.is_empty(), "the first poll sets the state");
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_change_of_reachability_raises_one_event() {
         let target = t("192.0.2.1:22");

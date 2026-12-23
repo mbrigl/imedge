@@ -293,7 +293,7 @@ impl PeerLinks {
     /// Accepts links on each listener and holds a link to each peer, until `stopping` is set.
     /// Once `left_out` is set, as when the operator accepts the Rust hub while the node runs, it
     /// closes the listeners, ends every link, and opens none again
-    /// (API-hub-link-drops-deleted-nodes §13).
+    /// (API-hub-link-protocol §18).
     pub fn run(self, stopping: &AtomicBool, left_out: &AtomicBool) {
         self.runtime.block_on(async {
             let mut tasks = Some(tokio::task::JoinSet::new());
@@ -527,7 +527,7 @@ mod tests {
     // Criterion 3 of ticket 08 of takeover-hardening: the mesh the node's composition opens from
     // its configuration takes the default share of passed-on answers; only the tests choose
     // another.
-    // Verifies: ARC-protocol-crates-beside-the-core, ARC-php-schema-in-shared-crate
+    // Verifies: ARC-roles-and-protocol-crates, ARC-php-schema-in-shared-crate
     #[test]
     fn the_composition_opens_links_with_the_default_share_of_passed_on_answers() {
         use std::os::unix::fs::PermissionsExt;

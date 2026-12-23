@@ -1,5 +1,5 @@
 //! Compiles the schema of the hub link and of the enrollment with `protox` and generates their
-//! Rust code with `prost-build`, so that no build calls `protoc` (OPS-hub-link-crates-chosen §2).
+//! Rust code with `prost-build`, so that no build calls `protoc` (OPS-one-crate-per-port §13).
 //! It also writes the compiled descriptor set without source information, which the crate embeds
 //! as `DESCRIPTOR_SET` for the contract test. The request of an enrollment gets no derived
 //! `Debug`, so that no log shows its secret (SEC-tokens-name-node-until-switch §8).

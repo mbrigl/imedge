@@ -1,8 +1,8 @@
-//! The performance data of Icinga 2 in the hub's own metric store (ARC-roles-by-composition §2):
-//! the receivers of the Icinga adapter hand each check result's values to [`PerformanceIngest`],
-//! which writes them through the port [`PerformanceStore`] into the RRD files of the hub, as the
-//! PHP metrics feature keeps them, and records through [`PerformanceFiles`] whose each file is
-//! (API-versioned-rest-management §14).
+//! The performance data of Icinga 2 in the hub's own metric store (ARC-roles-and-protocol-crates
+//! §7): the receivers of the Icinga adapter hand each check result's values to
+//! [`PerformanceIngest`], which writes them through the port [`PerformanceStore`] into the RRD
+//! files of the hub, as the PHP metrics feature keeps them, and records through
+//! [`PerformanceFiles`] whose each file is (API-versioned-rest-management §14).
 //!
 //! A host matches the target whose UUID its name is, as the PHP metrics feature makes a host
 //! name that is a UUID the subject of its files (the device UUID of a file in the PHP hub's
@@ -608,7 +608,7 @@ mod tests {
 
     // The review's standing point on bounds: a check result with more values than a file may
     // hold is not written, and counted.
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_check_result_with_too_many_values_is_not_written() {
         let files = Arc::new(Files::default());

@@ -1,5 +1,5 @@
 //! SNMP get, getNext, getBulk, and walk of many targets at once, for SNMP v1, v2c, and v3 with
-//! every authentication and privacy protocol of G-2, on async-snmp (OPS-crates-chosen-per-port
+//! every authentication and privacy protocol of G-2, on async-snmp (OPS-one-crate-per-port
 //! §1). It only reads: it sends get, getNext, and getBulk, never set (SEC-collectors-only-read).
 //!
 //! Many targets share a few UDP sockets, one per core by default. Three caches spare the work of
@@ -21,7 +21,7 @@
 //! caller took, and keeps the engine of SNMPv3 informs in the file its caller names; it runs on a
 //! thread of its own.
 //!
-//! A protocol crate (ARC-protocol-crates-beside-the-core §10 to §14): it defines its own types and
+//! A protocol crate (ARC-roles-and-protocol-crates §16 to §20): it defines its own types and
 //! depends on no crate of the workspace that builds it. The caller applies its own rules, such as
 //! the context or the user a device profile names, before it hands a credential to the crate.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]

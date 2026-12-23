@@ -497,7 +497,7 @@ fn equal_in_constant_time(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// The node's answer to a read of its trap stream by the hub it follows
-/// (API-hub-link-drops-deleted-nodes §7).
+/// (API-hub-link-protocol §8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrapRead {
     /// The traps after the position, in the order of the stream; none where none follows yet.

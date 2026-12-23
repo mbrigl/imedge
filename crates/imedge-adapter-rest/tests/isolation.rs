@@ -36,7 +36,7 @@ fn worlds() -> Vec<(&'static str, World)> {
 
 // A token of one tenant that gets, updates, or deletes an object of another tenant receives
 // exactly the answer for a missing object, and nothing changes.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn an_object_of_another_tenant_answers_as_a_missing_one() {
     for (registry, world) in worlds() {
@@ -99,7 +99,7 @@ fn ids(page: &Json) -> BTreeSet<String> {
 
 // A list holds the objects of the token's tenant and the shared ones, and its total counts no
 // object of another tenant.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn a_list_holds_and_counts_no_object_of_another_tenant() {
     for (registry, world) in worlds() {
@@ -393,7 +393,7 @@ async fn a_stored_reference_to_an_object_without_a_tenant_stays_through_an_updat
 
 // A token without the role the description names for an operation is refused, and nothing
 // changes; the role admin holds every right of read.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn a_token_without_the_role_of_the_operation_is_refused() {
     for (registry, types) in registries() {
@@ -443,7 +443,7 @@ async fn a_token_without_the_role_of_the_operation_is_refused() {
 }
 
 // A request without a token, or with a token the hub never issued, is refused.
-// Verifies: SEC-rest-tokens-per-tenant
+// Verifies: SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn a_request_without_a_valid_token_is_refused() {
     for (registry, world) in worlds() {

@@ -2,8 +2,8 @@
 //! and `migrate-php`. The file is written new, never replacing one, through the walk of
 //! `crate::no_follow`, which follows no link on the way or in the file's place. Run as root, the
 //! command refuses a directory on the way that every user may write to without the sticky bit,
-//! or that a user owns whom it does not trust there (SEC-root-walks-named-paths). The file stays
-//! the command's own user's, readable by the group of the service.
+//! or that a user owns whom it does not trust there (SEC-root-commands-walk-and-give). The file
+//! stays the command's own user's, readable by the group of the service.
 
 use std::path::Path;
 

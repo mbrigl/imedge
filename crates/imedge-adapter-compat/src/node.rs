@@ -131,7 +131,7 @@ pub const METHODS: &[Method] = &[
 ];
 
 /// The settings of the hubs the edge node follows, which the edge's commands `hub follow` and
-/// `hub accept` read on the local socket alone (API-hub-link-drops-deleted-nodes §12, §13).
+/// `hub accept` read on the local socket alone (API-hub-link-protocol §17, §18).
 pub const HUB_SETTINGS: &str = "node.getHubSettings";
 
 /// The reload of those settings from the configuration file, which those commands call after they
@@ -366,7 +366,7 @@ fn connections(rpc: &CompatRpc) -> Value {
 }
 
 /// The PHP features whose work the node does in its role: `inventory`, which holds the central
-/// database, on a hub alone (ARC-roles-by-composition §4), `metrics` on every node, and `snmp`
+/// database, on a hub alone (ARC-roles-and-protocol-crates §9), `metrics` on every node, and `snmp`
 /// on an edge.
 fn features(role: NodeRole) -> Value {
     let mut names = Vec::new();
@@ -397,9 +397,9 @@ mod tests {
     use super::*;
 
     // The review of ticket 32: an edge node listed the hub's inventory feature. The role
-    // all-in-one is no program's since the hub runs as imedge-hub (ARC-roles-by-composition §3,
-    // §5), so each of the two programs lists the features of its own role.
-    // Verifies: ARC-roles-by-composition
+    // all-in-one is no program's since the hub runs as imedge-hub (ARC-roles-and-protocol-crates
+    // §8, §5), so each of the two programs lists the features of its own role.
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn each_role_lists_the_features_of_its_work() {
         let names = |role| {

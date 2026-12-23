@@ -1,5 +1,5 @@
 //! Models and logic of the IMEdge node. The crate performs no I/O and depends on pure utility
-//! crates only (ARC-protocol-crates-beside-the-core §1, §2).
+//! crates only (ARC-roles-and-protocol-crates §1, §2).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod context;

@@ -1,6 +1,6 @@
 //! The switch of the PHP hub to the Rust hub (`imedge-hub switch`, the README's runbook *Switching
 //! the hub*): the order of its steps, the undo of each, and its refusals
-//! (ARC-protocol-crates-beside-the-core §8). The hub's composition crate reads the configuration
+//! (ARC-roles-and-protocol-crates §14). The hub's composition crate reads the configuration
 //! and
 //! the PHP hub's files into a [`Plan`], refusing before anything changed where it cannot, and
 //! wires the ports: [`ServiceControl`] for the services of the host, [`PhpHubWatch`] for the PHP
@@ -787,7 +787,7 @@ mod tests {
         host.calls.take()
     }
 
-    // Verifies: ARC-protocol-crates-beside-the-core
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_switch_without_a_failure_leaves_the_hub_running_in_place_of_the_php_hub() {
         for mode in [Mode::Mysql, Mode::Sqlite] {
@@ -819,7 +819,7 @@ mod tests {
     // Criterion 3 of ticket 02 of the revision of 2026-12-07: each step fails in turn; each
     // failure leaves what the module's list says, the PHP hub and the shadow hub running as
     // before, a refusal before the stop of the PHP hub's effect saying nothing changed.
-    // Verifies: ARC-protocol-crates-beside-the-core
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn each_failing_step_leaves_both_hubs_as_before_and_what_the_list_says() {
         for mode in [Mode::Mysql, Mode::Sqlite] {
@@ -861,7 +861,7 @@ mod tests {
 
     // A refusal after a side effect names what it could not undo: each step of the undo fails in
     // turn after the start of the hub failed.
-    // Verifies: ARC-protocol-crates-beside-the-core
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_failing_undo_names_its_step_and_the_rollback() {
         for mode in [Mode::Mysql, Mode::Sqlite] {
@@ -894,7 +894,7 @@ mod tests {
 
     // Before the shadow hub stops, a failure starts the PHP hub again; where that fails too, the
     // message names it.
-    // Verifies: ARC-protocol-crates-beside-the-core
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_php_hub_that_does_not_start_again_is_named() {
         let host = Host::new(&["stop the PHP hub", "start the PHP hub again"]);
@@ -920,7 +920,7 @@ mod tests {
         }
     }
 
-    // Verifies: ARC-protocol-crates-beside-the-core
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_php_hub_that_keeps_running_or_runs_again_stops_the_switch() {
         // Its record stays fresh after the stop: it is started again, nothing changed.
@@ -975,7 +975,7 @@ mod tests {
 
     // The table of instances cannot be read: before the stop nothing changed; during the wait the
     // PHP hub is started again; at the check before the take-over the switch is undone.
-    // Verifies: ARC-protocol-crates-beside-the-core
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_table_of_instances_that_cannot_be_read_leaves_what_the_list_says() {
         for (read, refused, said) in [
@@ -1005,7 +1005,7 @@ mod tests {
         }
     }
 
-    // Verifies: ARC-protocol-crates-beside-the-core
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn another_hub_instance_on_the_php_hubs_database_is_refused_before_any_step() {
         let record = |pid, rust| InstanceRecord {

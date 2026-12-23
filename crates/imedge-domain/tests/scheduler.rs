@@ -15,7 +15,7 @@ const GOLDEN: &str = concat!(
     "/tests/golden/scheduler.slots.json"
 );
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_scheduler_spreads_the_targets_over_the_slots_as_the_php_scheduler_does() {
     let golden: Value = serde_json::from_str(&std::fs::read_to_string(GOLDEN).unwrap()).unwrap();
