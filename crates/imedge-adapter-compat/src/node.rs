@@ -398,7 +398,7 @@ mod tests {
 
     // The review of ticket 32: an edge node listed the hub's inventory feature. The role
     // all-in-one is no program's since the hub runs as imedge-hub (ARC-roles-and-protocol-crates
-    // §8, §5), so each of the two programs lists the features of its own role.
+    // §8, §10), so each of the two programs lists the features of its own role.
     // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn each_role_lists_the_features_of_its_work() {

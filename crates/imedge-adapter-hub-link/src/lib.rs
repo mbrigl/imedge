@@ -2,17 +2,17 @@
 //! link to the Rust hub its configuration names and holds it, reconnecting after it ends (§1). The
 //! link runs TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates on both sides,
 //! and refuses a hub whose certificate does not carry the UUID the configuration names (§2). The
-//! node says who it is in its hello, with a new sealing key for each hello (§6, §8), and keeps the
-//! link alive with pings until it falls silent (§10).
+//! node says who it is in its hello, with a new sealing key for each hello (§6, §9), and keeps the
+//! link alive with pings until it falls silent (§11).
 //!
-//! Over the link the node answers the hub's reads of its change stream (§7): the entries after the
+//! Over the link the node answers the hub's reads of its change stream (§8): the entries after the
 //! position the hub asks from, which the read acknowledges, at once where they follow, else once
 //! one arrives or after [`WAIT_AT_MOST`], within the bounds of the read and [`ANSWER_AT_MOST`].
 //! A read below what the node keeps gets the defined answer that names the position above which
 //! it keeps every entry. The node holds one read at a time, so no more than one answer of
 //! [`ANSWER_AT_MOST`] waits for the hub (§3).
 //!
-//! The node offers its trap stream to the hub it follows (§7, §12), where it keeps traps: it names
+//! The node offers its trap stream to the hub it follows (§8, §17), where it keeps traps: it names
 //! the message kind of the read in its hello, and answers a read as one of the change stream, with
 //! the traps after the position within the bounds of the read and [`ANSWER_AT_MOST`], or with the
 //! defined answer for a position at or below the traps it dropped by age or by the bound of all
@@ -21,20 +21,20 @@
 //! node: the trap stream drops a trap past its bounds whether a hub read it or not. The node holds
 //! one read of each stream at a time.
 //!
-//! The node takes the hub's assignments (§8): it names their message kind in its hello, opens
+//! The node takes the hub's assignments (§9): it names their message kind in its hello, opens
 //! each sealed secret in memory with the sealing key of that hello, and applies the assignment at
 //! once and in full through the use case of the targets, where the hub is the hub it follows and
 //! its certificate carries the control role, which a message that sends a credential requires
-//! (§9, §12). It acknowledges the generation of each assignment, saying whether it applied it.
+//! (§10, §17). It acknowledges the generation of each assignment, saying whether it applied it.
 //! An assignment names the node's tenant too, which the node holds each call to.
 //!
 //! The hub the node follows may change while the link is up, when the operator names another
-//! (§12). The node reads it at each message, and ends the link once it follows the link's hub
+//! (§17). The node reads it at each message, and ends the link once it follows the link's hub
 //! where it did not, or no longer follows it, so that the hub sends its whole assignment again
-//! after the next hello (§8); each hub reads the change stream on from its own position.
+//! after the next hello (§9); each hub reads the change stream on from its own position.
 //!
 //! The node answers the hub's calls of its management port and the hub's questions for its
-//! health (§9, §10), where it has the use case of the answers: it names their message kinds in
+//! health (§10, §11), where it has the use case of the answers: it names their message kinds in
 //! its hello, checks the role each call requires of the hub's certificate before it hands the
 //! call to that use case, which holds the call's origin to the node's tenant, and answers each
 //! call by its id at most [`CALLS_AT_MOST`] at once. An answer whose call's deadline passes

@@ -75,7 +75,7 @@ pub trait HubCertificates: Send + Sync {
 
     /// Where the certificate `certificate_der`, in DER, stands among those the CA recorded for
     /// `node`: the latest, the one the latest replaced, or another (API-hub-link-protocol
-    /// §3).
+    /// §14).
     ///
     /// # Errors
     /// When the record cannot be read.

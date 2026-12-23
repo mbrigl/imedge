@@ -97,21 +97,4 @@ cover:
 - mesh calls in both directions with PHP nodes;
 - identical RRD values.
 
-The tests that cite this ADR stand in these files:
-
-- `crates/imedge-adapter-php-hub/tests/links.rs`, `tests/mesh.rs`, and `tests/php_node.rs`, and
-  the unit tests of `src/stream.rs` and `src/targets.rs` of that crate;
-- `crates/imedge-adapter-compat/tests/snmp.rs` and `crates/imedge-adapter-compat/tests/socket.rs`;
-- `crates/imedge-adapter-icinga/tests/php_parity.rs`, `crates/imedge-adapter-icinga/tests/spool.rs`,
-  and the unit tests of `src/api.rs` and `src/perfdata.rs` of that crate;
-- `crates/imedge-adapter-rrd/tests/php_parity.rs`, `crates/imedge-adapter-rrd/tests/store.rs`, and
-  the unit tests of `src/layout.rs` and `src/store.rs` of that crate;
-- the unit tests of `crates/imedge-app/src/targets.rs`;
-- `crates/imedge-contract-tests/tests/suite.rs`, `crates/imedge-contract-tests/hub-rows.py`, and
-  `crates/imedge-contract-tests/switch-edge.py`;
-- `crates/imedge-domain/tests/definitions.rs`;
-- `crates/imedge-hub/tests/icinga.rs` and `crates/imedge-hub/tests/import.rs`;
-- `crates/imedge-node/tests/compat_over_links.rs`, `tests/golden_stream.rs`,
-  `tests/migrate_php.rs`, `tests/php_hub_peer_link.rs`, `tests/rrd_adopted.rs`, and
-  `tests/rrd_files.rs` of that crate;
-- `crates/imedge-php-schema/tests/rrd_files.rs`.
+Tests cite this ADR with `Verifies:`.

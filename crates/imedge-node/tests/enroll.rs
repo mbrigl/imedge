@@ -1090,7 +1090,7 @@ async fn an_enrollment_refuses_a_link_at_its_configuration_before_it_sends_the_t
 // configuration and the key's directory lie in two directories of the test's user, so that the
 // refusal names the configuration's. Uids other than the test's own stand for root and the
 // service user, so that the test's user is the third user.
-// Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
+// Verifies: SEC-root-commands-walk-and-give
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_enrollment_as_root_refuses_a_configuration_in_a_directory_of_a_third_user() {
     let own = nix::unistd::geteuid().as_raw();

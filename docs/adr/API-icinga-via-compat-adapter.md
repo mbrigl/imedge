@@ -70,14 +70,4 @@ The run of the suite against a running Rust node is an ignored test, since CI st
 session runs it by hand in the Dev Container, through `rust-node.py`, when it changes the compat
 RPC adapter or the contract cases.
 
-The tests that cite this ADR stand in these files:
-
-- `crates/imedge-contract-tests/tests/suite.rs` and `crates/imedge-contract-tests/rust-hub.py`;
-- `crates/imedge-adapter-compat/tests/socket.rs`, `tests/snmp.rs`, and `tests/hub.rs`, and the
-  unit tests of `src/snmp.rs` and `src/stream.rs` of that crate;
-- `crates/imedge-adapter-rrd/tests/store.rs` and the unit tests of
-  `crates/imedge-adapter-rrd/src/store.rs`;
-- the unit tests of `crates/imedge-app/src/discovery.rs`;
-- `crates/imedge-hub/tests/local_socket.rs`;
-- `crates/imedge-node/tests/compat_over_links.rs` and `crates/imedge-node/tests/peer_links.rs`;
-- `scripts/check-build.sh`, which finds no `node.wait` in a release binary (clause 5).
+Tests cite this ADR with `Verifies:`.

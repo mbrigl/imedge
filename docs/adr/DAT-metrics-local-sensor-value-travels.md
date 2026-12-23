@@ -121,24 +121,4 @@ Tests in `crates/imedge-node/tests/metrics_stay_local.rs` cite this ADR with `Ve
   `a_measurement_planted_in_another_record_on_the_hub_link_is_found` shows that its check finds a
   measured value on the hub link.
 
-Further tests that cite this ADR, by file:
-
-- `crates/imedge-adapter-rest/tests/special.rs`:
-  `a_token_reads_the_measurements_of_its_tenants_target_from_its_node`,
-  `a_file_of_the_hubs_own_store_is_read_by_its_recorded_tenant_alone`;
-- `crates/imedge-adapter-rrd/tests/php_parity.rs`:
-  `the_same_measurements_give_the_same_files_as_the_php_node`;
-- `crates/imedge-adapter-rrd/tests/store.rs`:
-  `the_store_creates_files_in_the_layout_of_today_and_writes_batches`;
-- `crates/imedge-app/src/calls.rs`: `the_hub_reads_its_own_stores_and_calls_the_nodes_for_the_rest`;
-- `crates/imedge-app/src/collect.rs`: `a_poll_maps_raw_values_into_the_metric_store`;
-- `crates/imedge-app/src/metric_store.rs`: `a_full_store_drops_measurements_and_counts_them`,
-  `a_collector_is_not_blocked_by_a_full_channel_or_a_hanging_store`,
-  `the_writer_takes_batches_and_counts_a_refused_one`;
-- `crates/imedge-hub/tests/calls.rs`:
-  `a_token_reads_the_measurements_graphs_and_jobs_of_its_node_over_the_hub`;
-- `crates/imedge-hub/tests/icinga.rs`:
-  `the_hub_keeps_icinga_performance_data_for_the_tenant_of_its_target`;
-- `crates/imedge-node/src/config.rs`: `the_measurements_go_to_the_store_the_snmp_feature_names`;
-- `crates/imedge-node/tests/service.rs`:
-  `the_node_stops_the_rrdcached_of_its_metric_store_and_starts_again`.
+Further tests cite this ADR with `Verifies:`.

@@ -1,5 +1,5 @@
 //! The hub's side of a hub link in the words of the domain (API-hub-link-protocol §6,
-//! §11): an edge node says who it is in its hello, and the hub registers it in its central
+//! §16): an edge node says who it is in its hello, and the hub registers it in its central
 //! inventory by UUID and name, by the rules the PHP hub registers its nodes by.
 
 use std::collections::HashSet;

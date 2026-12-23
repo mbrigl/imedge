@@ -242,28 +242,7 @@ Tests cite this ADR with `Verifies:`:
 - The architecture test asserts that only the composition crate of the hub depends on
   `imedge-adapter-clickhouse` (clause 4): `only_the_hub_wires_the_export_to_clickhouse` in
   `crates/imedge-node/tests/architecture.rs`.
-- Further tests that cite this ADR, by file:
-  - `crates/imedge-adapter-clickhouse/src/lib.rs`:
-    `the_time_of_a_row_is_its_utc_text_with_milliseconds`,
-    `a_batch_is_one_line_of_json_per_measurement_in_the_columns_of_the_table`,
-    `an_answer_is_redacted_before_it_is_cut`,
-    `the_user_is_replaced_where_it_is_a_word_of_its_own`, `the_settings_show_no_credential`,
-    `the_url_is_https_or_plain_http_to_the_loopback_and_holds_no_credential`,
-    `a_database_or_table_is_a_plain_name`;
-  - `crates/imedge-adapter-rrd/tests/store.rs`:
-    `the_store_reports_the_values_it_took_and_none_it_refused`;
-  - `crates/imedge-app/src/export.rs`: `each_measurement_becomes_one_row_with_its_time_and_unit`,
-    `a_full_queue_drops_its_oldest_batch_and_counts_it`,
-    `the_queue_holds_its_batches_while_clickhouse_is_unreachable_and_sends_them_after`,
-    `a_refused_batch_is_dropped_and_counted`, `the_pause_between_retries_grows_to_its_bound`,
-    `a_batch_that_does_not_fill_is_sent_after_its_wait`, `the_stop_ends_a_pause_between_retries`;
-  - `crates/imedge-app/src/performance.rs`: `the_export_gets_only_the_values_the_store_took`;
-  - `crates/imedge-hub/src/icinga.rs`:
-    `a_password_file_is_read_from_the_file_checked_and_never_through_a_link`,
-    `the_password_file_of_the_export_is_the_hubs_users_alone`;
-  - `crates/imedge-hub/tests/clickhouse.rs`:
-    `the_hub_exports_what_its_store_takes_and_holds_it_while_clickhouse_is_away`,
-    `a_full_queue_drops_the_oldest_batch_and_the_store_keeps_every_measurement`.
+- Further tests cite this ADR with `Verifies:`.
 
 `scripts/check-build.sh` fails when `cargo tree -i cc` lists a crate other than `ring` and
 `libsqlite3-sys`. `cargo deny check` fails on a banned crate.

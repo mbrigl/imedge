@@ -204,66 +204,7 @@ of the Icinga ingest, and the export. The same test asserts that the setting kee
 metric store: `the_setting_mysql_needs_its_section_and_takes_no_rest` in
 `crates/imedge-hub/src/config.rs`.
 
-Further tests that cite this ADR, by file:
-
-- `crates/imedge-adapter-php-mysql/src/configuration.rs`:
-  `an_address_of_4_bytes_is_ipv4_and_one_of_16_ipv6`;
-- `crates/imedge-adapter-php-mysql/src/lib.rs`: `a_database_shows_no_password`,
-  `each_setting_that_may_lose_a_commit_is_named_with_its_value_and_the_value_it_needs`;
-- `crates/imedge-adapter-php-mysql/tests/configuration.rs`:
-  `each_node_receives_its_own_targets_and_the_credentials_they_use`,
-  `a_credential_of_a_tenant_reaches_its_node_at_versions_14_and_15`;
-- `crates/imedge-adapter-php-mysql/tests/mysql.rs`:
-  `versions_14_and_15_open_and_keep_their_schema`,
-  `another_version_or_no_schema_is_refused_and_named`,
-  `nodes_register_as_the_php_hub_registers_them`,
-  `the_hub_records_itself_as_the_php_hub_registers_a_node`,
-  `the_hub_records_refreshes_and_stops_its_process`,
-  `a_fresh_record_refuses_and_stale_ones_are_removed`, `of_two_hubs_that_start_at_once_one_runs`,
-  `a_hub_whose_record_is_gone_records_itself_again_or_stops`,
-  `a_database_that_does_not_answer_holds_up_the_stop_for_a_bounded_time`;
-- `crates/imedge-adapter-php-mysql/tests/streams.rs`:
-  `a_create_of_a_row_that_exists_keeps_its_values_and_the_stream_flows_on`,
-  `a_clear_of_the_operator_during_a_batch_is_kept_and_read_by_it`,
-  `an_entry_of_a_record_type_without_a_table_stops_its_nodes_stream_alone`,
-  `the_foreign_keys_among_the_tables_of_rrd_files_hold`,
-  `a_server_that_may_lose_a_commit_is_refused_naming_each_setting`;
-- `crates/imedge-app/src/hub_link.rs`:
-  `a_dropped_node_is_refused_as_unknown_until_the_inventory_knows_it_again`;
-- `crates/imedge-hub/src/config.rs`: `the_store_is_the_hubs_own_by_default`,
-  `a_port_or_a_ca_the_hub_would_not_use_is_refused`,
-  `a_message_names_the_database_by_its_socket_or_its_host_and_port`;
-- `crates/imedge-hub/tests/compare.rs`:
-  `two_hubs_in_mysql_mode_fed_the_same_stream_differ_in_nothing_but_a_planted_change`;
-- `crates/imedge-hub/tests/import.rs`:
-  `the_import_command_takes_a_database_a_rust_hub_in_mysql_mode_wrote`;
-- `crates/imedge-hub/tests/import_without_mysql.rs`:
-  `a_build_without_the_mysql_mode_refuses_the_import_naming_the_feature`;
-- `crates/imedge-hub/tests/local_socket.rs`:
-  `a_stored_target_reaches_its_edge_node_within_5_seconds_of_the_ship_call`;
-- `crates/imedge-hub/tests/mysql.rs`: `the_hub_runs_on_versions_14_and_15_and_leaves_the_schema`,
-  `a_database_at_another_version_is_refused_and_named`,
-  `an_edge_node_registers_in_the_php_hubs_table_of_nodes`,
-  `a_hub_whose_name_another_node_holds_refuses_to_start`,
-  `a_hub_that_lost_the_lock_stops_naming_the_other_hub`,
-  `stopped_and_stale_records_are_removed_and_the_hub_starts`;
-- `crates/imedge-hub/tests/mysql_configuration.rs`:
-  `each_node_of_the_database_receives_its_own_and_a_change_within_the_period`,
-  `a_node_deleted_while_linked_is_dropped_and_refused_as_unknown`,
-  `the_edge_nodes_poll_their_targets_from_the_database_and_keep_no_secret`,
-  `the_wait_for_a_target_passes_over_a_stall_of_the_agent`;
-- `crates/imedge-hub/tests/mysql_streams.rs`:
-  `the_hub_in_mysql_mode_continues_each_stream_at_its_stored_position_after_a_kill`,
-  `the_hub_in_sqlite_mode_and_in_mysql_mode_hold_the_same_records`,
-  `an_entry_without_a_table_stops_its_nodes_stream_until_the_operator_clears_it`,
-  `a_server_that_may_lose_a_commit_keeps_the_hub_from_starting`;
-- `crates/imedge-hub/tests/switch.rs`:
-  `the_switch_refuses_and_changes_nothing_where_it_cannot_stop_the_php_hub_or_another_hub_writes`,
-  `a_failure_after_the_shadow_hub_stopped_undoes_the_switch_and_starts_both_hubs_again`,
-  `a_php_hub_that_runs_again_before_the_hub_takes_its_database_stops_the_switch_in_mysql_mode`,
-  `the_hubs_program_splits_an_all_in_one_php_node_into_two_configurations_that_switch_and_start`;
-- `crates/imedge-node/tests/architecture.rs`:
-  `the_php_schema_and_the_mysql_adapter_are_used_as_the_adr_says`.
+Further tests cite this ADR with `Verifies:`.
 
 No test decides clause 10. The plan of the module's move names the release that drops the MySQL
 mode, and the review of that plan checks it.

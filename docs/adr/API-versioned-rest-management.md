@@ -445,22 +445,7 @@ A test reads the coverage table and the central schema. It fails:
 - for a row that names a ticket whose file is gone and no resource type, special operation, table
   the module never reaches, or accepted gap.
 
-The tests that cite this ADR stand in these files:
-
-- `crates/imedge-adapter-rest/tests/`: `actions.rs`, `classification.rs`, `extensions.rs`,
-  `interface.rs`, `isolation.rs`, `places.rs`, and `special.rs`; and the unit tests of
-  `src/core.rs` and `src/special.rs` of that crate;
-- `crates/imedge-adapter-sqlite/tests/`: `classification.rs`, `credentials.rs`,
-  `metric_files.rs`, `places.rs`, `streams.rs`, `tenant_keys.rs`, and `traps.rs`; and the unit
-  tests of `src/lib.rs`, `src/configuration.rs`, and `src/resources/files.rs` of that crate;
-- `crates/imedge-hub/tests/`: `calls.rs`, `classification.rs`, `credentials.rs`, `icinga.rs`,
-  `import.rs`, `mysql.rs`, `places.rs`, `rest.rs`, and `traps.rs`; and the unit tests of
-  `src/config.rs` of that crate;
-- the unit tests of `crates/imedge-app/src/calls.rs`, `src/performance.rs`, and
-  `src/trap_forwarding.rs`;
-- `crates/imedge-adapter-admin/tests/admin.rs`;
-- `crates/imedge-adapter-rrd/tests/store.rs`;
-- `crates/imedge-contract-tests/tests/coverage.rs`, the test of the coverage table.
+Tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** that a resource description names no column of the PHP hub's
 schema (clause 18). Columns such as `label` are ordinary words, so a search finds false matches.

@@ -7,7 +7,7 @@
 //! where it cannot, and implements the use case's ports of the hub's files ([`HubFiles`]) and of
 //! the PHP hub's table of instances and listeners ([`PhpHubRecords`]). The control of the
 //! services is the systemd adapter's, by systemd's commands or by those the operator names
-//! (§9).
+//! (§15).
 //!
 //! - **MySQL mode** (DAT-mysql-mode-ends-with-rest §5, API-mysql-hub-serves-local-socket §7):
 //!   the hub's configuration names the PHP hub's database instead of the copy, the tmpfiles

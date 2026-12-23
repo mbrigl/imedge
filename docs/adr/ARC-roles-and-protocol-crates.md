@@ -108,11 +108,11 @@ that holds no use case, with protocol crates that depend on no crate of the core
 
 **Out of scope:**
 
-- which ports exist; the ADRs of the categories API and DAT add them. How a use case that a single
-  command runs is cut into ports is the change's to decide;
+- which ports exist; the ADRs of the categories API and DAT add them;
 - high availability of the hub;
 - the support of the PHP hub, which the Cargo feature `php-hub` of `imedge-node` lets a build leave
-  out, and whether to split its adapter;
+  out; whether its adapter splits, which
+  [API-hub-link-protocol §18](API-hub-link-protocol.md) decides;
 - where a protocol crate lives and how it is released;
 - whether `imedge-wire` and `imedge-link` become protocol crates;
 - the scenario engine and the recorded walks.
@@ -244,26 +244,9 @@ The structural test `crates/imedge-node/tests/architecture.rs` cites this ADR wi
 the other or on an adapter only the other role wires (clause 10). Its self-test
 `scripts/test-check-build.sh` cites this ADR with `Verifies:`.
 
-Further tests cite this ADR with `Verifies:`:
-
-- The roles and their configuration (clauses 6 to 9 and 12): `crates/imedge-domain/src/node.rs`,
-  `crates/imedge-node/src/config.rs`, `crates/imedge-node/src/main.rs`,
-  `crates/imedge-hub/src/config.rs`, `crates/imedge-adapter-compat/src/node.rs`,
-  `crates/imedge-node/tests/service.rs`, `crates/imedge-node/tests/scenarios.rs`,
-  `crates/imedge-node/tests/import_php.rs`, `crates/imedge-node/tests/migrate_php.rs`,
-  `crates/imedge-hub/tests/service.rs`, `crates/imedge-hub/tests/icinga.rs`,
-  `crates/imedge-hub/tests/compare.rs`, and `crates/imedge-hub/tests/switch.rs`.
-- The hub's Icinga ingest (clause 7): `crates/imedge-app/src/performance.rs`,
-  `crates/imedge-adapter-icinga/src/api.rs`, `crates/imedge-adapter-icinga/src/perfdata.rs`,
-  `crates/imedge-adapter-icinga/tests/icinga2.rs`, and
-  `crates/imedge-adapter-icinga/tests/spool.rs`.
-- The use cases that a command of a composition crate runs, tested with fakes of their ports
-  (clauses 13 and 14): `crates/imedge-app/src/run.rs`, `crates/imedge-app/src/snmp_targets.rs`,
-  `crates/imedge-app/src/switch.rs`, `crates/imedge-node/src/snmp_targets.rs`,
-  `crates/imedge-node/src/peer_links.rs`, and `crates/imedge-node/tests/service.rs`.
-- The protocol crates on their own types (clauses 16, 17, and 19):
-  `crates/proto-icmp/tests/echo.rs`, `crates/proto-snmp/tests/sweep.rs`, and
-  `crates/proto-tcp/tests/checker.rs`.
+A test of the configuration distribution asserts that an edge node receives only its own targets
+(clause 9), and `scripts/check-build.sh` builds both programs statically. Further tests cite this
+ADR with `Verifies:`.
 
 **Not mechanically decidable:** clauses 13 and 14, whether code of a composition crate is wiring or
 a use case. The review of a change to a composition crate holds them. This repository does not

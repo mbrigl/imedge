@@ -15,7 +15,7 @@ pub struct NodeIdentity {
 /// name, `edge`, `hub`, or `all-in-one`, in the configuration and on the command line alike. The
 /// program `imedge` runs the role edge and the program `imedge-hub` the role hub; an all-in-one
 /// host runs both programs, each as a service of its own, so neither program runs the role
-/// all-in-one (§3, §5), and each refuses it by name.
+/// all-in-one (§8, §10), and each refuses it by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum NodeRole {

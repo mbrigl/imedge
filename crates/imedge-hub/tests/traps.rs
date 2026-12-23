@@ -1,5 +1,5 @@
 //! The traps of the edge nodes as the hub's program forwards them (API-hub-link-protocol
-//! §7, ticket 13 of the hub): the hub as a process with its SQLite database, its REST interface,
+//! §8, ticket 13 of the hub): the hub as a process with its SQLite database, its REST interface,
 //! and `[icinga.api]` naming a test double of the Icinga API, a TLS server of a CA of the test; on
 //! the other side the edge node's adapter with a state store of its own that keeps the traps. The
 //! hub reads each node's trap stream, keeps the traps once, sends each to the double as the result

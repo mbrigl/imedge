@@ -51,7 +51,7 @@ pub const HEALTH_KIND: u32 = 11;
 
 /// The number of the message kind of a read of the trap stream in a frame, which a node names in
 /// the kinds of its hello where it offers its trap stream (API-hub-link-protocol §5,
-/// §7).
+/// §8).
 pub const TRAPS_KIND: u32 = 13;
 
 /// The number of the message kind of a renewal of the node's certificate in a frame

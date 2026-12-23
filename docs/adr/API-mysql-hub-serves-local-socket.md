@@ -278,15 +278,4 @@ Tests cite this ADR with `Verifies:`.
   - that the user `imedge` is not a member of `imedge-web`;
   - that `/usr/lib/tmpfiles.d/imedge.conf` holds the entry for `/run/imedge` alone.
 
-The tests that cite this ADR stand in these files:
-
-- `crates/imedge-hub/tests/local_socket.rs`, `tests/store.rs`, `tests/shadow.rs`,
-  `tests/switch.rs`, `tests/change_streams.rs`, and `tests/packaging.rs`, and the unit tests of
-  `src/composition.rs`, `src/config.rs`, and `src/local_socket.rs` of that crate;
-- `crates/imedge-adapter-admin/tests/admin.rs`;
-- `crates/imedge-adapter-compat/tests/hub.rs`;
-- `crates/imedge-adapter-sqlite/tests/store.rs`;
-- `crates/imedge-adapter-systemd/tests/activation.rs`;
-- `crates/imedge-node/tests/import_php.rs`;
-- `crates/imedge-contract-tests/rust-hub.py`, `shadow-hub.py`, and `switch-hub.py`;
-- `scripts/check-install.sh`, which `scripts/check-build.sh --install` runs.
+Tests cite this ADR with `Verifies:`.

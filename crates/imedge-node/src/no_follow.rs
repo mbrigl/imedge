@@ -79,7 +79,7 @@ const DIRECTORY: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_NOFOLLOW);
 
 /// How a walk makes a directory that is missing: of the mode `mode`, and as the user `root`, the
-/// uid that `main.rs` passed down as root's (SEC-root-commands-walk-and-give §6, §1).
+/// uid that `main.rs` passed down as root's (SEC-root-commands-walk-and-give §6, §5).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Making {
     pub(crate) root: u32,
@@ -128,7 +128,7 @@ pub(crate) fn walk_visiting(
 /// directory gets the mode, whatever the umask. The name is opened again after the `mkdirat`, so
 /// another process may have put a directory of its own or of root's there; one that holds an
 /// entry keeps its mode, and one of root's that holds none holds nothing of root's
-/// (SEC-root-commands-walk-and-give §1).
+/// (SEC-root-commands-walk-and-give §5).
 fn make_at(
     parent: &OwnedFd,
     name: &OsStr,
@@ -610,7 +610,7 @@ fn shut_to_every_user(stat: &FileStat, path: &Path) -> Result<(), String> {
 
 /// The owner of `/`, root on a host, whose directories, such as `/tmp`, a walk passes. It is
 /// read from `/`, which only root may replace, so that no uid is compared with 0 here
-/// (SEC-root-commands-walk-and-give §9, §9).
+/// (SEC-root-commands-walk-and-give §9).
 fn owner_of_root() -> Result<u32, String> {
     stat("/")
         .map(|stat| stat.st_uid)
@@ -1832,7 +1832,7 @@ mod tests {
         )
     }
 
-    // SEC-root-commands-walk-and-give §9, §10, §9, and the backlog entry
+    // SEC-root-commands-walk-and-give §9, §10, and the backlog entry
     // root-walks-through-directories-of-a-third-user: a directory of a third user on the way, or
     // in the file's place, is refused by the first pass and by the second, which makes nothing
     // below it. The test's user is that third user; `/tmp` and the directories above the first

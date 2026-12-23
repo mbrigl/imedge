@@ -635,7 +635,7 @@ fn parse_peer(text: &str) -> Result<(String, uuid::Uuid), String> {
 /// effective uid `euid` being 0, the import refuses a directory on the way to a file it reads
 /// that every user may write to without the sticky bit, or that a user owns other than root and,
 /// from the home down, the owner of `home`, which already controls its files ([`given_as`],
-/// SEC-root-commands-walk-and-give §12, SEC-root-commands-walk-and-give §11).
+/// SEC-root-commands-walk-and-give §12, §11).
 /// Each directory above `home` must be root's. The import gives nothing.
 fn import_node(
     home: &Path,
@@ -872,7 +872,7 @@ mod tests {
     // Decision 43 of the hub's pull request: run as root, `imedge enroll` gives its files to
     // the service user imedge of the group imedge, and refuses where either does not exist; run
     // as another user, it gives them to nobody and reads neither file.
-    // SEC-root-commands-walk-and-give §2: `migrate-php` gives what it made to the user of `--owner`
+    // SEC-root-commands-walk-and-give §6: `migrate-php` gives what it made to the user of `--owner`
     // where the uid is 0 alone.
     // Verifies: API-hub-link-protocol, SEC-root-commands-walk-and-give
     #[test]
@@ -1468,7 +1468,7 @@ mod tests {
     // root before that (SEC-root-commands-walk-and-give, D58). Run as another user, a command, with
     // or without `--hub-link`, looks no user up, and still refuses a link; `rpc` with `--socket`
     // reads neither the configuration nor a table.
-    // Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_commands_that_read_the_configuration_as_root_trust_the_service_user_imedge() {
         let own = nix::unistd::geteuid().as_raw();

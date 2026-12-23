@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 # A protocol crate declares its licence and stays unpublished itself, not through the workspace
-# (OPS-protocol-crates-here-under-mit §6, OPS-protocol-crates-here-under-mit §3).
+# (OPS-protocol-crates-here-under-mit §6, §3).
 license = "MIT"
 publish = false
 

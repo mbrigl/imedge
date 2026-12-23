@@ -256,51 +256,7 @@ Tests of the PKI adapter and of the hub as a process cite this ADR with `Verifie
 - past two thirds of its validity, the hub renews its node certificate with a new key and the
   same roles. A hub without `keys/node.pem` issues a new one (clause 22).
 
-The tests that cite it today:
-
-- `crates/imedge-adapter-pki/src/ca.rs`:
-  `the_ca_certificate_is_a_p256_ca_of_path_length_0_that_signs_certificates`,
-  `a_request_becomes_a_node_certificate_with_uuid_and_roles_signed_with_p256`,
-  `a_request_that_does_not_verify_or_names_no_node_is_refused`,
-  `each_serial_number_is_positive_random_and_128_bits_long`,
-  `the_ca_reads_back_from_its_files_and_refuses_another_key`, and
-  `a_certificate_starts_being_valid_a_clock_skew_before_its_issue`.
-- `crates/imedge-adapter-pki/src/custody.rs`:
-  `the_first_start_creates_the_ca_with_its_modes_and_records_its_fingerprint`,
-  `key_files_without_a_record_are_recorded_and_a_record_without_them_creates_nothing`,
-  `a_missing_file_a_foreign_key_a_replaced_certificate_or_an_open_key_is_refused`,
-  `a_key_left_by_an_interrupted_creation_is_refused_with_how_to_go_on`,
-  `an_open_node_key_of_the_hub_is_refused_naming_the_file`,
-  `the_hubs_own_certificate_is_issued_kept_and_renewed_with_a_new_key`, and
-  `issued_certificates_are_recorded_and_unidentified_ones_found`.
-- `crates/imedge-adapter-admin/tests/admin.rs`:
-  `ca_sign_refuses_an_unknown_role_and_a_request_that_is_no_base64`.
-- `crates/imedge-app/src/certificates.rs`:
-  `a_certificate_without_uuid_and_roles_is_listed_until_its_node_is_reissued`.
-- `crates/imedge-hub/src/config.rs`: `the_hub_link_listens_where_the_section_says`.
-- `crates/imedge-hub/tests/ca.rs`:
-  `a_hub_that_creates_its_ca_holds_its_own_certificate_which_an_edge_node_accepts`,
-  `the_hub_renews_its_own_certificate_with_a_new_key_past_two_thirds`,
-  `the_backup_holds_no_ca_key_and_a_restore_keeps_the_ca`,
-  `the_hub_refuses_to_start_with_a_replaced_ca_certificate`, and
-  `the_overview_lists_certificates_without_uuid_and_roles_until_they_are_reissued`.
-- `crates/imedge-hub/tests/enrollment.rs`:
-  `a_token_enrolls_a_new_node_once_whose_hub_link_then_comes_up`.
-- `crates/imedge-hub/tests/hub_link.rs`:
-  `an_untrusted_certificate_no_alpn_or_a_certificate_without_uuid_registers_nothing`.
-- `crates/imedge-hub/tests/switch.rs`:
-  `the_switch_in_mysql_mode_stops_the_php_hub_first_and_the_rollback_keeps_the_rows` and
-  `the_switch_in_sqlite_mode_imports_after_the_stop_into_a_database_that_replaces_the_shadow_one`.
-- `crates/imedge-node/tests/enroll.rs`:
-  `an_edge_node_enrolls_and_keeps_its_certificate_of_the_php_hubs_ca`.
-- `crates/imedge-node/tests/hub_link_certificates.rs`:
-  `trust_for_the_hub_link_refuses_two_cas_and_keeps_the_one_it_has`,
-  `certificate_for_the_hub_link_refuses_another_nodes`, and
-  `certificate_and_trust_for_the_hub_link_as_root_give_their_files_to_the_service_user`.
-- `crates/imedge-node/tests/peer_links.rs`:
-  `a_certificate_of_the_hubs_ca_without_the_admin_role_cannot_administer`.
-- `crates/imedge-node/tests/two_cas.rs`:
-  `the_peer_link_takes_the_php_certificate_and_the_hub_link_the_hubs`.
+Tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** that the key is zeroed when dropped, and that the runbook names
 the removal of the PHP hub's CA, are review.

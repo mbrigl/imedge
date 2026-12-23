@@ -463,7 +463,7 @@ fn get_over_tls(address: &str, ca: &TestCa, path: &str, token: &str) -> (u16, Js
 // A client that trusts the hub's CA reads the REST interface over TLS with its token, over
 // HTTP/1.1; a request in plain HTTP to the same port gets no HTTP answer, and one without a token
 // over TLS is refused.
-// Verifies: SEC-rest-tls-and-tenant-tokens, SEC-rest-tls-and-tenant-tokens
+// Verifies: SEC-rest-tls-and-tenant-tokens
 #[test]
 fn a_client_reads_the_interface_over_tls() {
     let (hub, address) = tls_hub("rest-tls");

@@ -198,7 +198,7 @@ section, until a release makes the copy unneeded.
 - The third change may pass `false` at the call of `bind_udp_socket`, or may add an option of the
   builder whose default is off. Either needs no ADR, as long as no UDP socket that async-snmp or
   the adapter binds sets `SO_REUSEADDR`.
-- The copy may gain a unit test of the bind. The test of the adapter decides clause 6.
+- The copy may gain a unit test of the bind. The test of the adapter decides clauses 6 and 7.
 
 ## Alternatives considered
 

@@ -3,7 +3,7 @@
 //! (ARC-roles-and-protocol-crates §4), and `EventSink` by lines to the journal. It takes the
 //! sockets systemd passes the node by socket activation. For the hub's switch it implements
 //! `ServiceControl` by systemd's commands, or by the commands the operator names, and for its
-//! migration of a PHP node `EdgeProgram` by the edge's program (§9).
+//! migration of a PHP node `EdgeProgram` by the edge's program (§15).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod activation;

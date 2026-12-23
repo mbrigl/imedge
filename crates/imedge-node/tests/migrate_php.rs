@@ -367,7 +367,7 @@ fn migrate_as_root(
 // The review of 2026-11-29: the runbook had root run chown -R on files in directories of the
 // service user, which could swap a directory for a link and so get a directory of root's. The
 // migration gives what its walk made to the service user itself (SEC-root-commands-walk-and-give
-// §7): the key, the certificate, and the CA certificate, and their directory, the state store,
+// §15): the key, the certificate, and the CA certificate, and their directory, the state store,
 // and each store's inventory, and the directories of rrdcached it made. The test runs the
 // migration by the library, the test's user standing for root, which it passes as root's uid,
 // and for the service user, with a group of the test's user other than its own, since only root

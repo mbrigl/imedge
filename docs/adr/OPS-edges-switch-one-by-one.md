@@ -92,22 +92,7 @@ Tests cite this ADR for the rows a migration takes over:
 - a silent target keeps its rows;
 - a context of a scenario that times out deletes nothing.
 
-The tests that cite this ADR with `Verifies:` stand in these files:
-
-- `crates/imedge-adapter-php-hub/src/hub_db.rs`, `crates/imedge-adapter-php-hub/src/stream.rs`,
-  `crates/imedge-adapter-php-hub/tests/compare.rs`, and
-  `crates/imedge-adapter-php-hub/tests/php_node.rs`;
-- `crates/imedge-adapter-rrd/src/inventory.rs` and `crates/imedge-adapter-rrd/tests/store.rs`;
-- `crates/imedge-adapter-store/tests/store.rs`;
-- `crates/imedge-app/src/answer.rs`, `crates/imedge-app/src/inventory.rs`,
-  `crates/imedge-app/src/metric_files.rs`, `crates/imedge-app/src/snmp_collect.rs`, and
-  `crates/imedge-app/src/snmp_targets.rs`;
-- `crates/imedge-node/src/composition.rs`, `crates/imedge-node/src/main.rs`,
-  `crates/imedge-node/src/migrate_php.rs`, and `crates/imedge-node/src/no_follow.rs`;
-- `crates/imedge-node/tests/import_php.rs`, `crates/imedge-node/tests/migrate_php.rs`,
-  `crates/imedge-node/tests/packaging.rs`, `crates/imedge-node/tests/rrd_adopted.rs`, and
-  `crates/imedge-node/tests/switched_rows.rs`;
-- `crates/imedge-contract-tests/switch-edge.py`.
+Tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** the order of the steps of a switch is a matter of the runbook,
 which the human reviews.

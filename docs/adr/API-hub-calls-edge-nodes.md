@@ -427,12 +427,4 @@ Tests cite this ADR with `Verifies:`.
   whatever the node's text. It answers an address outside the allowed networks with -32006 and
   logs it.
 
-The tests that cite this ADR stand in these files, under `crates/`:
-
-- `imedge-app`: `src/calls.rs`, `src/snmp_management.rs`, `src/snmp_targets.rs`;
-- `imedge-adapter-hub-link`: `src/lib.rs`;
-- `imedge-adapter-node-link`: `src/calls.rs`, `src/lib.rs`;
-- `imedge-adapter-compat`: `tests/hub.rs`;
-- `imedge-adapter-rest`: `tests/actions.rs`, `tests/special.rs`;
-- `imedge-hub`: `tests/calls.rs`, `tests/distribution.rs`, `tests/hub_link.rs`;
-- `imedge-node`: `tests/follow_and_accept.rs`.
+Tests cite this ADR with `Verifies:`.

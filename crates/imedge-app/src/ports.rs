@@ -939,7 +939,7 @@ pub trait SwitchFiles {
 
 /// The edge's program, which writes the edge's part of a PHP node of the role all-in-one
 /// (ARC-roles-and-protocol-crates §8): an adapter runs it, so that the hub's crate does not depend
-/// on the edge's (ARC-roles-and-protocol-crates §10, ARC-roles-and-protocol-crates §15).
+/// on the edge's (ARC-roles-and-protocol-crates §10, §15).
 pub trait EdgeProgram {
     /// The configuration of the edge node of the PHP node under `home`, beside the hub, read with
     /// the environment files `env_files` of the PHP node's unit.

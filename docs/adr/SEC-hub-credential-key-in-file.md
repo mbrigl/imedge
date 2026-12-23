@@ -196,31 +196,7 @@ assert:
   at `keys/credential.key` (clause 14);
 - the logs of the hub hold neither the key nor a secret of a credential.
 
-The tests that cite it today:
-
-- `crates/imedge-adapter-sqlite/src/seal.rs`:
-  `a_sealed_value_opens_for_its_credential_field_and_key_alone`.
-- `crates/imedge-adapter-sqlite/tests/credentials.rs`:
-  `a_credential_is_sealed_in_the_database_and_its_copy_and_opens_after_a_restart`,
-  `a_sealed_value_copied_to_another_credential_or_field_does_not_open`,
-  `a_restore_opens_with_its_key_file_and_refuses_without_it`,
-  `the_store_refuses_a_key_open_to_others`,
-  `a_rotation_opens_every_credential_with_the_new_key_and_none_with_the_old`,
-  `a_rotation_broken_off_starts_with_the_key_the_check_names`,
-  `a_rotation_fails_where_a_reader_keeps_the_wal`,
-  `the_source_opens_the_secrets_of_the_nodes_tenant_alone`, and
-  `a_changed_or_deleted_secret_leaves_no_ciphertext_in_the_database`.
-- `crates/imedge-adapter-sqlite/tests/import.rs`:
-  `the_store_writes_the_snapshot_once_with_each_secret_sealed`.
-- `crates/imedge-app/src/import.rs`: `an_object_shows_no_secret`.
-- `crates/imedge-hub/tests/credentials.rs`:
-  `an_admin_token_writes_targets_and_credentials_and_no_secret_leaves_the_hub` and
-  `the_credentials_open_after_a_restart_a_restore_and_a_rotation`.
-- `crates/imedge-hub/tests/distribution.rs`:
-  `each_node_receives_its_own_targets_and_credentials_sealed_to_it`.
-- `crates/imedge-hub/tests/import.rs`:
-  `the_command_imports_a_php_hubs_database_and_reports_what_it_keeps_otherwise` and
-  `the_nodes_of_two_tenants_receive_their_own_targets_and_credentials_from_the_import`.
+Tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** that the key is zeroed when dropped, and that no error text
 carries the key, are review.

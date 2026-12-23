@@ -108,19 +108,7 @@ with the extension `.snmprec`, stands in a protocol crate (clauses 6 and 7). The
 crate depends on a crate of this workspace keeps the domain's types out of the protocol crates.
 Each test cites this ADR with `Verifies:`.
 
-Further tests of the scenarios, the profiles, the scheduler, and the collectors cite this ADR
-with `Verifies:` (clauses 1 to 5):
-
-- in the domain: `crates/imedge-domain/src/scenario.rs`,
-  `crates/imedge-domain/src/scenario/mapping.rs`, `crates/imedge-domain/src/schedule.rs`,
-  `crates/imedge-domain/tests/captured.rs`, `crates/imedge-domain/tests/definitions.rs`,
-  `crates/imedge-domain/tests/mib_scenarios.rs`, `crates/imedge-domain/tests/profiles.rs`,
-  `crates/imedge-domain/tests/routing.rs`, and `crates/imedge-domain/tests/scheduler.rs`;
-- in the application crate: `crates/imedge-app/src/collect.rs`, `crates/imedge-app/src/plan.rs`,
-  `crates/imedge-app/src/snmp_collect.rs`, and `crates/imedge-app/src/targets.rs`;
-- in the adapters and the edge: `crates/imedge-adapter-icmp/tests/icmp.rs`,
-  `crates/imedge-adapter-snmp/tests/routing.rs`, `crates/imedge-adapter-tcp/tests/php_parity.rs`,
-  `crates/imedge-node/src/config.rs`, and `crates/imedge-node/tests/scenarios.rs`.
+Further tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** clauses 8 and 9. The review of a change to the test data holds
 clause 8; clause 9 waits for the discovery solution.

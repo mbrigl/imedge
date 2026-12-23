@@ -707,8 +707,8 @@ impl Config {
     /// The text of the file `path` that the operator named, read through the walk `named`, and
     /// the configuration it loads to. The read follows no link on the way or in the file's place,
     /// refuses a file with a second hard link or of more than [`CONFIG_AT_MOST`] bytes, and, where
-    /// the command runs as root, a directory as the walk does (SEC-root-commands-walk-and-give §19,
-    /// SEC-root-commands-walk-and-give §19).
+    /// the command runs as root, a directory as the walk does (SEC-root-commands-walk-and-give
+    /// §19).
     pub(crate) fn read_named(path: &Path, named: Walker) -> Result<(String, Self), String> {
         let text = no_follow::read_named(path, named, CONFIG_AT_MOST)?;
         let config = Self::parse(&text, path).map_err(|e| e.to_string())?;

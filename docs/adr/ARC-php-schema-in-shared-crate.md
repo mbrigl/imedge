@@ -216,28 +216,7 @@ The architecture test in `crates/imedge-node/tests/architecture.rs` cites this A
   depends on `imedge-adapter-php-mysql`, or when that adapter depends on `imedge-wire`
   (clause 7).
 
-Further tests cite this ADR with `Verifies:`:
-
-- `crates/imedge-php-schema/tests/golden.rs` replays the golden scenario results through the
-  translation. It compares them with the PHP node's stream entries in table, action, key,
-  checksum, key properties, and value (clause 2). `crates/imedge-php-schema/src/` and its other
-  tests, `producers.rs`, `rrd_files.rs`, and `schema.rs`, test the translation too.
-- `crates/imedge-contract-tests/hub-rows.py` lets two hubs, a PHP hub and the Rust hub in MySQL
-  mode, ingest the same change streams. The comparison of their rows finds no difference
-  (clauses 2 and 7). `crates/imedge-adapter-php-mysql/tests/mysql.rs`,
-  `crates/imedge-adapter-php-mysql/tests/streams.rs`, `crates/imedge-hub/tests/mysql.rs`, and
-  `crates/imedge-hub/tests/mysql_streams.rs` test the MySQL adapter and its wiring (clause 7).
-- `crates/imedge-contract-tests/rust-hub.py` runs the compatibility contract suite against the
-  hub's local socket in MySQL mode. It runs the cases of `node.getDbStream`, and lists the cases
-  of `node.streamDbChanges` as deviations, each with its reason in the architecture overview
-  (clause 9). `crates/imedge-hub/tests/local_socket.rs` tests the same socket.
-- The edge's PHP-hub adapter, its link, trust, and calls (clauses 3 to 5):
-  `crates/imedge-adapter-php-hub/src/link.rs`, `crates/imedge-adapter-php-hub/src/stream.rs`,
-  `crates/imedge-adapter-php-hub/src/targets.rs`, and the tests `links.rs`, `mesh.rs`, and
-  `withheld.rs` under `crates/imedge-adapter-php-hub/tests/`; on the edge,
-  `crates/imedge-node/src/peer_links.rs` and the tests `compat_over_links.rs`, `golden_stream.rs`,
-  `peer_links.rs`, `php_hub_peer_link.rs`, `rrd_files.rs`, and `switched_rows.rs` under
-  `crates/imedge-node/tests/`; and `crates/imedge-app/src/calls.rs`.
+Further tests cite this ADR with `Verifies:`.
 
 `scripts/check-build.sh` fails when `cargo tree` of `imedge-hub` without the MySQL feature lists
 `imedge-php-schema` or `imedge-adapter-php-mysql` (clause 8).

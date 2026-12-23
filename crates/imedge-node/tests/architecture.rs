@@ -7,9 +7,9 @@
 //! - No crate of tokio, sqlx, redb, rustls, reqwest, axum, or a collector library is among the
 //!   dependencies, direct or transitive, of either (§2).
 //! - Each adapter crate, `imedge-adapter-<name>`, depends on the application crate and on no
-//!   other adapter crate (§4, §6).
+//!   other adapter crate (§4, §5).
 //! - No workspace crate but the composition crates, `imedge-node` of the edge and `imedge-hub` of
-//!   the hub, depends on an adapter crate (§5, ARC-roles-and-protocol-crates §10). Which adapters
+//!   the hub, depends on an adapter crate (§11, ARC-roles-and-protocol-crates §10). Which adapters
 //!   each of them may wire, and that neither depends on the other, the `cargo tree` gate of
 //!   `scripts/check-build.sh` holds.
 //! - No collector crate contains mapping logic (ARC-scenarios-neutral-in-domain §2); a collector
@@ -42,8 +42,7 @@
 //!   hub, and no position in the form of a Redis stream ID (API-hub-link-protocol §16).
 //! - No code of the `src/` of the edge's program but `main.rs` reads the effective uid, and none
 //!   but the walk's module `no_follow.rs` gives a file to another user or changes its mode, not
-//!   even to keep a file's own owner or mode (SEC-root-commands-walk-and-give §6, §1,
-//!   SEC-root-commands-walk-and-give §1).
+//!   even to keep a file's own owner or mode (SEC-root-commands-walk-and-give §6, §1).
 //!   The search reads the code outside the tests as the search for a process does, and finds the
 //!   calls by their names as whole words; a call reached by another name escapes it.
 //! - The protocol crates, `proto-<name>`, are members of the workspace and depend on no other
@@ -51,7 +50,7 @@
 //!   (ARC-roles-and-protocol-crates §18, OPS-protocol-crates-here-under-mit §1); each carries
 //!   `license = "MIT"`, `LICENSE`, `README.md`, and a `NOTICE.md` that names the repository of
 //!   each of its markers of im-edge, and stays unpublished while async-snmp is patched
-//!   (OPS-protocol-crates-here-under-mit §2, §3, OPS-protocol-crates-here-under-mit §6 to §8);
+//!   (OPS-protocol-crates-here-under-mit §2, §3, §6 to §8);
 //!   the `NOTICE.md` and the `README.md` of `proto-snmp` name, in backquotes, the function of each
 //!   local change of async-snmp that `vendor/NOTICE.md` lists, and that list names each file of
 //!   the copy under `vendor/async-snmp` that holds a comment `Local patch of imedge-rs`;
@@ -315,7 +314,7 @@ fn the_application_depending_on_an_adapter_fails() {
     );
 }
 
-// Verifies: ARC-roles-and-protocol-crates, ARC-roles-and-protocol-crates
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
     for root in ROOTS {
@@ -1708,7 +1707,7 @@ const GIVES: [&str; 7] = [
 ];
 
 /// The walk's module of the edge's program, which holds every give (SEC-root-commands-walk-and-give
-/// §3).
+/// §1).
 const WALK_MODULE: &str = "src/no_follow.rs";
 
 /// Where the word `word` stands whole in `code`.
@@ -1724,8 +1723,8 @@ fn words_at(code: &str, word: &str) -> Vec<usize> {
 }
 
 /// Each call of the edge's program against SEC-root-commands-walk-and-give in `files`, path and
-/// text of its `src/`: a read of the effective uid outside `main.rs` (§2), and a give or a change
-/// of mode of [`GIVES`] outside the walk's module (§3), the writes by path of
+/// text of its `src/`: a read of the effective uid outside `main.rs` (§6), and a give or a change
+/// of mode of [`GIVES`] outside the walk's module (§1), the writes by path of
 /// SEC-root-commands-walk-and-give among them.
 fn give_violations(files: &[(String, String)]) -> Vec<String> {
     let mut found = Vec::new();
@@ -1768,7 +1767,7 @@ fn edge_sources() -> Vec<(String, String)> {
 // effective uid, and none but the walk's module gives a file to another user or changes its
 // mode. SEC-root-commands-walk-and-give §1: the writes by path of `--output`, `hub follow`, and
 // `hub accept` keep their owner and mode in the walk's module too, so no call outside it passes.
-// Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn only_main_reads_the_effective_uid_and_only_the_walk_gives() {
     let files = edge_sources();
@@ -1786,7 +1785,7 @@ fn only_main_reads_the_effective_uid_and_only_the_walk_gives() {
 // a comment, a string, and the walk's module are not. SEC-root-commands-walk-and-give §1: the calls
 // that main.rs's write_output and hub_command.rs's replace made before are found, since the
 // walk's module now holds them.
-// Verifies: SEC-root-commands-walk-and-give, SEC-root-commands-walk-and-give
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn a_read_of_the_effective_uid_or_a_give_outside_their_place_is_found() {
     let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
@@ -2247,7 +2246,7 @@ fn package_violations(package: &Package, patched: bool) -> Vec<String> {
     found
 }
 
-// Verifies: OPS-protocol-crates-here-under-mit, OPS-protocol-crates-here-under-mit
+// Verifies: OPS-protocol-crates-here-under-mit
 #[test]
 fn each_protocol_crate_carries_its_licence_and_notices() {
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
@@ -2270,7 +2269,7 @@ fn each_protocol_crate_carries_its_licence_and_notices() {
     );
 }
 
-// Verifies: OPS-protocol-crates-here-under-mit, OPS-protocol-crates-here-under-mit
+// Verifies: OPS-protocol-crates-here-under-mit
 #[test]
 fn a_protocol_crate_without_its_licence_or_notices_is_found() {
     let package = Package {

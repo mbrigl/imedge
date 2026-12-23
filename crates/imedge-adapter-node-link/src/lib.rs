@@ -2,15 +2,15 @@
 //! its edge nodes open, over TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates
 //! on both sides (§2), reads each node's hello, and registers the node in its central inventory
 //! through the registration of the application crate (§6). It then keeps the link alive with pings
-//! and ends it when it falls silent (§10). The hub opens no link and passes no message on (§1).
+//! and ends it when it falls silent (§11). The hub opens no link and passes no message on (§1).
 //!
-//! Over each link the hub reads the node's change stream (§7): it asks from the position the
+//! Over each link the hub reads the node's change stream (§8): it asks from the position the
 //! ingest of the application crate committed for the node, hands what the node answers to that
 //! ingest, and asks again from the position the ingest returns once it is durable, one read at a
 //! time. A stream that stopped on an error is read on once an operator cleared the error, which
 //! the link looks for every [`STOPPED_LOOK_EVERY`].
 //!
-//! Over each link whose node offers its trap stream, the hub reads it (§7) through the forwarding
+//! Over each link whose node offers its trap stream, the hub reads it (§8) through the forwarding
 //! of the application crate, one read at a time from the position up to which the hub kept and
 //! forwarded every trap: it keeps the answer's traps in its store, sends the event of each to the
 //! receiver of trap events, tries a trap again while the receiver cannot be asked, and asks from
@@ -23,7 +23,7 @@
 //! position above the one asked from.
 //!
 //! Over each link whose node takes assignments, the hub sends the node its whole assignment from
-//! the distribution of the application crate (§8): after the hello, and again whenever a change
+//! the distribution of the application crate (§9): after the hello, and again whenever a change
 //! passes the point of the distribution, or a periodic comparison asks, and the node's assignment
 //! differs from the one sent last by more than the health of its targets. The links read the
 //! assignments at most [`ASSIGNMENT_READS_AT_ONCE`] at once.
@@ -33,9 +33,9 @@
 //! tenant is logged with its UUID and the reason, never a secret.
 //!
 //! Over each link whose node answers calls, the hub calls the operations of the node's management
-//! port for the REST interface through [`Links`] (§9), each with its origin and a deadline, and
+//! port for the REST interface through [`Links`] (§10), each with its origin and a deadline, and
 //! hands back the node's answer by its id. Over each link whose node reports its health, the hub
-//! asks for it once the link is up and every [`HEALTH_EVERY`] (§10); [`Links`] keeps it with
+//! asks for it once the link is up and every [`HEALTH_EVERY`] (§11); [`Links`] keeps it with
 //! whether the node is linked. Each message a node sends must be one the hub accepts from a node,
 //! and its certificate must carry the role the message requires; the hub ends the link otherwise.
 //!

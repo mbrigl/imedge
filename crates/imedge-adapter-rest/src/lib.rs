@@ -2,7 +2,7 @@
 //! resources whose descriptions one core turns into operations, checks, and the OpenAPI document
 //! (§13 to §20), each request authorised by a bearer token bound to one tenant and one role
 //! (SEC-rest-tls-and-tenant-tokens). The adapter calls the management port of the hub's resources
-//! alone (§1).
+//! alone (§7).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod core;

@@ -480,7 +480,7 @@ async fn a_node_that_asks_again_on_the_same_link_receives_the_same_certificate()
 
 // The review of ticket 27 of the hub: a request whose deadline passed when the hub takes it up
 // is dropped unanswered, and the CA issues nothing; the link may renew after it.
-// Verifies: API-hub-link-protocol, API-hub-link-protocol
+// Verifies: API-hub-link-protocol
 #[tokio::test]
 async fn the_hub_drops_a_renewal_past_its_deadline_and_issues_nothing() {
     let hub = Hub::new("renewal-deadline");

@@ -1,6 +1,6 @@
 //! An edge node in shadow operation, whose change stream the PHP hub reads over the peer link and
 //! the Rust hub over the hub link, each from its own position (API-hub-link-protocol §8,
-//! §12): the PHP hub's reads move the floor of the stream, the Rust hub reads behind it, and the
+//! §17): the PHP hub's reads move the floor of the stream, the Rust hub reads behind it, and the
 //! node keeps for the Rust hub what the PHP hub acknowledged for at most 72 hours, and every entry
 //! above the PHP hub's position for good.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
