@@ -1,6 +1,6 @@
 # OPS-outside-consumer-check-on-instruction: A check that needs a crate no build of the workspace fetches runs on instruction, offline
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** `scripts/check-outside-consumer.sh`, its `# On instruction:` line in `scripts/check-all.sh`, and every check of this project that needs a crate no build of the workspace fetches
