@@ -400,8 +400,8 @@ run "Install check" scripts/check-install.sh
 run "Release self-test" scripts/test-release.sh
 # A workspace outside this repository builds the protocol crates at HEAD, offline from Cargo's
 # cache, which must hold the release of async-snmp that this workspace patches away (G-13). CI's
-# cache lacks it, so it runs on a human's instruction; NUC-checks-are-bash §7 names no such kind,
-# which the maintainer decides. Its self-test runs here.
+# cache lacks it, so it runs on a human's instruction (OPS-outside-consumer-check-on-instruction).
+# Its self-test runs here.
 # On instruction: scripts/check-outside-consumer.sh
 run "Outside consumer self-test" scripts/test-check-outside-consumer.sh
 # The baseline benchmark runs for minutes against the PHP node, on a human's instruction only.

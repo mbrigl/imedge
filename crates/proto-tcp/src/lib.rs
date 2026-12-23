@@ -7,6 +7,7 @@
 //!
 //! Mirrors im-edge/tcp-feature@c069774: the attempts of the PHP `tcp.check`: an address is
 //! reachable when one of its attempts connects.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -147,4 +148,64 @@ impl Drop for Permit<'_> {
 /// of the others usable.
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+
+    use socket2::{Domain, Socket, Type};
+
+    use super::*;
+
+    /// A port of 127.0.0.1 that refuses a connection, and the socket that holds it: bound but not
+    /// listening, so that no other process takes the port while the test holds the socket.
+    fn refused_port() -> (Socket, SocketAddr) {
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        socket
+            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        let addr = socket.local_addr().unwrap().as_socket().unwrap();
+        let taken = TcpListener::bind(addr).map(|_| ());
+        assert_eq!(
+            taken.map_err(|e| e.kind()),
+            Err(std::io::ErrorKind::AddrInUse)
+        );
+        (socket, addr)
+    }
+
+    #[test]
+    fn the_limit_holds_across_checks() {
+        let checker = Checker::new(3);
+        let peak = AtomicUsize::new(0);
+        let done = AtomicBool::new(false);
+        // Refused ports with a pause before a second attempt keep each check busy for 200 ms.
+        let (_held, addr) = refused_port();
+        let attempts = Attempts {
+            connect_timeout: Duration::from_secs(1),
+            retry_delays: vec![Duration::from_millis(200)],
+        };
+        let addrs = [addr; 4];
+        thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::Acquire) {
+                    peak.fetch_max(checker.running(), Ordering::Relaxed);
+                    thread::sleep(Duration::from_millis(2));
+                }
+            });
+            let checks: Vec<_> = (0..3)
+                .map(|_| s.spawn(|| checker.check(&addrs, &attempts)))
+                .collect();
+            for check in checks {
+                assert_eq!(check.join().unwrap().len(), 4);
+            }
+            done.store(true, Ordering::Release);
+        });
+        assert_eq!(
+            peak.load(Ordering::Relaxed),
+            3,
+            "12 addresses of 3 checks, 3 at a time"
+        );
+    }
 }

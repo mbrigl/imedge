@@ -117,3 +117,31 @@ impl Drop for Registration<'_> {
 pub fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+
+    // Revision 2026-11-26, ticket 04: the queue of an echo holds ARRIVALS_PER_TARGET for each of
+    // its addresses; the receiver thread drops what comes beyond, and never waits for the echo.
+    #[test]
+    fn the_queue_of_an_echo_holds_a_bounded_number_of_arrivals() {
+        let shared = Shared {
+            socket: UdpSocket::bind("127.0.0.1:0").unwrap(),
+            kind: SocketKind::Datagram,
+            nonce: 7,
+            base: Instant::now(),
+            waiting: Mutex::new(HashMap::new()),
+            closing: AtomicBool::new(false),
+        };
+        let replies = shared.wait_for(1, 2);
+        for index in 0..10 * ARRIVALS_PER_TARGET as u32 {
+            let from = IpAddr::V4(Ipv4Addr::LOCALHOST);
+            let rtt = Duration::ZERO;
+            shared.deliver(1, Arrival::Reply { index, from, rtt });
+        }
+        assert_eq!(replies.try_iter().count(), 2 * ARRIVALS_PER_TARGET);
+    }
+}

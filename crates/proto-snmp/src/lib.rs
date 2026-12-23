@@ -61,19 +61,6 @@ pub use crate::words::{
     Target, Value, VarBind,
 };
 
-/// The hooks for tests of a caller: the client cache, the DES boots epoch, the key cache, the
-/// translation from async-snmp and its reading of errors, the pace of a sweep, and the engine of
-/// the trap receiver.
-#[cfg(feature = "testing")]
-pub mod testing {
-    pub use crate::clients::{ClientCache, ClientKey, Entry};
-    pub use crate::convert::{Staleness, privacy, salts_exhausted, staleness, value};
-    pub use crate::des::{DesEpoch, FILE};
-    pub use crate::keys::{KeyCache, derive};
-    pub use crate::sweep::{Pace, SKIPPED_PER_LOOK};
-    pub use crate::traps::{des_state, open_engine};
-}
-
 /// How the client queries.
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -119,7 +106,7 @@ struct Inner {
     transports: Vec<UdpTransport>,
     engines: Arc<EngineCache>,
     keys: KeyCache,
-    clients: ClientCache<Credential>,
+    clients: ClientCache,
     des: DesEpoch,
     permits: Semaphore,
     stop: watch::Sender<bool>,
@@ -139,7 +126,7 @@ impl Client {
     pub fn open(settings: Settings) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(settings.sockets.max(1))
-            .thread_name("imedge-snmp")
+            .thread_name("proto-snmp")
             .enable_io()
             .enable_time()
             .build()?;
@@ -293,7 +280,7 @@ impl Inner {
     async fn send(
         &self,
         operation: &Operation,
-        key: &ClientKey<Credential>,
+        key: &ClientKey,
     ) -> Result<Vec<VarBind>, (Box<async_snmp::Error>, Option<DesSaltState>)> {
         let entry = self.clients.entry(key);
         let (client, des) = entry
@@ -320,12 +307,7 @@ impl Inner {
     }
 
     /// Drops the client, and the engine of its address, when the device may have changed.
-    fn forget_if_stale(
-        &self,
-        key: &ClientKey<Credential>,
-        entry: &Arc<Entry>,
-        error: &async_snmp::Error,
-    ) {
+    fn forget_if_stale(&self, key: &ClientKey, entry: &Arc<Entry>, error: &async_snmp::Error) {
         let stale = match convert::staleness(error) {
             convert::Staleness::Stale => true,
             convert::Staleness::Timeout => entry.timed_out(),
@@ -359,7 +341,7 @@ impl Inner {
     /// A client for the key on the socket its address hashes to, with the shared engine cache.
     async fn build(
         &self,
-        key: &ClientKey<Credential>,
+        key: &ClientKey,
         des: Option<DesSaltState>,
     ) -> Result<async_snmp::Client<UdpHandle>, Box<async_snmp::Error>> {
         self.builds.fetch_add(1, Ordering::Relaxed);

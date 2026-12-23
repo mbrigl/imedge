@@ -10,8 +10,9 @@ license = "MIT"
 publish = false
 
 [features]
-# The hooks for tests of a caller: how many clients the client keeps and built, and the caches,
-# the DES boots epoch, the reading of errors behind them, and the engine of the trap receiver.
+# The hooks for tests of a caller: how many clients the client keeps and built. The crate's own
+# unit tests hold the caches, the DES boots epoch, the reading of errors, the pace of a sweep, and
+# the engine of the trap receiver.
 testing = []
 
 [dependencies]

@@ -24,16 +24,17 @@
 # It needs no network. The registry's crates come from the local cache of Cargo, by --offline. The
 # variant without the patch needs the release async-snmp 0.18.1 there, which neither this
 # workspace's build nor a clean CI job downloads, and offline nothing fetches it. So it runs on a
-# human's instruction, not in scripts/check-all.sh; NUC-checks-are-bash §7 names no such kind, which
-# the maintainer decides; its self-test, scripts/test-check-outside-consumer.sh, runs there. Cargo
-# refuses to fetch a git dependency in offline mode, even from a file:// URL, unless its cache holds
-# the commit already. So one 'cargo fetch' first copies the commit from the clone into Cargo's git
-# cache, with crates.io replaced by an empty directory, and stops at the first crate of crates.io,
-# as it must. That Cargo copies the git dependency before it reads crates.io is the behaviour of
-# cargo 1.100.0, which rust-toolchain.toml pins, not a documented one. The git cache of CARGO_HOME
-# keeps the commit, as it does for any git dependency. The workspace, its lock file, and its target
-# directory, where the crates and their dependencies build in about 20 seconds in the Dev Container,
-# live in a temporary directory, which the script removes on exit.
+# human's instruction, not in scripts/check-all.sh, as a check of the fourth kind that
+# OPS-outside-consumer-check-on-instruction names beside the three of NUC-checks-are-bash §7; its
+# self-test, scripts/test-check-outside-consumer.sh, runs there. Cargo refuses to fetch a git
+# dependency in offline mode, even from a file:// URL, unless its cache holds the commit already. So
+# one 'cargo fetch' first copies the commit from the clone into Cargo's git cache, with crates.io
+# replaced by an empty directory, and stops at the first crate of crates.io, as it must. That Cargo
+# copies the git dependency before it reads crates.io is the behaviour of cargo 1.100.0, which
+# rust-toolchain.toml pins, not a documented one. The git cache of CARGO_HOME keeps the commit, as
+# it does for any git dependency. The workspace, its lock file, and its target directory, where the
+# crates and their dependencies build in about 20 seconds in the Dev Container, live in a temporary
+# directory, which the script removes on exit.
 #
 # Verifies: G-13, OPS-consumers-name-async-snmp-patch
 #

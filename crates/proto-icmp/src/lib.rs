@@ -8,6 +8,7 @@
 //!
 //! A protocol crate (ARC-protocol-crates-beside-the-core §10 to §14): it defines its own types and
 //! depends on no crate of the workspace that builds it.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::collections::HashMap;
 use std::io;
@@ -25,16 +26,6 @@ mod receiver;
 
 use packet::{Requests, stamp};
 use receiver::{Arrival, RECEIVE_TICK, Registration, Shared, lock, receive};
-
-/// The hooks for tests of a caller: the packets, the replies, and the queue of a round.
-#[cfg(feature = "testing")]
-pub mod testing {
-    pub use crate::packet::{
-        ECHO_REPLY, ECHO_REQUEST, HEADER, PAYLOAD, Reply, Requests, checksum, echo_request,
-        parse_reply, payload, stamp,
-    };
-    pub use crate::receiver::{ARRIVALS_PER_TARGET, Arrival, Shared};
-}
 
 /// The kind of socket the pinger got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +67,7 @@ impl Pinger {
                     return Err(io::Error::new(
                         datagram.kind(),
                         format!(
-                            "cannot open an ICMP socket ({datagram}): admit the group of the node \
+                            "cannot open an ICMP socket ({datagram}): admit the group of the process \
                              in net.ipv4.ping_group_range, or grant it CAP_NET_RAW"
                         ),
                     ));

@@ -64,6 +64,11 @@ in a log line shows `Secret(***)` in its place, and a `Claim` shows `***` for it
 its user. The caller applies its own rules, such as the context or the user a device profile
 names, before it hands a credential to the crate.
 
+The crate names its threads in its own words: `proto-snmp` for those of the client's runtime,
+`proto-snmp-trap` for the trap receiver, and `snmp-sweep-send` and `snmp-sweep-recv` for a sweep.
+A sweep reports on standard error, without a priority prefix, the first IPv6 address it skips and
+the first request it cannot send, as `proto-snmp: sweep <number>: ...`.
+
 The crate depends on async-snmp and tokio. It is a protocol crate of the IMEdge Node in Rust: it
 holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitoring system.
 

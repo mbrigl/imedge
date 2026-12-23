@@ -168,3 +168,27 @@ fn error(error: proto_snmp::Error) -> SnmpError {
         Error::Failed { target, message } => SnmpError::Failed { target, message },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The adapter's half of `values_keep_their_type`, whose crate half `proto-snmp` holds.
+    #[test]
+    fn values_keep_their_type() {
+        use proto_snmp::Value;
+        let cases = [
+            (Value::Integer(-3), SnmpValue::Integer(-3)),
+            (Value::Gauge32(9), SnmpValue::Gauge32(9)),
+            (Value::Counter64(1 << 40), SnmpValue::Counter64(1 << 40)),
+            (
+                Value::OctetString(b"eth0".to_vec()),
+                SnmpValue::OctetString(b"eth0".to_vec()),
+            ),
+            (Value::EndOfMibView, SnmpValue::EndOfMibView),
+        ];
+        for (from, to) in cases {
+            assert_eq!(value(from), to);
+        }
+    }
+}

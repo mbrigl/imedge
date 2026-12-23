@@ -16,21 +16,15 @@
 //! SNMPv3 messages async-snmp refuses before the policy count as traps without the target's
 //! credential. No log line of the receiver names a community, a user, or a key (Q-4).
 
-#[cfg(test)]
-use std::fs;
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-#[cfg(test)]
-use async_snmp::AuthoritativeEngine;
 use imedge_app::snmp::{SnmpCredential, SnmpValue};
 use imedge_app::traps::{Claim, Level, TrapIntake};
 use imedge_domain::{Trap, TrapBinding, TrapKind, TrapVersion};
-#[cfg(test)]
-use proto_snmp::testing::des_state;
 use socket2::{Domain, Protocol, Socket, Type};
 
 use crate::translate;
@@ -271,40 +265,9 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-/// The engine of the receiver in `state_dir`, as the crate opens it; for the tests of the engine.
-#[cfg(test)]
-fn open_engine(state_dir: &Path) -> io::Result<AuthoritativeEngine> {
-    proto_snmp::testing::open_engine(&state_dir.join(ENGINE_FILE))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("imedge-snmp-traps-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn the_engine_keeps_its_id_and_raises_its_boots_with_every_start() {
-        let dir = scratch("engine");
-        let first = open_engine(&dir).unwrap();
-        let second = open_engine(&dir).unwrap();
-        assert_eq!(first.engine_id(), second.engine_id());
-        assert_eq!((first.engine_boots(), second.engine_boots()), (1, 2));
-        assert_eq!(des_state(&second).unwrap().engine_boots(), 2);
-        assert_eq!(des_state(&first).unwrap().engine_boots(), 1);
-        fs::write(dir.join(ENGINE_FILE), "zz 1\n").unwrap();
-        assert_eq!(
-            open_engine(&dir).err().unwrap().kind(),
-            io::ErrorKind::InvalidData
-        );
-        fs::remove_dir_all(dir).unwrap();
-    }
 
     #[test]
     fn an_octet_string_stays_text_where_it_is_printable() {

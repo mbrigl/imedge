@@ -214,7 +214,7 @@ impl TrapReceiver {
         report: Arc<dyn Fn(&str) + Send + Sync>,
     ) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
-            .thread_name("imedge-traps")
+            .thread_name("proto-snmp-trap")
             .enable_io()
             .enable_time()
             .build()?;
@@ -235,7 +235,7 @@ impl TrapReceiver {
         let (local, current) = runtime.block_on(receiver.build())?;
         let (stop, stopped) = watch::channel(false);
         let thread = std::thread::Builder::new()
-            .name("imedge-traps".into())
+            .name("proto-snmp-trap".into())
             .spawn(move || runtime.block_on(receiver.run(current, stopped)))?;
         Ok(TrapReceiver {
             local,
@@ -621,4 +621,35 @@ pub fn des_state(engine: &AuthoritativeEngine) -> io::Result<DesSaltState> {
         None => DesSaltState::install(none).map_err(|e| io::Error::other(e.to_string()))?,
     };
     Ok(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("proto-snmp-traps-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_engine_keeps_its_id_and_raises_its_boots_with_every_start() {
+        let dir = scratch("engine");
+        let file = dir.join("engine");
+        let first = open_engine(&file).unwrap();
+        let second = open_engine(&file).unwrap();
+        assert_eq!(first.engine_id(), second.engine_id());
+        assert_eq!((first.engine_boots(), second.engine_boots()), (1, 2));
+        assert_eq!(des_state(&second).unwrap().engine_boots(), 2);
+        assert_eq!(des_state(&first).unwrap().engine_boots(), 1);
+        fs::write(&file, "zz 1\n").unwrap();
+        assert_eq!(
+            open_engine(&file).err().unwrap().kind(),
+            io::ErrorKind::InvalidData
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

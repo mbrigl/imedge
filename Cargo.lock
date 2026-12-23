@@ -1305,7 +1305,6 @@ dependencies = [
  "imedge-app",
  "imedge-domain",
  "proto-snmp",
- "serde_json",
  "socket2",
  "tokio",
  "tracing",

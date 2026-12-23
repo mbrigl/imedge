@@ -58,8 +58,8 @@ impl DesEpoch {
         Ok(())
     }
 
-    /// The boots of the current epoch; a hook for tests, which only the feature `testing` brings.
-    #[cfg(feature = "testing")]
+    /// The boots of the current epoch, for the tests.
+    #[cfg(test)]
     pub fn boots(&self) -> u32 {
         self.state().engine_boots()
     }
@@ -94,4 +94,48 @@ fn write(path: &Path, state: &PersistedDesSaltState) -> io::Result<()> {
     fs::rename(&temporary, path)?;
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
     fs::File::open(directory)?.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("proto-snmp-des-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn every_start_uses_a_new_epoch() {
+        let dir = scratch("start");
+        assert_eq!(DesEpoch::open(&dir).unwrap().boots(), 1);
+        assert_eq!(DesEpoch::open(&dir).unwrap().boots(), 2);
+        assert_eq!(DesEpoch::open(&dir).unwrap().boots(), 3);
+        assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), "3\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_exhausted_epoch_moves_once() {
+        let dir = scratch("advance");
+        let epoch = DesEpoch::open(&dir).unwrap();
+        let exhausted = epoch.state();
+        epoch.advance(&exhausted).unwrap();
+        epoch.advance(&exhausted).unwrap();
+        assert_eq!(epoch.boots(), 2, "two senders saw the same exhausted epoch");
+        assert_eq!(DesEpoch::open(&dir).unwrap().boots(), 3);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_file_is_refused() {
+        let dir = scratch("damaged");
+        fs::write(dir.join(FILE), "many\n").unwrap();
+        let error = DesEpoch::open(&dir).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

@@ -113,3 +113,55 @@ fn a_sweep_hands_on_the_answer_of_a_range_and_counts_what_it_sent() {
     assert_eq!(*heard, vec![(agent, vec![expected])]);
     assert!(!sweep.stop(), "a finished sweep no longer runs");
 }
+
+/// Set in the run of the test binary that the test of the IPv6 report starts, so that the sweep
+/// reports on a standard error of its own.
+const REPORTING: &str = "PROTO_SNMP_SWEEP_REPORTS";
+
+// A sweep that skips an IPv6 address says so on standard error in the crate's own words, and
+// names no word of the node that built it, neither its name nor a priority of its journal.
+// Verifies: ARC-protocol-crates-beside-the-core
+#[test]
+fn a_sweep_that_skips_an_ipv6_address_names_no_word_of_the_node() {
+    if std::env::var_os(REPORTING).is_some() {
+        let addresses: Vec<SweepAddress> = vec![Ok(Some("::1".parse().unwrap()))];
+        let pacing = Pacing {
+            burst: 2,
+            pause: Duration::from_millis(10),
+            tail: Duration::from_millis(10),
+            port: 9,
+        };
+        let sweep = Sweep::start(
+            &Secret::new(COMMUNITY),
+            &[Oid::new(SYS_DESCR.to_vec())],
+            Box::new(addresses.into_iter()),
+            pacing,
+            Box::new(|_, _| {}),
+        )
+        .unwrap();
+        let progress = wait_for(&sweep);
+        assert_eq!((progress.state, progress.sent), (SweepState::Finished, 0));
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_sweep_that_skips_an_ipv6_address_names_no_word_of_the_node",
+            "--nocapture",
+        ])
+        .env(REPORTING, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let reported: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("IPv6"))
+        .collect();
+    assert_eq!(reported.len(), 1, "{stderr}");
+    let line = reported[0];
+    assert!(line.contains("skips IPv6 addresses such as ::1"), "{line}");
+    for word in ["imedge", "the node", "discovery job", "<4>"] {
+        assert!(!line.to_lowercase().contains(word), "{line} names {word}");
+    }
+}

@@ -1,8 +1,9 @@
 //! The SNMP adapter against the agent of async-snmp, in process: every privacy protocol in every
 //! environment, also where the snmpsim of the simulator tests cannot decrypt. The agent comes from
-//! the library the adapter wraps, so the key vectors of `tests/vectors/` and the simulator tests
-//! give the independent evidence; these tests show the whole path of the adapter: the key cache,
-//! the client cache, the DES boots epoch, the engine cache, and the shared sockets.
+//! the library the adapter wraps, so the key vectors under `tests/vectors/` of `proto-snmp` and
+//! the simulator tests give the independent evidence; these tests show the whole path of the
+//! adapter: the key cache, the client cache, the DES boots epoch, the engine cache, and the shared
+//! sockets.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod common;

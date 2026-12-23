@@ -123,8 +123,6 @@ none. Few entries that hold beat many that are skimmed; which go is
   mesh-hardening put the caller off the loop it tested, and three reviews of ticket 05 found seeds
   whose cost the tests never wrote. Ticket 06 of takeover-hardening tested that a peer link stays
   up through the local socket, not through a peer link, and its review named it.
-- **Root decides on the descriptor it opened** — the ADR
-  [SEC-root-gives-what-it-made](adr/SEC-root-gives-what-it-made.md) decides it.
 - **A hook for tests stays out of the public API** — a hook that only tests call stands behind a
   feature `testing` of its crate or in a test-support module, never in the public API, so that
   production code cannot call it. A build without the feature offers no hook, as `TestCa` of

@@ -9,10 +9,6 @@ rust-version.workspace = true
 license = "MIT"
 publish = false
 
-[features]
-# The hooks for tests of a caller: the packets, the replies, and the queue of a round.
-testing = []
-
 [dependencies]
 socket2.workspace = true
 
