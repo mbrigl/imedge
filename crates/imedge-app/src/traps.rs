@@ -430,18 +430,6 @@ pub struct Users {
     pub unchecked: Vec<Uuid>,
 }
 
-impl Users {
-    /// Whether the receiver checks the same users with the same keys as `other` says.
-    pub fn same_as(&self, other: &Users) -> bool {
-        self.users.len() == other.users.len()
-            && self
-                .users
-                .iter()
-                .zip(&other.users)
-                .all(|((a, x), (b, y))| a == b && x == y)
-    }
-}
-
 /// An IPv4-mapped IPv6 address as the IPv4 address it carries, so that a socket of both families
 /// finds the target of either form.
 fn canonical(address: IpAddr) -> IpAddr {
