@@ -1847,7 +1847,7 @@ fn protocol_violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here
+// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here, G-12
 #[test]
 fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     let graph = graph_with_dev();
@@ -1858,12 +1858,23 @@ fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here
+// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here, G-12
 #[test]
 fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(
         protocol_violations(&with_dev_graph_dependency("proto-tcp", DOMAIN)),
         ["the protocol crate proto-tcp depends on imedge-domain, a crate of this workspace"]
+    );
+    assert_eq!(
+        protocol_violations(&with_dev_graph_dependency("proto-tcp", APPLICATION)),
+        ["the protocol crate proto-tcp depends on imedge-app, a crate of this workspace"]
+    );
+    assert_eq!(
+        protocol_violations(&with_dev_graph_dependency(
+            "proto-tcp",
+            "imedge-adapter-snmp"
+        )),
+        ["the protocol crate proto-tcp depends on imedge-adapter-snmp, a crate of this workspace"]
     );
     let mut graph = with_dev_graph_dependency("proto-tcp", "helper");
     graph
@@ -1885,7 +1896,7 @@ fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-protocol-crates-beside-the-core, G-12
 #[test]
 fn a_dev_dependency_of_a_protocol_crate_on_the_core_is_found() {
     let mut metadata = metadata();

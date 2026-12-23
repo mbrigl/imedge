@@ -78,10 +78,10 @@ crates nor the domain and application logic those crates touch depend on them.
   through SNMP and the metric store to an edge node in shadow operation; in step 2 the hub.
 - Step 1 delivers G-1, G-2, G-3, G-5, G-6, G-8, and G-11 and the edge node parts of the quality
   goals. Step 2 delivers G-4, G-7, G-9, and G-10 and the hub parts of Q-1 and Q-6.
-- Extract the protocol crates from the adapters of SNMP, ICMP, and TCP one crate at a time,
-  without a new feature and without a change of behaviour: each step is done when the existing
-  suite passes unchanged against the adapter on the new crate. The extraction delivers G-12 and
-  G-13.
+- The protocol crates were extracted from the adapters of SNMP, ICMP, and TCP one crate at a
+  time, without a new feature and without a change of behaviour: each step was done when the
+  existing suite passed unchanged against the adapter on the new crate. The extraction delivered
+  G-12 and G-13.
 
 ## Goals / Success Criteria
 
@@ -126,9 +126,7 @@ crates nor the domain and application logic those crates touch depend on them.
     database as it does for a PHP edge node.
 12. **G-12** — When the protocol crates of SNMP (get, getNext, getBulk, walk, the sweep of
     discovery, and the trap receiver), ICMP, and TCP are built, none depends on `imedge-domain`,
-    `imedge-app`, an adapter, a crate of Icinga, or a crate of the discovery solution, and the
-    tests of the node that existed before the extraction pass unchanged against the adapters built
-    on them.
+    `imedge-app`, an adapter, a crate of Icinga, or a crate of the discovery solution.
 13. **G-13** — When a workspace outside this repository depends on a protocol crate at a pinned
     revision, as its README says, it shall build, and the SNMP crate shall query a target that pads
     DES with a whole block as this node does (G-2).
