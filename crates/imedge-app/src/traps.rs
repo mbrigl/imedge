@@ -76,7 +76,7 @@ impl Level {
 }
 
 /// What a trap claims of its sender, as the receiver decoded it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub enum Claim<'a> {
     /// An SNMPv1 or SNMPv2c trap or inform with its community.
     Community {
@@ -90,6 +90,30 @@ pub enum Claim<'a> {
         level: Level,
         checked_with: Option<&'a SnmpCredential>,
     },
+}
+
+/// To a formatter, a claim shows its version, its level, and whether a credential checked it, but
+/// neither its community nor its user, so that no log line carries them (Q-4).
+impl fmt::Debug for Claim<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Claim::Community { version, .. } => f
+                .debug_struct("Community")
+                .field("version", version)
+                .field("community", &format_args!("***"))
+                .finish(),
+            Claim::User {
+                level,
+                checked_with,
+                ..
+            } => f
+                .debug_struct("User")
+                .field("user", &format_args!("***"))
+                .field("level", level)
+                .field("checked", &checked_with.is_some())
+                .finish(),
+        }
+    }
 }
 
 /// Why the node refused a trap.
@@ -404,18 +428,6 @@ pub struct Users {
     pub generation: u64,
     pub users: Vec<(String, Arc<SnmpCredential>)>,
     pub unchecked: Vec<Uuid>,
-}
-
-impl Users {
-    /// Whether the receiver checks the same users with the same keys as `other` says.
-    pub fn same_as(&self, other: &Users) -> bool {
-        self.users.len() == other.users.len()
-            && self
-                .users
-                .iter()
-                .zip(&other.users)
-                .all(|((a, x), (b, y))| a == b && x == y)
-    }
 }
 
 /// An IPv4-mapped IPv6 address as the IPv4 address it carries, so that a socket of both families
@@ -1045,5 +1057,43 @@ mod tests {
         keep_traps(&queue, &Failing, 1_000, &report, &AtomicBool::new(true));
         assert_eq!(intake.counts().failed, 1);
         assert_eq!(*reported.lock().unwrap(), ["the disk is full"]);
+    }
+
+    // Verifies: Q-4
+    #[test]
+    fn no_claim_of_a_trap_shows_its_community_or_user_to_a_formatter() {
+        let secret = "public";
+        // The bytes of the secret as a derived `Debug` of a byte slice lists them.
+        let bytes = secret
+            .bytes()
+            .map(|b| b.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let credential = v3("trap-user", "auth-password-1");
+        let claims = [
+            Claim::Community {
+                version: TrapVersion::V1,
+                community: secret.as_bytes(),
+            },
+            community(secret),
+            Claim::User {
+                user: secret.as_bytes(),
+                level: Level::NoAuthNoPriv,
+                checked_with: None,
+            },
+            Claim::User {
+                user: secret.as_bytes(),
+                level: Level::AuthPriv,
+                checked_with: Some(&credential),
+            },
+        ];
+        for claim in claims {
+            for text in [format!("{claim:?}"), format!("{claim:#?}")] {
+                let packed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                assert!(!text.contains(secret), "{secret} in {text}");
+                assert!(!packed.contains(&bytes), "the bytes of {secret} in {text}");
+                assert!(text.contains("***"), "{text}");
+            }
+        }
     }
 }

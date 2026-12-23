@@ -35,6 +35,15 @@ differ from the release, each marked by comments that begin `Local patch of imed
     `crates/imedge-adapter-snmp/tests/sockets.rs` tests it; the copy has no unit test of its own
     for it.
 
+The structural test `proto_snmp_names_each_local_change_of_async_snmp` of
+`crates/imedge-node/tests/architecture.rs` reads this list by its lines: each item opens with
+``- `<function>` in `<file>` ``, an indented line belongs to the item above it, and a blank line
+ends the list. It fails where the `NOTICE.md` or the `README.md` of `crates/proto-snmp` does not
+name the function of an item in backquotes, and where a file of the copy holds a comment
+`Local patch of imedge-rs` that no item names. Its companion
+`a_local_change_of_async_snmp_that_proto_snmp_does_not_name_is_found` holds the cases of that
+reading in a table.
+
 Two parts of the package are left out, which no build of the workspace reads:
 
 - `CHANGELOG.md`, whose lines are wider than the documentation checks allow;

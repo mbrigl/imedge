@@ -1922,6 +1922,13 @@ golden path and the test pattern an agent copies from are named here.
   `proto-snmp` does not build, which the script reports as expected
   ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md), G-13).
   It runs on instruction; its self-test runs in `scripts/check-all.sh`.
+- **Repeated messages** — [`scripts/check-repeats.sh`](../scripts/check-repeats.sh) fails on a
+  commit of a branch whose subject and body equal those of an earlier commit of it, as a retry that
+  reuses the message file of the commit before it does. It names the later commit and the earlier
+  one. It reads no merge and no fixup, a commit whose subject starts with `fixup!`, `squash!`, or
+  `amend!`. On a pull request it reads the range CI hands `scripts/check-all.sh`; a local run reads
+  the branch above its merge base with `origin/main`, else `main`. Its cases stand in
+  `scripts/fixtures/check-repeats.txt`.
 - **Mutation testing** — [`scripts/sensor-mutants.sh`](../scripts/sensor-mutants.sh) runs
   cargo-mutants on the functions a range of commits changed and lists the mutants the tests did
   not catch; it reports and never fails. `.github/workflows/mutants.yml` runs it weekly on the past

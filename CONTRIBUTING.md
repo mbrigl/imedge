@@ -74,6 +74,8 @@ scripts/lib/          # what the scripts share: the bash floor (bash.sh), the AD
 scripts/fixtures/     # the cases of a check as a table, which its self-test reads
 scripts/check-host-values.sh # no path of the Dev Container and no value of the host in the
                       # tracked test data; its table names where it searches and what it lets stand
+scripts/check-repeats.sh # no commit of a branch repeats the subject and body of another commit
+                      # of it, merges and fixups aside
 scripts/host/github/  # the GitHub adapter's scripts: check-all.sh runs each self-test, check, and
                       # sensor it finds there, but sensor-repo-settings.sh, which runs by hand;
                       # check-github.sh reads the files of .github/, its cases in fixtures/

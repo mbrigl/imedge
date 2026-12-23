@@ -60,8 +60,9 @@ names of the credentials it cannot check (`Users::unchecked`) as they are, so a 
 community, a user, or a key.
 
 A `Secret`, a community or a password, shows itself to no formatter; a `Credential` or a `Target`
-in a log line shows `Secret(***)` in its place. The caller applies its own rules, such as the
-context or the user a device profile names, before it hands a credential to the crate.
+in a log line shows `Secret(***)` in its place, and a `Claim` shows `***` for its community and
+its user. The caller applies its own rules, such as the context or the user a device profile
+names, before it hands a credential to the crate.
 
 The crate depends on async-snmp and tokio. It is a protocol crate of the IMEdge Node in Rust: it
 holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitoring system.
@@ -70,11 +71,12 @@ holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitori
 
 The crate is not published. A workspace names it by a git dependency on the repository of the
 IMEdge Node in Rust, pinned to a commit. The crate needs the copy of async-snmp 0.18.1 under
-`vendor/async-snmp` of that repository, which reads DES and 3DES answers padded with a whole block,
-builds its notification receiver on a socket the caller bound, and binds its client sockets
-without `SO_REUSEADDR`. Cargo honours a `[patch]` only in the
-manifest of the workspace root, so the workspace adds the patch entry itself, pinned to the same
-commit as the crate:
+`vendor/async-snmp` of that repository. The file `vendor/NOTICE.md` of the same repository names
+the three local changes of that copy by their functions: `decode_scoped_pdu` reads DES and 3DES
+answers padded with a whole block, `NotificationReceiverBuilder::socket` hands the receiver's
+`build` a socket the caller bound, and `UdpTransportBuilder::build` binds client sockets without
+`SO_REUSEADDR`. Cargo honours a `[patch]` only in the manifest of the workspace root, so the
+workspace adds the patch entry itself, pinned to the same commit as the crate:
 
 ```toml
 [dependencies]
