@@ -1,0 +1,55 @@
+# Cases of scripts/check-repeats.sh, read by scripts/test-check-repeats.sh.
+#
+# One case per line, five fields separated by ' | ':
+#
+#   <pass or fail> | <what the output holds, or -> | <name> | <arguments> | <history>
+#
+# A run exits 0 for pass and 1 for fail. The second field is '<key>', then ' @ <datum>' for each
+# datum the line names. A datum '{<tag>}' stands for the abbreviated hash of the commit the step
+# 'tag <tag>' marked, which the self-test puts in its place; any other datum is a word of the
+# output, such as a word of a commit's subject. A line of the output ends in '[<key>]', the rule
+# and a reason word, and holds each datum, in that order and with no ASCII letter, digit, hyphen,
+# or underscore beside it; the rest of its wording is free.
+#
+# A blank line, or one that starts with '#' after any blanks, is a comment; any other line that
+# is no case stops the self-test and names the line.
+#
+# The arguments are those of the check after its root, separated by spaces, or '-' for none:
+# '<base> <head>', the range the check reads. 'base' and 'head' are the tags the steps of those
+# names set, and HEAD the commit checked out at the end.
+#
+# The history is a list of steps separated by '; ', applied in order to a git repository on the
+# branch main with one commit, 'start':
+#
+#   commit <subject>[ / <body>]   an empty commit with the subject, and the body where one follows
+#                                 ' / ', on the branch checked out
+#   tag <tag>                     the tag at the commit checked out
+#   base                          the tag 'base' at the commit checked out
+#   head                          the tag 'head' at the commit checked out
+#   branch <name>                 a branch of the name at the commit checked out, checked out
+#   checkout <name>               the branch of the name checked out
+#   merge <name>                  a merge of the branch of the name, with the message 'merge'
+#   drop <name>                   the branch of the name deleted
+
+# --- a repeated message ---------------------------------------------------------------------------
+fail | history/repeats:repeated @ {later} @ work @ {earlier} | two commits with the same subject and body: the later is named | base HEAD | base; branch fix/x; commit work / why; tag earlier; commit work / why; tag later
+fail | history/repeats:repeated @ {later} @ work @ {earlier} | two commits with the same subject and no body | base HEAD | base; branch fix/x; commit work; tag earlier; commit work; tag later
+fail | history/repeats:repeated @ {later} @ work @ {earlier} | a commit between the two does not hide the repeat | base HEAD | base; branch fix/x; commit work / why; tag earlier; commit other; commit work / why; tag later
+fail | history/repeats:repeated @ {third} @ work @ {first} | each repeat is named, the third too | base HEAD | base; branch fix/x; commit work; tag first; commit work; commit work; tag third
+fail | history/repeats:repeated @ {second} @ work @ {first} | each repeat is named, the second too | base HEAD | base; branch fix/x; commit work; tag first; commit work; tag second; commit work
+fail | history/repeats:repeated @ {later} @ work @ {earlier} | a local run reads the branch above its merge base with main | - | commit before; branch fix/x; commit work / why; tag earlier; commit work / why; tag later
+
+# --- no repeat ------------------------------------------------------------------------------------
+pass | history/check:passed @ 2 | two commits with other messages | base HEAD | base; branch fix/x; commit work; commit more work
+pass | history/check:passed | two commits that share only the subject | base HEAD | base; branch fix/x; commit work / why; commit work / why not
+pass | history/check:passed | two commits that share only the body | base HEAD | base; branch fix/x; commit work / why; commit more work / why
+pass | history/check:passed | a fixup of a commit with its body | base HEAD | base; branch fix/x; commit work / why; commit fixup! work / why
+pass | history/check:passed | two fixups of one commit with the same message | base HEAD | base; branch fix/x; commit work; commit fixup! work; commit fixup! work
+pass | history/check:passed | two squashes of one commit with the same message | base HEAD | base; branch fix/x; commit work; commit squash! work / why; commit squash! work / why
+pass | history/check:passed | two amends of one commit with the same message | base HEAD | base; branch fix/x; commit work; commit amend! work / why; commit amend! work / why
+pass | history/check:passed | a subject that names fixup! after its start is no fixup, and differs | base HEAD | base; branch fix/x; commit work; commit work on fixup! work
+pass | history/check:passed | a commit that repeats one before the base is not judged | base HEAD | commit work / why; base; branch fix/x; commit work / why
+pass | history/check:passed | a commit after the head is not judged | base head | base; branch fix/x; commit work / why; head; commit work / why
+pass | history/check:passed | two merges with the same message are not judged | base HEAD | base; branch fix/x; branch a; commit one; checkout fix/x; merge a; branch b; commit two; checkout fix/x; merge b
+pass | history/check:passed @ 0 | a local run on main reads no commit | - | commit work; commit work
+pass | history/check:none | a local run without main has nothing to compare | - | branch fix/x; commit work; commit work; drop main

@@ -1,0 +1,384 @@
+# The messages of the commits of pull request #43 of this repository, as it merged them as
+# 8e01bff7, read by scripts/test-check-repeats.sh: feat/protocol-crates-extraction above main,
+# oldest first. Its commit 1058b715 first carried the message of 65d608f8, the commit before it,
+# and the maintainer had it reworded before the merge.
+#
+# The lines that start with '#' before the first message are comments. Each message follows a
+# line '=== <commit>', the commit's abbreviated hash, and runs to the next such line or the end of
+# the file; its lines are the message as git log prints it with --format=%B, leading and trailing
+# blank lines aside. The self-test refuses a line before the first message that is no comment or
+# blank.
+
+=== cf60462c
+feat(proto-tcp): extract the TCP checks into a protocol crate
+
+The protocol crate proto-tcp checks whether each of many addresses
+accepts a TCP connection, with the attempts, the timeout, and the limit
+of parallel work its caller gives, and answers per address. It depends
+on no crate of this workspace and carries its LICENSE, README.md, and
+NOTICE.md, which names im-edge/tcp-feature for the moved Mirrors marker.
+
+The TCP adapter keeps its collector and its tests unchanged and builds
+on the crate: it translates the scenario's request and the targets into
+the crate's input, and each answer into raw values and the answer of
+the poll.
+
+The structural test learns what a protocol crate is and holds the
+checks of the proposed ADRs: dependencies of protocol crates, Icinga
+outside the edge, licence and notices, no set request, no scenarios or
+walks in protocol crates, and no hivevm-pki or hivevm-tls.
+
+Lands ticket 01 of docs/plan/protocol-crates and deletes it.
+
+Implements ARC-protocol-crates-beside-the-core
+Implements ARC-icinga-stays-at-the-edge
+Implements OPS-protocol-crates-start-here
+Implements OPS-protocol-crates-carry-their-notices
+Implements ARC-scenarios-stay-in-domain
+Implements OPS-pki-stays-until-mesh-ends
+
+=== c2a4790b
+fix(architecture): take the lesser findings of the review of cf60462c
+
+The review of cf60462c found nothing that must be fixed. Its lesser
+findings:
+
+- The checks of protocol crates, Icinga, and the PKI read the
+  dev-dependencies too, with a negative case of a dev-dependency of
+  proto-tcp on imedge-domain. The existing checks keep their graph.
+- The header of the structural test names imedge-adapter-icinga and
+  imedge-adapter-compat as the ADR does.
+- The test of licence and notices no longer asserts that async-snmp is
+  patched; it requires publish = false only while the patch exists.
+- proto-tcp drops the unused allow of clippy's disallowed methods.
+
+Implements ARC-protocol-crates-beside-the-core
+Implements ARC-icinga-stays-at-the-edge
+Implements OPS-protocol-crates-start-here
+Implements OPS-pki-stays-until-mesh-ends
+
+=== 99978c7d
+docs(plan): record the stop of ticket 02 on a structural test
+
+The extraction of proto-icmp is built and the ICMP adapter's tests
+pass unchanged, but the negative case of
+a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found
+hangs icinga-api below socket2 and expects only proto-tcp to reach it.
+proto-icmp depends on socket2 as well, so the existing test would have
+to change. The ticket's Mode stops there; its file records the state
+and the three-line fix of the fixture for the maintainer's decision.
+
+Implements ARC-protocol-crates-beside-the-core
+
+=== 88d0d02c
+feat(proto-icmp): extract the ICMP echo into a protocol crate
+
+The protocol crate proto-icmp sends ICMP echo requests to many IPv4
+addresses through one socket, unprivileged or raw as the host allows,
+and answers per address with the round-trip time of its reply or none.
+The socket, the receiver thread, the rounds, the nonce, the payload,
+and the pace move unchanged. The crate depends on socket2 alone and
+carries its LICENSE, README.md, and NOTICE.md. Its feature testing
+opens the packets and the queue of a round to the unit tests of the
+ICMP adapter, which stay unchanged.
+
+The ICMP adapter keeps IcmpCollector::open and kind, re-exports
+SocketKind, and translates the scenario's IcmpEcho, the targets, and
+the answers into raw values and the answer of the poll.
+
+The structural test of ticket 01 hung icinga-api below socket2 in its
+negative case and expected only proto-tcp to reach it. proto-icmp
+depends on socket2 too, so the check rightly named both. The fixture
+now hangs icinga-api below a made-up dependency of proto-tcp alone;
+the check is unchanged.
+
+Lands ticket 02 of docs/plan/protocol-crates and deletes it.
+
+Implements ARC-protocol-crates-beside-the-core
+Implements OPS-protocol-crates-start-here
+Implements OPS-protocol-crates-carry-their-notices
+
+=== 72eab66d
+feat(proto-snmp): extract the SNMP client into a protocol crate
+
+The protocol crate proto-snmp queries many SNMP targets at once with
+get, getNext, getBulk, and walk, for v1, v2c, and v3 with every
+authentication and privacy protocol of G-2, over a few shared UDP
+sockets. The runtime, the sockets, the parallel limit, the engine, key,
+and client caches and their drop rules, the DES boots epoch, the stop,
+and the reading of async-snmp's errors moved unchanged from the SNMP
+adapter. The crate has its own words for object identifiers, values,
+variable bindings, credentials, security, operations, targets, and
+errors, and no set. A Secret shows itself to no formatter (Q-4).
+
+The crate's README states the [patch.crates-io] entry a consumer adds,
+and its test des_and_3des_answers_with_a_whole_padding_block_are_read
+answers from a stand-in agent built on async-snmp's public interface,
+so it needs no dev-dependency. It fails against async-snmp 0.18.1 from
+crates.io.
+
+The SNMP adapter keeps SnmpCollector and re-exports the crate's
+Settings; it translates the port's operation, targets, and credentials
+into the crate's words and the answers back, one to one. Its hooks
+cached_clients and built_clients forward to the crate's feature
+testing. The unit tests of the client cache, the DES epoch, and the
+reading of errors stay unchanged in the adapter and run against the
+crate's through that feature. The sweep and the trap receiver keep the
+adapter's key cache and translation from async-snmp until tickets 04
+and 05.
+
+Lands ticket 03 of docs/plan/protocol-crates and deletes it.
+
+Implements ARC-protocol-crates-beside-the-core
+Implements OPS-consumers-name-async-snmp-patch
+Implements OPS-protocol-crates-start-here
+Implements OPS-protocol-crates-carry-their-notices
+
+=== 65d608f8
+fix(proto-snmp): take the findings of the review of 72eab66d
+
+- NOTICE.md and README.md of proto-snmp name both changes of the
+  patched async-snmp the crate rests on: the limit of DES and 3DES
+  padding and the client sockets bound without SO_REUSEADDR
+  (OPS-snmp-client-sockets-without-reuseaddr).
+- The doc of the module testing names no consumer.
+- The adapter's clients.rs and des.rs, which hold only their unit
+  tests, are declared #[cfg(test)] in lib.rs instead of each import;
+  the test bodies stay byte-identical.
+
+Implements OPS-consumers-name-async-snmp-patch
+Implements OPS-protocol-crates-carry-their-notices
+
+=== 1058b715
+feat(proto-snmp): move the sweep of discovery into the protocol crate
+
+The sweep of discovery moves unchanged from the SNMP adapter into
+proto-snmp with types of its own; the adapter passes the objects of
+discovery, the community, and the pacing, and translates the answers
+and the progress back. Deletes ticket 04 of docs/plan/protocol-crates/.
+
+Implements ARC-protocol-crates-beside-the-core
+Implements OPS-protocol-crates-carry-their-notices
+
+=== 3fccf73f
+test(proto-snmp): name the type of what a sweep's caller heard
+
+Clippy's type_complexity refused the inline type of the new test of
+the sweep; a type alias names it.
+
+Implements ARC-protocol-crates-beside-the-core
+
+=== c84892dd
+docs(proto-snmp): say that only IPv4 addresses of a sweep receive the community
+
+The sweep skips an IPv6 address the caller hands, so the README names
+the IPv4 addresses handed as Ok(Some(_)) as the only receivers.
+
+Implements ARC-protocol-crates-beside-the-core
+
+=== 68706d52
+fix(proto-snmp): take the findings of the review of 65d608f8..8b44770d
+
+- The sweep and its test decode from a Vec turned into async-snmp's
+  Bytes, so proto-snmp no longer depends on bytes; the manifest, the
+  NOTICE.md, and the README drop it.
+- The new test of the sweep cites ARC-protocol-crates-beside-the-core
+  with Verifies:, as the tests of the sibling crates do, in place of
+  the deleted ticket.
+- The doc of imedge-app's clock names the copy of now_ms in the sweep
+  of proto-snmp.
+- Sweep implements Debug with its number alone; it holds no community.
+
+Implements ARC-protocol-crates-beside-the-core
+Implements OPS-protocol-crates-carry-their-notices
+
+=== 4a003e49
+feat(proto-snmp): move the trap receiver into the protocol crate
+
+proto-snmp gains TrapReceiver (src/traps.rs): it receives SNMP v1, v2c,
+and v3 traps and informs on one UDP socket its caller bound or was
+passed, asks the caller's judgement for each through the crate's trait
+Judgement from within the acceptance policy of async-snmp, builds the
+crate's Trap only for the caller to take it, and acknowledges an inform
+only where the caller took it. Moved unchanged from the adapter: the
+runtime and thread, the rebuild of the notification receiver on a
+duplicate of the one socket when the users change, the engine ID and
+boots with the same file format and boots rules (the caller names the
+file), the DES salt state of the responses, the counts of SNMPv3
+messages refused before the policy, the RFC 3584 form of an SNMPv1 trap
+without snmpTrapCommunity.0, and the report lines, which name no
+community, user, or key. The crate's own words: Judgement, Claim, Level,
+Trap, TrapKind, TrapVersion, User, Users.
+
+The adapter's TrapReceiver keeps TrapSettings, start, start_on, and the
+bind of its socket, names <state dir>/snmp-trap-engine, and implements
+Judgement with TrapIntake: it hands the intake's users with their
+security translated, maps each claim to the intake's, and builds the
+domain's Trap with its bindings as text. keys.rs and convert.rs of the
+adapter now hold only their unchanged unit tests, built under
+cfg(test), which reach the crate's key cache, derivation, and
+translation through the feature testing; async-snmp and tokio become
+dev-dependencies of the adapter.
+
+New tests proto-snmp/tests/traps.rs: an inform the judgement takes is
+acknowledged and handed over in the crate's words; one it refuses
+stays unacknowledged and is never built; no reported line names the
+community, the user, or a password.
+
+Lands ticket 05 of docs/plan/protocol-crates and deletes it.
+
+Implements ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here,
+OPS-protocol-crates-carry-their-notices, OPS-consumers-name-async-snmp-patch
+
+=== 4db21c6f
+fix(proto-snmp): take the findings of the review of 1f82eacf
+
+The test of a refused inform no longer asserts that the trap was never
+built: the test's own judgement decided that, not the receiver. The doc
+of Users::unchecked, the crate's module doc, and the README say that the
+receiver reports the caller's names of unchecked credentials as they
+are, so a name must not be a community, a user, or a key.
+
+Implements ARC-protocol-crates-beside-the-core
+
+=== a3587875
+docs(adr): say that a build without the async-snmp patch now fails
+
+The trap receiver of proto-snmp needs change 2 of the patched copy, so
+the Context of OPS-consumers-name-async-snmp-patch no longer holds that
+nothing fails at build time (review of 1f82eacf).
+
+=== 53a0f588
+feat(scripts): show that a workspace outside the repository builds the protocol crates
+
+scripts/check-outside-consumer.sh writes a workspace in a temporary
+directory that depends on proto-tcp, proto-icmp, and proto-snmp by a git
+dependency on this clone at HEAD, with the patch entry that
+crates/proto-snmp/README.md states, builds it offline from Cargo's cache,
+and runs the tests of proto-icmp and proto-snmp there, the padding test
+among them. Without the patch entry proto-snmp no longer builds, since the
+trap receiver calls NotificationReceiverBuilder::socket of the patched
+copy; the script reports that, or a failing padding test, as expected.
+
+Cargo refuses a git dependency offline until its git cache holds the
+commit, so one cargo fetch with crates.io replaced by an empty directory
+copies the commit from the clone first, with no network. Cargo tests no
+dependency with a dev-dependency, so proto-tcp is only built.
+
+The script needs the release async-snmp 0.18.1 in Cargo's cache, which
+neither this workspace's build nor CI downloads, so it runs on
+instruction; its self-test runs in check-all.sh.
+
+Lands docs/plan/protocol-crates/06-outside-consumer.md.
+Implements OPS-consumers-name-async-snmp-patch
+
+=== cdeb169e
+fix(scripts): wrap the lines of the outside consumer check at 100 columns
+
+The width check of the GitHub adapter found line 130 of
+scripts/check-outside-consumer.sh at 101 columns; the other long lines of
+the script and its self-test are wrapped as well.
+
+=== ca6fdc4a
+fix(scripts): take the findings of the review of the outside consumer check
+
+- The self-test puts a stub cargo on the PATH and decides each verdict of
+  the script: the two expected failures without the patch pass; a pass
+  without the patch, another failure, a lock without the release of
+  async-snmp, and a patched run without the padding test fail.
+- The header and check-all.sh no longer cite NUC-checks-are-bash §7 as
+  allowing the run on instruction: §7 names no such kind, which the
+  maintainer decides.
+- The header names cargo 1.100.0, whose order of fetching the seeding
+  cargo fetch relies on, merges its two paragraphs on the cache, and says
+  that a README whose entry has another form fails.
+- The warning on a dirty working tree goes; a missing rust-toolchain.toml
+  fails instead of being ignored.
+- CONTRIBUTING.md names the script among those run by hand; README.md
+  names the checkout it leaves in $CARGO_HOME/git; ARCHITECTURE.md says
+  why proto-tcp is only built.
+
+=== dae1222c
+docs(readme): take the reviewer's wording for Cargo's gc of the checkouts
+
+Nobody checked that the gc trims the checkouts of the outside consumer
+check in this Dev Container (second review of 3fd7bc1e).
+
+=== 11e9603d
+docs(handoff): extract SNMP, ICMP, and TCP into protocol crates
+
+## Summary
+
+Lands the six tickets of docs/plan/protocol-crates/. SNMP (get, getNext, getBulk, walk, the sweep
+of discovery, and the trap receiver), ICMP, and TCP now stand in the protocol crates proto-snmp,
+proto-icmp, and proto-tcp, with types of their own and no dependency on this node's core or on
+Icinga. The adapters translate between them and the application crate. The node behaves as
+before: every test that existed on main at 7a6bc0d1 passes unchanged. A script shows that a
+workspace outside this repository builds the crates with the patch entry of async-snmp, and fails
+without it (G-13).
+
+## Related
+
+- Ticket: docs/plan/protocol-crates/01 to 06, each deleted by the commit that lands it
+- Implements: ARC-protocol-crates-beside-the-core, ARC-icinga-stays-at-the-edge,
+  OPS-protocol-crates-start-here, OPS-consumers-name-async-snmp-patch,
+  OPS-protocol-crates-carry-their-notices, ARC-scenarios-stay-in-domain,
+  OPS-pki-stays-until-mesh-ends (all proposed)
+- ADRs reviewed at: aa6a3c0d with its revisions, merged in pull request 42; revised here in
+  a3587875 (ADR only)
+
+## Proof
+
+- Tests: per ticket in its own review; new tests in proto-tcp/tests/checker.rs,
+  proto-icmp/tests/echo.rs, proto-snmp/tests/{des_padding,sweep,traps}.rs and words.rs, the
+  structural tests of the six ADRs in imedge-node/tests/architecture.rs, and
+  scripts/test-check-outside-consumer.sh; each seen to fail with its change taken out
+- Tests changed: none that existed on main; the fixture of the ticket-01 structural test
+  a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found changed in ticket 02,
+  since proto-icmp also depends on socket2
+- Checks: scripts/check-all.sh green after each ticket and each fix, last at ca6fdc4a (605 s);
+  scripts/check-outside-consumer.sh exit 0 at ca6fdc4a
+- Demo: scripts/check-outside-consumer.sh, on instruction
+- Measures: checks about 3 h in total | review rounds 12 | repeats 6 | tokens 5003676 + 76337895 cached
+
+## Doubts
+
+- Disagreed: the device profile's context rules stay in the application crate, as before, not
+  in the adapter as ticket 03 said.
+- Unsure, for the maintainer:
+  - scripts/check-outside-consumer.sh runs on instruction, but NUC-checks-are-bash §7 names no
+    such kind: put it in check-all with network allowed, or narrow §7 by a project ADR.
+  - The crates keep this node's thread names and log prefixes (imedge-snmp, imedge-traps,
+    imedge-discovery-*, "<4>imedge: discovery job") and the ICMP error text names "the node",
+    for unchanged behaviour; letting the caller name them is a follow-up.
+  - The testing features of the crates expose internals only so that the adapters' old unit
+    tests stay byte-identical; the adapters' keys.rs, convert.rs, clients.rs, and des.rs now hold
+    only tests. Moving those tests into the crates would change existing tests.
+  - Checker::check of proto-tcp has no caller in this workspace; it is the crate's interface for
+    the discovery solution.
+  - imedge_app::traps::Users::same_as has no caller left.
+  - Claim::Community of proto-snmp derives Debug and prints the community, as the old Claim did.
+  - The per-target credential copy of the SNMP adapter is unmeasured (throughput.rs not run).
+- Could not confirm: the raw ICMP socket path; Cargo's gc of the outside consumer's checkouts;
+  file:// of a linked worktree; that the seeding cargo fetch keeps its order beyond cargo 1.100.0.
+- A derived project acts on: none
+
+## Documents and decisions
+
+- ADR: OPS-consumers-name-async-snmp-patch amended in a3587875 (the build now fails without the
+  patch); no new ADR
+- ARCHITECTURE.md: the protocol crates and the outside consumer check
+- Glossary: none
+- Specification: untouched
+
+## Review
+
+Each ticket had its own review by a fresh subagent and a second round on its fixes: 01 no
+must-fix; 02 no must-fix; 03 one must-fix (NOTICE and README named only the padding change);
+04 one must-fix (the wrong message of the sweep's commit, reworded on the maintainer's
+instruction, tree unchanged); 05 no must-fix; 06 two must-fix (the self-test decided no branch;
+a wrong citation of §7). All fixed. dae1222c takes the reviewer's wording and no further round
+read it. The trailers name the tree of ca6fdc4a, which the last round saw.
+
+Reviewed-tree: eb572d50bb829751ce83cbec2444b3e09c14a165
+Reviewed-base: 7a6bc0d1c523a1b3f082693ff1a7d12579c08920

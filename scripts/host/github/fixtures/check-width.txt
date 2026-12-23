@@ -17,7 +17,7 @@ exclude | vendor/** | the patched copy of async-snmp, upstream's code
 # The shell scripts and the TOML file of the template NUC (CONTRIBUTING.md, the layout): a rewrap
 # of their comments would conflict with the take-up of a release. The list is the files of the
 # kinds the check reads at the tag refs/template/v0.14.3; a take-up that adds one adds its line
-# here. Five of them carry lines of the project's own as well, which their reasons name; a
+# here. Six of them carry lines of the project's own as well, which their reasons name; a
 # take-up merges those.
 exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
 exclude | .agents/skills/work-tickets/claim.sh | the template's, carried unchanged
@@ -61,7 +61,7 @@ exclude | scripts/sensor-revision-due.sh | the template's, carried unchanged
 exclude | scripts/sensor-rule-load.sh | the template's, carried unchanged
 exclude | scripts/sensor-tests-kept.sh | the template's, carried unchanged
 exclude | scripts/sensor-work-measures.sh | the template's, carried unchanged
-exclude | scripts/test-check-all.sh | the template's, carried unchanged
+exclude | scripts/test-check-all.sh | the template's, with the range the runner hands the repeats check
 exclude | scripts/test-check-boundary.sh | the template's, carried unchanged
 exclude | scripts/test-check-budget.sh | the template's, carried unchanged
 exclude | scripts/test-check-devcontainer.sh | the template's, with cases of the usage outcome of table_case

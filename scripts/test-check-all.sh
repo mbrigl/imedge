@@ -257,6 +257,7 @@ declare -A ranged=(
   [scripts/sensor-plain-rules.sh]="--require B0"
   [scripts/sensor-review-binding.sh]="B0 H0"
   [scripts/check-fixups.sh]="T0 B0 H0"
+  [scripts/check-repeats.sh]="B0 H0"
 )
 d="$(repo ci)"
 out="$(bash "$d/scripts/check-all.sh" --ci T0 B0 H0 --verbose 2>&1)"; rc=$?

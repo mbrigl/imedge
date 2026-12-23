@@ -88,10 +88,10 @@ while (($#)); do
 done
 
 # The range of a pull request, which CI hands over with --ci, for the scripts that read one, each
-# in the form it takes: the sensors the base, the review-binding sensor the base and the head, and
-# the fixups check all three. The checkout of a pull request is the merge of its head into the
-# target, which the sensors read as their head. Without the option, or with an empty target, as on
-# a push or the weekly run, each reads as it does locally.
+# in the form it takes: the sensors the base, the review-binding sensor and the repeats check the
+# base and the head, and the fixups check all three. The checkout of a pull request is the merge
+# of its head into the target, which the sensors read as their head. Without the option, or with
+# an empty target, as on a push or the weekly run, each reads as it does locally.
 range_base=() range_review=() range_fixups=()
 if [[ -n "${ci[0]:-}" ]]; then
   range_base=("${ci[1]}") range_review=("${ci[1]}" "${ci[2]}") range_fixups=("${ci[@]}")
@@ -353,6 +353,10 @@ run "Plain rules sensor self-test" scripts/test-sensor-plain-rules.sh
 run "Plain rules check" scripts/sensor-plain-rules.sh --require "${range_base[@]}"
 run "Fixups check self-test" scripts/test-check-fixups.sh
 run "Fixups check" scripts/check-fixups.sh "${range_fixups[@]}"
+# No commit of the branch carries the message of another of its commits, as a retry with the
+# message file of the commit before it does.
+run "Repeats check self-test" scripts/test-check-repeats.sh
+run "Repeats check" scripts/check-repeats.sh "${range_review[@]}"
 run "Revision-due sensor self-test" scripts/test-sensor-revision-due.sh
 run "Revision-due sensor" scripts/sensor-revision-due.sh
 run "Plan frontier sensor self-test" scripts/test-sensor-plan-frontier.sh
