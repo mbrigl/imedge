@@ -400,13 +400,22 @@ hub_without_mysql() {
 }
 
 # no_test_hooks — fails when a release build, as static_release builds each, turns on the feature
-# testing of a crate of the workspace. It reads the features each crate is built with along the
-# normal and build dependencies, for every target; those of the dev-dependencies, which only tests
-# build, do not count.
+# testing of a crate of the workspace, an imedge-* crate or a protocol crate proto-* alike: every
+# member that cargo tree --workspace lists. It reads the features each crate is built with along
+# the normal and build dependencies, for every target; those of the dev-dependencies, which only
+# tests build, do not count.
 no_test_hooks() {
-  local binary tree err rc found=0 build crate
+  local binary tree err rc found=0 build crate members
   local -a builds=("$HUB_CRATE --features=mysql") args
+  local -A member=()
   for binary in "${RELEASE_BINARIES[@]}"; do builds+=("${binary%%:*}"); done
+  err="$(mktemp)"
+  members="$(cargo tree --locked --workspace --depth 0 --prefix none --format '{p}' 2> "$err")"
+  rc=$?
+  ((rc == 0)) || cat "$err" >&2
+  rm -f "$err"
+  ((rc == 0)) || return 1
+  while IFS= read -r crate; do member[$crate]=1; done < <(awk 'NF {print $1}' <<< "$members")
   for build in "${builds[@]}"; do
     read -ra args <<< "$build"
     # Only stdout is the tree; cargo's notices on stderr, such as a lock wait, are no features.
@@ -417,11 +426,11 @@ no_test_hooks() {
     rm -f "$err"
     ((rc == 0)) || return 1
     while IFS= read -r crate; do
-      [[ -n "$crate" ]] || continue
+      [[ -n "$crate" && -n "${member[$crate]:-}" ]] || continue
       echo "check-build: the release build of $build turns on the feature testing of $crate" \
         "[build/testing:release]" >&2
       found=1
-    done < <(sed -nE 's/^(imedge-[^ ]+) [^|]*\|([^ ]+,)?testing(,[^ ]+)?( \(\*\))?$/\1/p' \
+    done < <(sed -nE 's/^([^ ]+) [^|]*\|([^ ]+,)?testing(,[^ ]+)?( \(\*\))?$/\1/p' \
       <<< "$tree" | sort -u)
   done
   ((found == 0)) || return 1
