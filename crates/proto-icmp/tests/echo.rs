@@ -41,7 +41,7 @@ fn pinger_or_sandbox(name: &str) -> Option<Pinger> {
     None
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn the_loopback_address_answers_and_an_unrouted_one_does_not() {
     let Some(pinger) =

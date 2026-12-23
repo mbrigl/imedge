@@ -1,5 +1,5 @@
 //! The program `imedge-hub`: runs the hub, a program of its own beside the edge's program
-//! `imedge` (ARC-roles-by-composition §5).
+//! `imedge` (ARC-roles-and-protocol-crates §10).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -172,7 +172,7 @@ enum Command {
     /// needs imedge-hub built with the Cargo feature mysql. Each COMMAND runs through bash -c.
     Switch(Box<SwitchArgs>),
     /// Import a PHP node of the role all-in-one, the PHP hub where it polls as well, into two
-    /// configurations (ARC-roles-by-composition §3): the hub's, in MySQL mode on a copy of the
+    /// configurations (ARC-roles-and-protocol-crates §8): the hub's, in MySQL mode on a copy of the
     /// database of its inventory feature for the shadow operation, with a new UUID, beside the
     /// file that names that database for `imedge-hub switch`; and the edge's, which keeps the PHP
     /// node's UUID, written by `imedge import-php --beside-hub`, to start after the switch. It
@@ -461,7 +461,7 @@ struct CompareArgs {
 
 /// Refuses `imedge-hub compare` run as root, its effective uid `euid` being 0: its rrdtool asks
 /// the hub's rrdcached to flush the files it reads, on a socket that the hub's service user
-/// controls (SEC-rrdtool-reaches-rrdcached-without-root §4).
+/// controls (SEC-helper-sockets-guarded §10).
 #[cfg_attr(not(feature = "mysql"), allow(dead_code))]
 fn refuse_root(euid: u32) -> Result<(), String> {
     if euid == 0 {
@@ -609,7 +609,7 @@ fn run(command: Command) -> Result<(), String> {
             Ok(())
         }
         // The one read of the effective uid of the comparison, which refuses root
-        // (SEC-rrdtool-reaches-rrdcached-without-root §4).
+        // (SEC-helper-sockets-guarded §10).
         Command::Compare(args) => compare(&args, nix::unistd::geteuid().as_raw()),
         Command::Switch(args) => switch(&args),
         Command::MigratePhp(args) => migrate_php(&args),
@@ -975,7 +975,7 @@ fn switch(args: &SwitchArgs) -> Result<(), String> {
         php_listeners: args.php_listeners.clone(),
         stopped_within: std::time::Duration::from_secs(args.stopped_within),
     };
-    // systemd's commands, or those the operator names (ARC-protocol-crates-beside-the-core §9).
+    // systemd's commands, or those the operator names (ARC-roles-and-protocol-crates §15).
     let services = imedge_adapter_systemd::OperatorCommands {
         stop_php: args.stop_php.clone(),
         start_php: args.start_php.clone(),
@@ -1054,10 +1054,10 @@ fn run_hub(path: &Path) -> Result<(), String> {
 mod tests {
     use super::refuse_root;
 
-    // SEC-rrdtool-reaches-rrdcached-without-root §4, the maintainer's decision D54 of 2026-12-14:
+    // SEC-helper-sockets-guarded §10, the maintainer's decision D54 of 2026-12-14:
     // `imedge-hub compare` run as root, its effective uid being 0, is refused with a message that
     // names how to run it as the hub's service user; any other user passes.
-    // Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+    // Verifies: SEC-helper-sockets-guarded
     #[test]
     fn compare_refuses_to_run_as_root() {
         let refused = refuse_root(0).unwrap_err();
@@ -1067,10 +1067,10 @@ mod tests {
         assert_eq!(refuse_root(1000), Ok(()));
     }
 
-    // SEC-rrdtool-reaches-rrdcached-without-root §4: `compare` refuses root before it reads its
+    // SEC-helper-sockets-guarded §10: `compare` refuses root before it reads its
     // configuration, here one that does not exist, whose error would come first otherwise. The
     // read of the effective uid in `run` passes it in; no test runs as root.
-    // Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+    // Verifies: SEC-helper-sockets-guarded
     #[cfg(feature = "mysql")]
     #[test]
     fn compare_as_root_is_refused_before_it_reads_the_configuration() {

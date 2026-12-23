@@ -8,12 +8,11 @@
 ## Context
 
 Icinga 2 and Icinga Web 2 stay a layer of this project for now: adapters at the edge with the
-existing compatibility. They are not part of the discovery solution. The shared protocol crates,
-and the domain and application logic they touch, must not depend on Icinga. The maintainer asked
-for a report of each such dependency. At `main` `ee33bbdd`:
+existing compatibility. They are not part of the discovery solution, nor of a protocol crate (the
+specification's *Non-Goals*). The shared protocol crates, and the domain and application logic
+they touch, must not depend on Icinga. Today:
 
-- `imedge-domain` names Icinga nowhere (`grep -ri icinga crates/imedge-domain/src` finds
-  nothing).
+- `imedge-domain` and the protocol crates name Icinga nowhere.
 - `imedge-adapter-snmp`, `imedge-adapter-icmp`, and `imedge-adapter-tcp` name Icinga nowhere and
   depend on no crate of Icinga.
 - Only the composition crate `imedge-hub` depends on `imedge-adapter-icinga`. `imedge-node`,
@@ -21,20 +20,19 @@ for a report of each such dependency. At `main` `ee33bbdd`:
   on the local socket ([API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md)).
 - `imedge-app` names Icinga in code that the protocols do not touch: the ingest of Icinga
   performance data into the hub's metric store (`performance.rs`), its export to ClickHouse
-  (`export.rs`, the field of the Icinga host in line 51), the comparison of the hubs
-  (`compare.rs`), and the hub's own stores in `calls.rs`.
+  (`export.rs`, the field of the Icinga host), the comparison of the hubs (`compare.rs`), and the
+  hub's own stores in `calls.rs`.
 - Where the protocols touch `imedge-app`, Icinga appears in prose alone:
-  - the comment of `TrapEvents` (`ports.rs` line 374) names the Icinga API as the receiver; the
-    trait itself is neutral, with `send` and `TrapDelivery`;
+  - the comment of `TrapEvents` in `ports.rs` names the Icinga API as the receiver; the trait
+    itself is neutral, with `send` and `TrapDelivery`;
   - the module comments of `trap_forwarding.rs`, `snmp_management.rs`, and `management.rs` name
     the Icinga API or Icinga Web 2 as a client;
-  - outside those parts, prose names Icinga in `node.rs` (lines 2 and 3), `distribution.rs`
-    (line 286), and `switch.rs` (line 88);
+  - outside those parts, prose names Icinga in `node.rs`, `distribution.rs`, and `switch.rs`;
   - the test `a_job_keeps_the_devices_that_answer_until_it_is_deleted` of `discovery.rs` cites
     [API-icinga-via-compat-adapter](API-icinga-via-compat-adapter.md), since the discovery
     jobs answer in the shape the compat RPC needs.
 
-No dependency in code exists today. Nothing keeps it so.
+No dependency in code exists. The tests of the *Enforcement* keep it so.
 
 ## Decision
 
@@ -63,12 +61,12 @@ None.
 
 ## Alternatives considered
 
-- **No rule; report the state once.** It costs nothing today, since no dependency exists. The
-  next change of a trap or a discovery job may add one, and nobody notices before the discovery
+- **No rule; report the state once.** It costs nothing, since no dependency exists. The next
+  change of a trap or a discovery job may add one, and nobody notices before the discovery
   solution builds on it.
 - **Free the whole application crate of Icinga.** It would move `performance.rs`, `export.rs`,
   and the Icinga parts of `compare.rs` and `calls.rs` into a crate of their own. This changes code
-  the protocols do not touch, and the task allows no change of behaviour. It may follow once the
+  the protocols do not touch, without a change of behaviour to show for it. It may follow once the
   discovery solution needs the application crate, which today it does not.
 - **A Cargo feature `icinga` in the application crate.** It hides the Icinga use cases from a
   build without it. It adds a configuration of the build to test, and the protocol crates do not
@@ -76,10 +74,10 @@ None.
 
 ## Sources / Prior art
 
-- The searches `grep -rni icinga` over `crates/imedge-domain/src`, `crates/imedge-app/src`,
-  `crates/imedge-adapter-snmp`, `crates/imedge-adapter-icmp`, and `crates/imedge-adapter-tcp`,
-  and the manifests of all crates, at `ee33bbdd`.
-- [ARC-protocol-crates-beside-the-core](ARC-protocol-crates-beside-the-core.md), clause 12.
+- The searches `grep -rni icinga` over `crates/imedge-domain/src`, `crates/imedge-app/src`, the
+  protocol crates, `crates/imedge-adapter-snmp`, `crates/imedge-adapter-icmp`, and
+  `crates/imedge-adapter-tcp`, and the manifests of all crates.
+- [ARC-roles-and-protocol-crates §18](ARC-roles-and-protocol-crates.md).
 
 ## Consequences
 
@@ -91,11 +89,14 @@ None.
 
 ## Enforcement
 
-A test in `crates/imedge-node/tests/architecture.rs` reads `cargo metadata`. It fails when a
-crate other than an adapter or a composition crate depends on `imedge-adapter-icinga`,
-`imedge-adapter-compat`, or a crate whose name starts with `icinga` (clause 1). A second test reads
-the sources of the protocol crates and of `crates/imedge-domain/src`. It fails on the word
-`icinga` in any case (clauses 2 and 3). Each test cites this ADR with `Verifies:`.
+The test `only_adapters_and_composition_crates_reach_icinga` in
+`crates/imedge-node/tests/architecture.rs` reads `cargo metadata`, with its test of the test
+`a_crate_of_the_core_or_a_protocol_crate_on_icinga_is_found`. It fails when a crate other than an
+adapter or a composition crate depends on `imedge-adapter-icinga`, `imedge-adapter-compat`, or a
+crate whose name starts with `icinga` (clause 1). The test
+`the_protocol_crates_and_the_domain_name_no_icinga` of the same file reads the sources of the
+protocol crates and of `crates/imedge-domain/src`. It fails on the word `icinga` in any case
+(clauses 2 and 3). Each test cites this ADR with `Verifies:`.
 
 **Not mechanically decidable:** clauses 4 and 5, whether a type or a rule of the named parts of the
 application crate is one of Icinga. The review of a change to those files holds them.

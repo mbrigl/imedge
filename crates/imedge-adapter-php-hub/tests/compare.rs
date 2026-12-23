@@ -310,9 +310,9 @@ case "$sql" in
 esac
 "#;
 
-// SEC-rrdtool-reaches-rrdcached-without-root §1: the program runs with an `RRDCACHED_ADDRESS`
+// SEC-helper-sockets-guarded §7: the program runs with an `RRDCACHED_ADDRESS`
 // where nothing listens; its rrdtool fetch reaches no rrdcached, so no read fails on it.
-// Verifies: OPS-edges-switch-one-by-one, SEC-rrdtool-reaches-rrdcached-without-root
+// Verifies: OPS-edges-switch-one-by-one, SEC-helper-sockets-guarded
 #[test]
 fn the_program_reports_each_planted_difference_of_the_database_and_the_files() {
     let Some(program) = rrdtool() else {

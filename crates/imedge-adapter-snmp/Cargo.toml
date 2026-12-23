@@ -22,7 +22,7 @@ testing = ["proto-snmp/testing"]
 imedge-adapter-snmp = { workspace = true, features = ["testing"] }
 bytes.workspace = true
 uuid.workspace = true
-# OPS-crates-chosen-per-port §1: the RustCrypto backend, without the mib and crypto-fips features;
+# OPS-one-crate-per-port §1: the RustCrypto backend, without the mib and crypto-fips features;
 # the tests build the agent and the messages of async-snmp.
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto", "agent"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }

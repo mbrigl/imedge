@@ -323,7 +323,7 @@ fn refused_while_marked(switch: &Switch) -> String {
 // hub on the same database, which keeps every row the hub wrote.
 // Verifies: DAT-mysql-mode-ends-with-rest, API-mysql-hub-serves-local-socket
 // Verifies: SEC-hub-ca-one-online-key, SEC-mtls-node-identity-roles
-// Verifies: API-hub-link-drops-deleted-nodes, SEC-tokens-name-node-until-switch
+// Verifies: API-hub-link-protocol, SEC-tokens-name-node-until-switch
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(
     clippy::too_many_lines,
@@ -806,7 +806,7 @@ fn spool_line(at: u64, host: &str, rta: f64) -> String {
 // writes the PHP hub's metric store from the PHP hub's spool. The configuration it writes holds the
 // mark of the switch, and the one it keeps lacks it (SEC-tokens-name-node-until-switch §10).
 // Verifies: DAT-central-store-own-schema, SEC-hub-ca-one-online-key
-// Verifies: API-hub-link-drops-deleted-nodes, SEC-tokens-name-node-until-switch
+// Verifies: API-hub-link-protocol, SEC-tokens-name-node-until-switch
 #[test]
 #[allow(clippy::too_many_lines, reason = "one switch, step by step")]
 fn the_switch_in_sqlite_mode_imports_after_the_stop_into_a_database_that_replaces_the_shadow_one() {
@@ -1095,7 +1095,7 @@ fn assert_edge_starts(dir: &Path, config: &Path) {
 // credentials, and the metric store of Icinga performance data. The hub runs in shadow operation
 // on the copy; the switch, on the files the import wrote, stops the PHP node and points the hub at
 // its database; then the hub and the edge node each start with their own configuration.
-// Verifies: ARC-roles-by-composition, DAT-mysql-mode-ends-with-rest
+// Verifies: ARC-roles-and-protocol-crates, DAT-mysql-mode-ends-with-rest
 #[test]
 #[allow(clippy::too_many_lines, reason = "the runbook's order, step by step")]
 fn the_hubs_program_splits_an_all_in_one_php_node_into_two_configurations_that_switch_and_start() {

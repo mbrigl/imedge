@@ -1,11 +1,11 @@
-//! The node's hub link to the Rust hub (API-hub-link-drops-deleted-nodes): the PKI adapter's key,
+//! The node's hub link to the Rust hub (API-hub-link-protocol): the PKI adapter's key,
 //! certificates, and TLS 1.3, under the strict identity policy alone, joined to the hub-link
 //! adapter, which opens the link and holds it, answers the hub's reads of the change stream of
 //! the state store, and applies the hub's assignments to the targets the node polls while the
-//! node follows that hub (§8, §12), offers the trap stream of the state store to that hub alone
-//! (§7), and answers the hub's calls of the node's management port and its questions for the
-//! node's health (§9, §10). The link stands beside the peer links of the PHP mesh and shares
-//! nothing with them: neither their CAs nor their transition mode (§2, §12).
+//! node follows that hub (§9, §17), offers the trap stream of the state store to that hub alone
+//! (§8), and answers the hub's calls of the node's management port and its questions for the
+//! node's health (§10, §11). The link stands beside the peer links of the PHP mesh and shares
+//! nothing with them: neither their CAs nor their transition mode (§2, §17).
 //!
 //! The node renews its certificate of the hub's CA over the link
 //! (SEC-tokens-name-node-until-switch §9) and keeps the renewed one in the files of `[hub-link]`
@@ -162,7 +162,7 @@ mod tests {
     // assignment to the targets it polls only while it follows that hub; while it follows the PHP
     // hub of a peer link, it leaves the assignment unapplied and polls the PHP hub's targets. The
     // adapter reads whether it follows the hub from what the configuration's retention names.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn the_node_applies_the_assignment_of_the_hub_it_follows_alone() {
         let node = "[node]\nuuid = \"4f1c7a2e-0b5d-4e8a-9c3f-2d6b8e1a7f40\"\nname = \"edge-01\"\n\

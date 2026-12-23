@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 imedge-domain.workspace = true
 imedge-app.workspace = true
-# OPS-crates-chosen-per-port §2, DAT-embedded-store-replaces-redis: pure Rust.
+# OPS-one-crate-per-port §2, DAT-embedded-store-replaces-redis: pure Rust.
 redb = "~4.4"
 serde.workspace = true
 serde_json.workspace = true

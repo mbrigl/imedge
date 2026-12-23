@@ -1,16 +1,16 @@
-//! The hub's side of the hub link (API-hub-link-drops-deleted-nodes §11): the hub accepts the links
+//! The hub's side of the hub link (API-hub-link-protocol §16): the hub accepts the links
 //! its edge nodes open, over TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates
 //! on both sides (§2), reads each node's hello, and registers the node in its central inventory
 //! through the registration of the application crate (§6). It then keeps the link alive with pings
-//! and ends it when it falls silent (§10). The hub opens no link and passes no message on (§1).
+//! and ends it when it falls silent (§11). The hub opens no link and passes no message on (§1).
 //!
-//! Over each link the hub reads the node's change stream (§7): it asks from the position the
+//! Over each link the hub reads the node's change stream (§8): it asks from the position the
 //! ingest of the application crate committed for the node, hands what the node answers to that
 //! ingest, and asks again from the position the ingest returns once it is durable, one read at a
 //! time. A stream that stopped on an error is read on once an operator cleared the error, which
 //! the link looks for every [`STOPPED_LOOK_EVERY`].
 //!
-//! Over each link whose node offers its trap stream, the hub reads it (§7) through the forwarding
+//! Over each link whose node offers its trap stream, the hub reads it (§8) through the forwarding
 //! of the application crate, one read at a time from the position up to which the hub kept and
 //! forwarded every trap: it keeps the answer's traps in its store, sends the event of each to the
 //! receiver of trap events, tries a trap again while the receiver cannot be asked, and asks from
@@ -23,7 +23,7 @@
 //! position above the one asked from.
 //!
 //! Over each link whose node takes assignments, the hub sends the node its whole assignment from
-//! the distribution of the application crate (§8): after the hello, and again whenever a change
+//! the distribution of the application crate (§9): after the hello, and again whenever a change
 //! passes the point of the distribution, or a periodic comparison asks, and the node's assignment
 //! differs from the one sent last by more than the health of its targets. The links read the
 //! assignments at most [`ASSIGNMENT_READS_AT_ONCE`] at once.
@@ -33,15 +33,15 @@
 //! tenant is logged with its UUID and the reason, never a secret.
 //!
 //! Over each link whose node answers calls, the hub calls the operations of the node's management
-//! port for the REST interface through [`Links`] (§9), each with its origin and a deadline, and
+//! port for the REST interface through [`Links`] (§10), each with its origin and a deadline, and
 //! hands back the node's answer by its id. Over each link whose node reports its health, the hub
-//! asks for it once the link is up and every [`HEALTH_EVERY`] (§10); [`Links`] keeps it with
+//! asks for it once the link is up and every [`HEALTH_EVERY`] (§11); [`Links`] keeps it with
 //! whether the node is linked. Each message a node sends must be one the hub accepts from a node,
 //! and its certificate must carry the role the message requires; the hub ends the link otherwise.
 //!
 //! Where the hub renews certificates, its welcome names the message kind of the renewal, and over
 //! each link whose node names it too, the hub takes the node's request to renew its certificate
-//! (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link): the renewal of the
+//! (SEC-tokens-name-node-until-switch §9, API-hub-link-protocol): the renewal of the
 //! application crate has the hub's CA issue the certificate of the request's new key with the
 //! node UUID and the roles of the certificate the link presents, and the hub answers with it or
 //! with why it refused. It renews at most one certificate per link and runs one renewal of a
@@ -138,7 +138,7 @@ pub const ENTRIES_PER_READ: u32 = 10_000;
 pub const TRAPS_PER_READ: u32 = 10_000;
 
 /// The most bytes of traps the hub asks for in one read of a trap stream: well within the 16 MiB
-/// of an answer (API-hub-link-drops-deleted-nodes §7), so that an answer of traps keeps the answer
+/// of an answer (API-hub-link-protocol §8), so that an answer of traps keeps the answer
 /// to a read of the change stream behind it within its deadline on a slow uplink of the node
 /// (API-hub-calls-edge-nodes §4). The hub holds at most one answer of traps per node. A node may
 /// send more bytes than asked, since an answer holds at least one trap, but the hub ends the link
@@ -148,7 +148,7 @@ pub const TRAP_BYTES_PER_READ: u32 = 1024 * 1024;
 
 /// Why the hub refuses an answer to a read of a stream that asked for at most `asked` entries,
 /// where its frame of `bytes` holds `count` entries: more entries than asked, or more than
-/// [`ANSWER_AT_MOST`] bytes of entries (API-hub-link-drops-deleted-nodes §7). The frame may take
+/// [`ANSWER_AT_MOST`] bytes of entries (API-hub-link-protocol §8). The frame may take
 /// besides the entries a key and a length of at most eight bytes for each, and 64 bytes for the
 /// rest of the answer. None where the answer keeps within both.
 fn refused_answer(what: &str, count: usize, asked: u32, bytes: usize) -> Option<String> {
@@ -193,7 +193,7 @@ fn refused_gone(answer: &Traps, after: StreamPosition) -> Option<String> {
 }
 
 /// The deadline of a read: twice the longest wait of the node, so that its answer arrives in time
-/// (API-hub-link-drops-deleted-nodes §4, §7). The hub ends a link whose answer does not arrive by
+/// (API-hub-link-protocol §4, §8). The hub ends a link whose answer does not arrive by
 /// then.
 pub const READ_DEADLINE: Duration = Duration::from_secs(2 * WAIT_AT_MOST.as_secs());
 
@@ -600,7 +600,7 @@ async fn open(
     match accept_hello(&peer.identity, hello, (inventory, dropped.clone())).await {
         Ok((version, node)) => {
             // The hub names the kinds it takes beyond the first release
-            // (API-hub-link-drops-deleted-nodes §5).
+            // (API-hub-link-protocol §5).
             let taken = settings.renewal.iter().map(|_| RENEWAL_KIND).collect();
             framed
                 .send(encode(Message::Welcome(Welcome {
@@ -746,7 +746,7 @@ enum Made {
 /// call, and a health report to [`Links`]. Any other message from a node ends it, since the hub
 /// accepts from a node only the hello, stream answers, acknowledgements, answers, and health
 /// reports, and so does a message whose role the node's certificate lacks
-/// (API-hub-link-drops-deleted-nodes §9). Where the node takes assignments, the link sends its
+/// (API-hub-link-protocol §10). Where the node takes assignments, the link sends its
 /// assignment after the welcome and after each change that passed the point of the distribution. It
 /// sends none while the node has not acknowledged the one it sent last: the changes meanwhile make
 /// one assignment, the newest, sent once the acknowledgement arrives (API-hub-calls-edge-nodes §4).
@@ -1034,8 +1034,8 @@ impl Pace {
 }
 
 /// Whether the hub accepts `message` from a node after its hello: pings, stream answers,
-/// acknowledgements, answers, health reports (API-hub-link-drops-deleted-nodes §9), and the request
-/// to renew the node's certificate (API-node-renews-over-hub-link). Each requires the peer role,
+/// acknowledgements, answers, health reports (API-hub-link-protocol §10), and the request
+/// to renew the node's certificate (API-hub-link-protocol). Each requires the peer role,
 /// which the hello's check covers, and which the renewal checks again; a test holds them to
 /// `required_role`.
 fn from_node(message: &Message) -> bool {
@@ -1080,7 +1080,7 @@ impl LinkRenewal {
     /// Takes the node's request `request`, which arrived at `arrived`: starts its renewal, one
     /// that issues nothing where the hub renewed the link's certificate already, or returns the
     /// refusal to send where a renewal of the link runs; drops a request whose deadline passed,
-    /// which the CA does not issue (API-hub-link-drops-deleted-nodes §4).
+    /// which the CA does not issue (API-hub-link-protocol §4).
     ///
     /// # Errors
     /// Where the hub or the node renews no certificate over the link, which ends it.
@@ -1897,8 +1897,8 @@ mod tests {
     // number of the frame's message that decodes to a kind, so a kind added to the protocol is
     // among them without a change of this test. The match below fails to build when a kind is
     // added, and `from_node`'s match too.
-    // Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol, API-hub-calls-edge-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn every_kind_the_hub_accepts_from_a_node_requires_the_peer_role() {
         // A frame whose field `number` holds an empty message, as protobuf encodes it: the key,
@@ -1952,7 +1952,7 @@ mod tests {
 
     // The withheld objects are logged when they change, not on each recomputation of the
     // assignment, and again once they change back.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn withheld_objects_are_logged_once_per_change() {
         let told = Mutex::new(Told::default());
@@ -1975,7 +1975,7 @@ mod tests {
     // The review of ticket 18 of the hub: why the hub cannot make a node's assignment, such as a
     // store that fails, is logged when it changes, not on every comparison, and once that the hub
     // can make it again. A node the store does not know ends its link instead (decision 57).
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn a_trouble_of_the_assignment_is_logged_once_per_change() {
         let told = Mutex::new(Told::default());
@@ -1991,7 +1991,7 @@ mod tests {
     }
 
     // The review of ticket 03 of the hub: one host may not hold every handshake of the listener.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[tokio::test]
     async fn one_source_holds_at_most_its_share_of_the_handshakes() {
         let all = Arc::new(Semaphore::new(HANDSHAKES_AT_MOST));
@@ -2011,7 +2011,7 @@ mod tests {
 
     // An entry decodes into the domain's words, and one without its position, a target, a known
     // action, a checksum of 20 bytes, or a value of each field is unreadable.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn an_entry_decodes_and_a_malformed_one_says_why() {
         let good = || ChangeEntry {

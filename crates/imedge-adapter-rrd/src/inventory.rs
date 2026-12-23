@@ -71,7 +71,7 @@ impl Inventory {
     /// [`Inventory::open`] does, and reads and writes it and its temporary copy through `dir`
     /// alone. It follows no link in place of the file or of its copy: the migration runs as root
     /// in the store of the service user, which could put one there, or swap the store's path for
-    /// a link (OPS-edges-switch-one-by-one §2, SEC-root-gives-what-it-made §7).
+    /// a link (OPS-edges-switch-one-by-one §2, SEC-root-commands-walk-and-give §15).
     pub fn open_in(dir: &impl AsFd, path: &Path) -> io::Result<Self> {
         let name = path.file_name().ok_or_else(|| {
             io::Error::new(
@@ -383,7 +383,7 @@ mod tests {
     // a FIFO does not hold its open. A second hard link, as a store copied with `cp -al` holds,
     // is read, and the other name keeps its content, since the inventory is rewritten as a new
     // file renamed into its name.
-    // Verifies: OPS-edges-switch-one-by-one, SEC-root-gives-what-it-made
+    // Verifies: OPS-edges-switch-one-by-one, SEC-root-commands-walk-and-give
     #[test]
     fn a_fifo_in_place_of_the_inventory_is_refused_and_a_second_hard_link_keeps_its_content() {
         let dir =

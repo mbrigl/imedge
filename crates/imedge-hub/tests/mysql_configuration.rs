@@ -1,5 +1,5 @@
 //! The distribution of configuration over the hub link as the hub's program in MySQL mode runs it
-//! (API-hub-link-drops-deleted-nodes §8, DAT-mysql-mode-ends-with-rest §3): the program built with
+//! (API-hub-link-protocol §9, DAT-mysql-mode-ends-with-rest §3): the program built with
 //! the Cargo feature `mysql`, on a MariaDB server of the test with the rows Icinga Web 2 writes. On
 //! the other side are nodes of the test that read the frames themselves, and edge nodes as
 //! processes of the edge's program that poll an SNMP agent of the test. Each node receives the
@@ -191,7 +191,7 @@ fn withheld_once(log: &str) {
 // database reaches its node as a new generation within the period of the comparison and a
 // margin, and a comparison that finds no change sends no node anything. No frame and no line of
 // the hub's log holds a secret.
-// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest, G-9, Q-4
+// Verifies: API-hub-link-protocol, DAT-mysql-mode-ends-with-rest, G-9, Q-4
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_node_of_the_database_receives_its_own_and_a_change_within_the_period() {
     let (a, b, d) = ((Some(ACME), EDGE_A), (Some(BETA), EDGE_B), (None, EDGE_D));
@@ -294,7 +294,7 @@ async fn each_node_of_the_database_receives_its_own_and_a_change_within_the_peri
 // of datanode is deleted while it is linked has its hub link closed by the hub at its next
 // comparison; a new link of the node is refused as an unknown node, while another node links on.
 // Once its row is back, it links again.
-// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
+// Verifies: API-hub-link-protocol, DAT-mysql-mode-ends-with-rest
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_node_deleted_while_linked_is_dropped_and_refused_as_unknown() {
     let rows = insert(
@@ -548,7 +548,7 @@ fn reachable(
 // node while it runs is applied and polled. Each wait orders by the events of the node, the
 // database, and the agent, under a guard against a hang alone. Afterwards no secret of the
 // credentials is in the hub's log, a node's log, or a node's state store file.
-// Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest, G-9, Q-4
+// Verifies: API-hub-link-protocol, DAT-mysql-mode-ends-with-rest, G-9, Q-4
 #[test]
 fn the_edge_nodes_poll_their_targets_from_the_database_and_keep_no_secret() {
     let scratch = std::env::temp_dir().join(format!("imedge-hub-agent-{}", std::process::id()));

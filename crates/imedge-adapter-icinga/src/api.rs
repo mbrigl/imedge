@@ -523,7 +523,7 @@ mod tests {
 
     // The review of ticket 10 of the hub: the times the receiver keeps take bounded memory, in
     // names and in bytes; a check of a name past the bound is not kept.
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn the_last_times_of_the_checks_are_bounded_in_bytes() {
         let mut seen = Seen::default();

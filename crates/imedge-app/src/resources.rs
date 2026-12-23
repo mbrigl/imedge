@@ -1,7 +1,7 @@
 //! The management port of the hub's resources (API-versioned-rest-management §1): the objects of
 //! the central inventory as the REST interface reaches them, by resource type, and the tokens that
-//! authorise a request (SEC-rest-tokens-per-tenant). The words are the interface's own: a kind is
-//! the name of a resource type, a field the name of one of its fields, never a table or a column
+//! authorise a request (SEC-rest-tls-and-tenant-tokens). The words are the interface's own: a kind
+//! is the name of a resource type, a field the name of one of its fields, never a table or a column
 //! of a store.
 //!
 //! The tenant check, the role check, and the rules of references stand in the generic core of the
@@ -157,7 +157,7 @@ pub trait DistributionPoint: Send + Sync {
     fn changed(&self, change: &Change);
 }
 
-/// The role a token carries (SEC-rest-tokens-per-tenant §2).
+/// The role a token carries (SEC-rest-tls-and-tenant-tokens §8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
     /// Reads what the descriptions let the role `read` read.
@@ -199,8 +199,8 @@ pub struct Grant {
     pub token: Uuid,
 }
 
-/// The tokens the hub issued (SEC-rest-tokens-per-tenant): it answers for a presented token what
-/// it grants, none for a token it never issued or revoked.
+/// The tokens the hub issued (SEC-rest-tls-and-tenant-tokens): it answers for a presented token
+/// what it grants, none for a token it never issued or revoked.
 pub trait TokenAuthority: Send + Sync {
     fn authorise(&self, token: &str) -> Option<Grant>;
 }

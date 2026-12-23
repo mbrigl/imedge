@@ -1,6 +1,6 @@
 //! The poll collector of the SNMP scenarios: it asks the SNMP port for the objects of a scenario's
 //! request and returns the raw values of each target, named by object identifier. It maps nothing
-//! (ARC-protocol-neutral-scenarios §2) and only reads (SEC-collectors-only-read).
+//! (ARC-scenarios-neutral-in-domain §2) and only reads (SEC-collectors-only-read).
 
 use std::collections::HashMap;
 use std::io;
@@ -540,7 +540,7 @@ mod tests {
             .collect()
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_table_is_walked_for_all_columns_in_one_bulk_request_per_round() {
         let agent = Arc::new(Agent::default());
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(numbers(&raw[2]), [("1.3.6.1.2.1.1.3.0".to_owned(), 42)]);
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_quirks_of_a_profile_apply_to_its_target_only() {
         let agent = Arc::new(Agent::default());
@@ -667,7 +667,7 @@ mod tests {
     // Ticket 34: Datadog's profile hp-ilo says, after HPE, that an iLO 5 answers getBulk
     // requests of at most 5 rows; whatever rows the node asks of other targets, an iLO is asked
     // no more.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn an_ilo_is_asked_no_more_than_5_rows_at_once() {
         let agent = Arc::new(Agent::default());
@@ -889,7 +889,7 @@ mod tests {
         (records, named)
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_request_in_contexts_reads_each_context_and_maps_its_rows_to_its_vrf() {
         let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
@@ -1435,7 +1435,7 @@ mod tests {
         (records, named)
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_fortigate_is_asked_each_vdom_by_the_user_over_snmpv3_and_by_the_community_over_v2c() {
         let v3 = SnmpCredential::v3("monitor", crate::snmp::Security::NoAuthNoPriv).unwrap();
@@ -1465,7 +1465,7 @@ mod tests {
         assert_eq!(named, ["public", "public-LAB", "public-root"]);
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn an_snmpv2c_target_reads_its_default_context_alone_even_where_its_profile_has_a_rule() {
         let v2c = || SnmpCredential::V2c {

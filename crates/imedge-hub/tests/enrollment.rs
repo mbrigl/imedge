@@ -425,7 +425,7 @@ async fn connect_from(
 // hello. A handshake under the hub link's protocol without a client certificate fails, one that
 // names neither protocol fails, and a hub link message under the enrollment's protocol is
 // refused and ends the connection.
-// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-drops-deleted-nodes
+// Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
 #[tokio::test]
 async fn the_listener_chooses_by_the_alpn_protocol_of_the_client_hello() {
     let hub = Hub::new("enroll-alpn");

@@ -4,7 +4,7 @@
 //! multiple of 8 octets long gets a whole block. async-snmp 0.18.1 refuses more than 7 octets and
 //! drops such an answer; the copy under `vendor/async-snmp` of the repository of this crate
 //! accepts it. A workspace that builds this crate without that copy as its patch of async-snmp
-//! fails this test (OPS-consumers-name-async-snmp-patch §2).
+//! fails this test (OPS-async-snmp-vendored-and-patched §10).
 //!
 //! A stand-in agent on a UDP socket of the test answers the discovery of its engine with a report
 //! and the get of the client with a response padded by a whole block. It builds both with the
@@ -181,7 +181,7 @@ fn start_agent() -> (SocketAddr, JoinHandle<()>) {
     (address, agent)
 }
 
-// Verifies: OPS-consumers-name-async-snmp-patch
+// Verifies: OPS-async-snmp-vendored-and-patched
 #[test]
 fn des_and_3des_answers_with_a_whole_padding_block_are_read() {
     let (address, _agent) = start_agent();

@@ -354,7 +354,7 @@ node again.
 ## An all-in-one PHP node
 
 A PHP hub that polls as well splits into the hub and an edge node on the same host
-([ARC-roles-by-composition §3](../adr/ARC-roles-by-composition.md),
+([ARC-roles-and-protocol-crates §8](../adr/ARC-roles-and-protocol-crates.md),
 [README](../../README.md#switching-the-hub)):
 
 1. Before the switch, with the PHP node running:

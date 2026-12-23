@@ -364,7 +364,7 @@ pub type SnmpResult = Result<Vec<VarBind>, SnmpError>;
 /// The raw values of an answer, as a scenario's mapping reads them: each named by its object
 /// identifier in dotted form. A binding that says the target lacks the object, or a value of a
 /// type the port does not name, yields none; the mapping is the scenario's
-/// (ARC-protocol-neutral-scenarios §2).
+/// (ARC-scenarios-neutral-in-domain §2).
 pub fn raw_values(bindings: &[VarBind]) -> RawValues {
     bindings
         .iter()

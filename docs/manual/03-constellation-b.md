@@ -275,7 +275,7 @@ remove the spool's files.
 
 **Renewal.** An edge node renews its certificate of the hub's CA over its hub link once two
 thirds of its validity have passed, keeping its UUID and roles
-([API-node-renews-over-hub-link](../adr/API-node-renews-over-hub-link.md)); the hub renews its own
+([API-hub-link-protocol](../adr/API-hub-link-protocol.md)); the hub renews its own
 node certificate the same way. Details and failure cases:
 [Constellation C, *Renewal*](04-constellation-c.md#renewal).
 

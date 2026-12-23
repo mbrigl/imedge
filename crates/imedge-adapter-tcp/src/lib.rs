@@ -2,8 +2,8 @@
 //! which closes each connection once established, without sending a byte
 //! (SEC-collectors-only-read). It turns the scenario's request and the targets into the crate's
 //! attempts and addresses, and the crate's answers into raw values and the answer of the poll
-//! (ARC-protocol-crates-beside-the-core §15). It delivers raw values; the scenario maps them
-//! (ARC-protocol-neutral-scenarios §2).
+//! (ARC-roles-and-protocol-crates §21). It delivers raw values; the scenario maps them
+//! (ARC-scenarios-neutral-in-domain §2).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::io;

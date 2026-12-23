@@ -190,7 +190,7 @@ impl Enrollment {
     /// Issues, or repeats, the certificate of the redeemable `token` for `node` and the key of
     /// `key_digest`, at `now`. A repeat, and a run that lost the token to another of the same
     /// node, record the certificate the node holds as its latest again, which the renewal over
-    /// the hub link renews (API-node-renews-over-hub-link §3).
+    /// the hub link renews (API-hub-link-protocol §14).
     fn issue(
         &self,
         token: &EnrollmentToken,
@@ -301,7 +301,7 @@ impl Enrollment {
 }
 
 /// The use case of the renewal of a node's certificate over its hub link
-/// (SEC-tokens-name-node-until-switch §9, API-node-renews-over-hub-link).
+/// (SEC-tokens-name-node-until-switch §9, API-hub-link-protocol).
 pub struct Renewal {
     ca: Arc<dyn HubCertificates>,
     /// Held from the check of the link's certificate to the record of the renewed one, so that
@@ -898,7 +898,7 @@ mod tests {
     // last for the node is refused for good; where it is the one the latest replaced and the
     // request is of the latest one's key, as after a lost answer, the latest certificate comes
     // again, and the CA issues nothing.
-    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
     // Verifies: SEC-mtls-node-identity-roles
     #[test]
     fn a_renewal_keeps_the_links_node_and_roles_and_refuses_another_node_or_no_peer() {
@@ -963,7 +963,7 @@ mod tests {
     // the renewal issues nothing. The certificate the renewal replaced receives the latest again
     // for a request of the latest one's key; any other request, and the latest certificate
     // itself, receive the refusal that the node renews again on its next link, not for good.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol
     #[test]
     fn a_renewal_again_on_the_same_link_issues_nothing() {
         let ca = Arc::new(Ca::default());
@@ -1002,7 +1002,7 @@ mod tests {
     // The review of ticket 27 of the hub: two renewals of the same certificate at once, of two
     // keys, while the CA takes its time to issue: exactly one issues, and the other is refused,
     // since the first one's certificate is the latest by then.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol
     #[test]
     fn two_renewals_of_one_certificate_at_once_issue_one() {
         let ca = Arc::new(Ca::default());
@@ -1033,7 +1033,7 @@ mod tests {
 
     // The review of ticket 27 of the hub: a repeat of the enrollment records the certificate the
     // node holds as its latest again, which a renewal over the hub link renews.
-    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
     #[test]
     fn a_repeat_records_the_nodes_certificate_as_the_latest_again() {
         let tokens = Tokens::with(token(None));
@@ -1051,7 +1051,7 @@ mod tests {
     // The review of ticket 27 of the hub: a run that loses the token to another run of the same
     // node, after its CA issued, records the certificate the other run's node holds as the
     // latest again.
-    // Verifies: SEC-tokens-name-node-until-switch, API-node-renews-over-hub-link
+    // Verifies: SEC-tokens-name-node-until-switch, API-hub-link-protocol
     #[test]
     fn a_run_that_loses_the_token_records_the_winners_certificate() {
         let winner = TokenUse {

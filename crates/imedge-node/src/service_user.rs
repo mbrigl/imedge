@@ -2,9 +2,9 @@
 //! migration of a PHP node (`migrate_php`), and the enrollment at the Rust hub
 //! ([`crate::enrollment`]) and the commands `csr`, `certificate`, and `trust` with `--hub-link`
 //! ([`crate::certificates`]), whose key and certificate the node renews as that user
-//! (API-node-renews-over-hub-link).
+//! (API-hub-link-protocol).
 //!
-//! Root is recognised here once ([`given_as`], SEC-root-gives-what-it-made §2). The walk of
+//! Root is recognised here once ([`given_as`], SEC-root-commands-walk-and-give §6). The walk of
 //! `crate::no_follow` gives the service user what it made, on the descriptor it opened.
 
 use std::os::fd::OwnedFd;
@@ -21,7 +21,7 @@ pub struct ServiceUser {
 }
 
 /// Whom a command run as root trusts beside root in the directories it walks
-/// (SEC-root-refuses-third-user-directories §4, SEC-root-walks-named-paths §2).
+/// (SEC-root-commands-walk-and-give §11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AsRoot {
     /// A service user, in every directory: the user of `--owner` for `migrate-php`, its import
@@ -38,7 +38,7 @@ pub enum AsRoot {
 /// such as the owner of the home that `import-php` reads, where the command runs as root, its
 /// effective uid `euid` being 0; none otherwise, where the command gives nothing and `service` is
 /// not asked. This is the one comparison of a uid with 0 of the edge's program
-/// (SEC-root-gives-what-it-made §2).
+/// (SEC-root-commands-walk-and-give §6).
 ///
 /// # Errors
 /// As `service` fails, which runs only as root.

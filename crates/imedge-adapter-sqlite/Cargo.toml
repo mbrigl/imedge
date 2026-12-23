@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 imedge-domain.workspace = true
 imedge-app.workspace = true
-# SQLite from the source libsqlite3-sys bundles (OPS-crates-chosen-per-port §3,
+# SQLite from the source libsqlite3-sys bundles (OPS-one-crate-per-port §3,
 # SEC-no-system-libraries §3), without the default features of sqlx: its feature sqlite would
 # bring sqlite-load-extension (DAT-central-store-own-schema §15), and its macros a second SQLite
 # for the host. The project's migrations run through the migrator of sqlx.
@@ -27,7 +27,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 uuid.workspace = true
 # The secrets of the credentials sealed at rest with AES-256-GCM of RustCrypto
-# (SEC-hub-credential-key-in-file §1, OPS-crates-chosen-per-port §10), already in the build through
+# (SEC-hub-credential-key-in-file §1, OPS-one-crate-per-port §10), already in the build through
 # hpke; its key zeroed when dropped (§15), a key id of SHA-256 (§4), and keys and nonces from the
 # random generator of the operating system (§2).
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }

@@ -201,13 +201,13 @@ fn sent_to(listener: &std::os::unix::net::UnixListener) -> Vec<Vec<u8>> {
     sent
 }
 
-// SEC-root-checks-helper-peers, the maintainer's decision D29 of 2026-12-13: the
+// SEC-helper-sockets-guarded, the maintainer's decision D29 of 2026-12-13: the
 // migration, run as root, takes over the PHP node's files through the rrdcached it started, by
 // adopt and the report of what is unreported. A socket of another process in place of
 // rrdcached's, here the test's own, as the service user may put one in the store it owns, is
 // sent no command by either: each refuses after its connect. Once rrdcached's own socket is
 // back, the file is reported.
-// Verifies: SEC-root-checks-helper-peers
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn the_takeover_sends_no_command_to_a_socket_of_another_process() {
     if !available() {

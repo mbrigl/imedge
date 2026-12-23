@@ -4,7 +4,6 @@
 - **Date:** 2026-12-07
 - **Deciders:** Project maintainer
 - **Applies to:** the MySQL adapter of the inventory repository and the configuration source, the store setting of the hub, the switch of the hub in MySQL mode, what a hub in MySQL mode serves, ingests, forwards, and backs up, and the end of the MySQL mode
-- **Supersedes:** [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md)
 
 ## Context
 
@@ -13,48 +12,30 @@ directly, in the schema of `inventory-feature`
 ([target architecture](../reference/de/zielarchitektur.md)). The Rust hub keeps its central
 inventory by default in a store of its own
 ([DAT-central-store-own-schema](DAT-central-store-own-schema.md)), which Icinga Web 2 cannot read.
-On 2026-11-30 the maintainer decided that the default hub does not depend on Icinga Web 2, and
-that the module later moves to the hub's generic interface
-([API-versioned-rest-management](API-versioned-rest-management.md)). Until then an installation
-with today's Icinga Web 2 needs a Rust hub that works on the database the module uses. The
-maintainer also decided that this mode is compiled in only on explicit request, by a Cargo
-feature. [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) records these
-decisions. Its clauses 1 to 8 stand here unchanged, under the same numbers, so that a citation of
-a clause keeps its meaning.
+The default hub does not depend on Icinga Web 2, and the module later moves to the hub's generic
+interface ([API-versioned-rest-management](API-versioned-rest-management.md)). Until then an
+installation with today's Icinga Web 2 needs a Rust hub that works on the database the module
+uses. This mode is compiled in only on explicit request, by a Cargo feature.
 
-That ADR left two questions open:
+The MySQL mode drives much of the hub's complexity:
 
-- **The end.** It named "the end of the MySQL mode once the Icinga Web 2 module uses the generic
-  interface" as a follow-up. No document said when or how the mode ends.
-- **What the mode carries.** The hub plan built the MySQL mode with the admin socket, the hub
-  link, the change streams, the distribution, and the local socket alone.
-  - [API-versioned-rest-management §26](API-versioned-rest-management.md) keeps REST off in MySQL
-    mode, by the maintainer's decision of 2026-12-01.
-  - The hub's configuration refuses the receivers of Icinga's performance data and the export
-    beside MySQL. It keeps the hub's own metric store, which the local socket answers for.
-  - The hub in MySQL mode reads no trap stream of an edge node, so it forwards no trap.
-  - Its backup command writes nothing and names the database server's tools.
-
-  No ADR and no ticket said whether the mode gets these
-  (the backlog entry `mysql-mode-without-icinga-ingest-traps-and-backup`, deleted by the design
-  revision of 2026-12-07).
-
-The MySQL mode was the largest driver of complexity in the hub plan:
-
-- every finding of the shadow operation had a variant per mode;
-- the inventory repository grew a second read for the mode, `every_nodes_records`;
+- every finding of the shadow operation has a variant per mode;
+- the inventory repository has a second read for the mode, `every_nodes_records`;
 - the mode has a race of REPEATABLE READ that SQLite mode does not have;
 - the build script builds and tests the hub twice.
 
-On 2026-12-07 (decision 48) the maintainer decided:
+The mode exists for today's module alone, so it ends when the module no longer needs it. What it
+carries is bounded by the same reason:
 
-- the MySQL mode ends when the Icinga Web 2 module uses REST: one import into SQLite, and a later
-  release drops the feature; the plan of the module's move names the release;
-- a hub in MySQL mode carries no trap forwarding, no Icinga ingest, and no backup; G-10 holds in
-  SQLite mode only.
+- REST stays off in MySQL mode
+  ([API-versioned-rest-management §26](API-versioned-rest-management.md)), and the client reads
+  the traps over REST.
+- The PHP hub's schema records no tenant of an RRD file, so the files of the Icinga ingest would
+  reach Icinga Web 2 without the tenant that SQLite mode records.
+- The database server's own tools back up the database.
 
-The specification states both under *Constraints*. G-4 compares the central inventory of a Rust
-hub with the one of a PHP hub, in either mode.
+The specification states the end and these limits under *Constraints*. G-10 holds in SQLite mode
+only. G-4 compares the central inventory of a Rust hub with the one of a PHP hub, in either mode.
 
 ## Decision
 
@@ -77,7 +58,7 @@ ingest, or backup, until Icinga Web 2 uses REST.
      before it starts the Rust hub.
 7. In MySQL mode a rollback stops the Rust hub and starts the PHP hub on the same database.
 8. The hub reaches MySQL through the client that
-   [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md) chooses, without a system library.
+   [OPS-one-crate-per-port](OPS-one-crate-per-port.md) chooses, without a system library.
 9. **What the MySQL mode carries.**
    - The hub in MySQL mode must start no REST interface, as
      [API-versioned-rest-management §26](API-versioned-rest-management.md) says.
@@ -95,8 +76,7 @@ ingest, or backup, until Icinga Web 2 uses REST.
     - A release after the one that moves the module must drop the MySQL mode.
     - The plan of the module's move must name that release.
     - Dropping the mode must keep the import from a PHP hub and `imedge-hub compare`, so that an
-      installation of the PHP hub can still move to the Rust hub (the maintainer's decision of
-      2026-12-07).
+      installation of the PHP hub can still move to the Rust hub.
 
 **Out of scope:**
 
@@ -121,11 +101,14 @@ None.
   generic interface, which a later plan builds.
 - **MySQL only** — every installation then needs a database server, also one without Icinga
   Web 2.
-- **The MySQL mode in every build, chosen by a setting** — the first draft of
-  DAT-hub-optionally-on-php-mysql. The maintainer chose a Cargo feature, so that the default hub
-  carries no MySQL code.
+- **The MySQL mode in every build, chosen by a setting** — the maintainer chose a Cargo feature,
+  so that the default hub carries no MySQL code.
 - **A copy of the hub's own inventory into MySQL for Icinga Web 2** — two stores to keep in step,
   and the module's writes would need a way back.
+- **The optional MySQL mode with no end and no bound on what it carries** — the first rule, with
+  clauses 1 to 8 alone. It did not stand: it named the end of the mode only as a follow-up, and it
+  left open whether the mode gets the REST interface, the forwarding of traps, the Icinga ingest,
+  and the backup. Clauses 9 and 10 settle both.
 - **The MySQL mode as a permanent mode** — the build, the tests, and every later feature of the
   hub keep a variant per mode. The mode exists for today's module alone.
 - **The MySQL mode gains the forwarding of traps and the Icinga ingest** — G-10 then holds in
@@ -151,8 +134,6 @@ None.
 - The MySQL mode as built: `StoreSection::check` and `IcingaSection::receiver` of
   `crates/imedge-hub/src/config.rs`, `crates/imedge-hub/src/mysql.rs`, and `back_up` of
   `crates/imedge-adapter-php-mysql/src/lib.rs`
-- The revision ticket of 2026-12-07 that planned the end of the MySQL mode, and the maintainer's
-  decision 48 on it
 
 ## Consequences
 
@@ -185,28 +166,45 @@ None.
 - Follow-ups:
   - protected credential columns, should the upstream schema offer them;
   - the plan of the module's move, which names the release that drops the MySQL mode and the
-    runbook of the one import;
-  - the citations of DAT-hub-optionally-on-php-mysql in the tests, which move to this ADR with
-    its acceptance.
+    runbook of the one import.
 
 ## Enforcement
 
 Integration tests against MariaDB in the Dev Container cite this ADR with `Verifies:`. They
 assert:
 
-- in MySQL mode, the Rust hub writes the same rows as the PHP hub for the same change streams;
-- the reads and writes of the Icinga Web 2 module work against a database the Rust hub serves;
-- a second hub instance on the same database is refused;
-- a rollback starts the PHP hub on the same database without loss;
-- a hub in MySQL mode starts no REST interface and listens on no REST port;
-- a hub in MySQL mode asks no edge node for its trap stream;
-- the backup command of a hub in MySQL mode writes nothing, and its message names the database.
+- in MySQL mode, the Rust hub writes the same rows as the PHP hub for the same change streams:
+  `the_rows_of_the_golden_walks_equal_those_the_php_hub_writes_from_the_php_nodes_entries` in
+  `crates/imedge-adapter-php-mysql/tests/streams.rs`, and
+  `crates/imedge-contract-tests/hub-rows.py`;
+- the reads and writes of the Icinga Web 2 module work against a database the Rust hub serves:
+  `crates/imedge-contract-tests/shadow-hub.py` and `crates/imedge-contract-tests/switch-hub.py`;
+- a second hub instance on the same database is refused:
+  `a_second_rust_hub_on_the_same_database_is_refused` and
+  `a_fresh_record_of_a_php_hub_refuses_the_start` in `crates/imedge-hub/tests/mysql.rs`;
+- a rollback starts the PHP hub on the same database without loss:
+  `the_switch_in_mysql_mode_stops_the_php_hub_first_and_the_rollback_keeps_the_rows` in
+  `crates/imedge-hub/tests/switch.rs`, and `crates/imedge-contract-tests/switch-hub.py`;
+- a hub in MySQL mode starts no REST interface and listens on no REST port:
+  `a_hub_in_mysql_mode_starts_no_rest_interface` in `crates/imedge-hub/tests/mysql.rs`;
+- a hub in MySQL mode asks no edge node for its trap stream:
+  `a_hub_in_mysql_mode_asks_no_edge_node_for_its_trap_stream` in
+  `crates/imedge-hub/tests/mysql.rs`;
+- the backup command of a hub in MySQL mode writes nothing, and its message names the database:
+  `the_backup_command_of_a_hub_in_mysql_mode_writes_nothing_and_names_the_database` in
+  `crates/imedge-hub/tests/mysql.rs`.
 
-A check of the build script asserts that the hub built without the feature depends on no MySQL
-client. A test asserts that such a hub refuses the setting MySQL. A test of the hub's
-configuration asserts that the setting MySQL refuses `[rest]`, each receiver of the Icinga
-ingest, and the export. The same test asserts that the setting keeps the hub's own metric
-store.
+A check of `scripts/check-build.sh`, tested by `scripts/test-check-build.sh`, asserts that the
+hub built without the feature depends on no MySQL client. A test asserts that such a hub refuses
+the setting MySQL: `a_hub_built_without_the_feature_refuses_the_setting_mysql` in
+`crates/imedge-hub/tests/mysql.rs`, and
+`without_the_feature_the_setting_mysql_is_refused_naming_it` in `crates/imedge-hub/src/config.rs`.
+A test of the hub's configuration asserts that the setting MySQL refuses `[rest]`, each receiver
+of the Icinga ingest, and the export. The same test asserts that the setting keeps the hub's own
+metric store: `the_setting_mysql_needs_its_section_and_takes_no_rest` in
+`crates/imedge-hub/src/config.rs`.
+
+Further tests cite this ADR with `Verifies:`.
 
 No test decides clause 10. The plan of the module's move names the release that drops the MySQL
 mode, and the review of that plan checks it.

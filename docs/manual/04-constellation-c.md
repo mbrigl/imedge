@@ -7,11 +7,11 @@ The Rust hub runs in **SQLite mode**, its default: it keeps the central inventor
 of its own, `inventory.db` in its state directory, with a schema of its own
 ([DAT-central-store-own-schema](../adr/DAT-central-store-own-schema.md)). Clients reach it over
 REST under `/api/v1`, served over TLS by the hub itself
-([SEC-rest-over-tls-in-hub](../adr/SEC-rest-over-tls-in-hub.md)), each with an API token bound to
-one tenant ([SEC-rest-tokens-per-tenant](../adr/SEC-rest-tokens-per-tenant.md)). Grafana and
-scripts read nodes, targets, inventory, traps, and measurements there. Icinga Web 2's module does
-not work in this constellation: it reads the PHP hub's MySQL database, which this hub does not
-have; the module's move to REST is a later plan
+([SEC-rest-tls-and-tenant-tokens](../adr/SEC-rest-tls-and-tenant-tokens.md)), each with an API token
+bound to one tenant ([SEC-rest-tls-and-tenant-tokens](../adr/SEC-rest-tls-and-tenant-tokens.md)).
+Grafana and scripts read nodes, targets, inventory, traps, and measurements there. Icinga Web 2's
+module does not work in this constellation: it reads the PHP hub's MySQL database, which this hub
+does not have; the module's move to REST is a later plan
 ([specification, *Constraints*](../SPECIFICATION.md#constraints)).
 
 This is the constellation of a new installation. An installation of Constellation A reaches it by
@@ -511,7 +511,7 @@ grant reading it only to those who may see every tenant's hosts.
 ## Renewal
 
 A linked edge node renews its certificate itself over the hub link, once two thirds of its
-validity have passed ([API-node-renews-over-hub-link](../adr/API-node-renews-over-hub-link.md)).
+validity have passed ([API-hub-link-protocol](../adr/API-hub-link-protocol.md)).
 It makes a new key, which waits as `<key>.pending`, receives a certificate with its UUID and
 roles, writes key and certificate where `[hub-link]` names them, and links again at once. The
 user `imedge` must be able to replace both files. A failed renewal keeps the current files and

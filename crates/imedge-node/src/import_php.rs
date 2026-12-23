@@ -70,7 +70,7 @@ pub enum ImportError {
         "{cause}: imedge imports only an edge node; a hub runs as the program imedge-hub, the \
          switch of the hub (imedge-hub switch) imports the hub of a PHP node, and \
          imedge-hub migrate-php splits a PHP node of the role all-in-one into the hub's \
-         configuration and the edge's (ARC-roles-by-composition §3, §5)"
+         configuration and the edge's (ARC-roles-and-protocol-crates §8, §10)"
     )]
     HubDuties { cause: String },
 }
@@ -99,7 +99,7 @@ pub use crate::service_user::AsRoot;
 
 /// The PHP node's home `home` as `import-php` run as root trusts it: its owner, which already
 /// controls every file below it, from the home down, and every directory above it root's
-/// (SEC-root-refuses-third-user-directories §4). The home is opened from `/`, none of it through
+/// (SEC-root-commands-walk-and-give §11). The home is opened from `/`, none of it through
 /// a link; each read walks from `/` again and checks every directory.
 ///
 /// # Errors
@@ -113,8 +113,8 @@ pub fn home_of(home: &Path) -> Result<Home, String> {
 /// command's effective uid, and `as_root` is some where the command runs as root
 /// (`crate::service_user::given_as`): the import then refuses a directory on the way to a file it
 /// reads that every user may write to without the sticky bit
-/// (SEC-root-refuses-world-writable-directories), or that a user owns whom `as_root` does not
-/// trust there (SEC-root-refuses-third-user-directories). It gives nothing.
+/// (SEC-root-commands-walk-and-give), or that a user owns whom `as_root` does not
+/// trust there (SEC-root-commands-walk-and-give). It gives nothing.
 ///
 /// # Errors
 /// Where a file cannot be read or is refused, or holds what the import has no place for.
@@ -213,7 +213,7 @@ fn leave_out_the_hubs_stores(
 
 /// The duty of a hub the PHP node holds, if any: a hub-only feature, enabled or with settings,
 /// holds the credentials of the central database, which an edge node must not hold
-/// (ARC-roles-by-composition §4).
+/// (ARC-roles-and-protocol-crates §9).
 fn hub_duty(features: &BTreeMap<String, Feature>) -> Option<String> {
     HUB_ONLY_FEATURES.iter().find_map(|name| {
         let feature = features.get(*name)?;
@@ -325,7 +325,7 @@ fn read_metric_stores(
 /// The local socket that `IMEDGE_SOCKET` of the environment files `env_files` names, the last
 /// one that names it winning. A file that is missing is skipped. Each is read by the walk
 /// `reading` of the import, which follows no link and, run as root, refuses a directory on the way
-/// as the reads of the PHP node's files do (SEC-root-walks-named-paths §2).
+/// as the reads of the PHP node's files do (SEC-root-commands-walk-and-give §4).
 fn read_socket(env_files: &[PathBuf], reading: Walker) -> Result<Option<PathBuf>, ImportError> {
     let mut socket = None;
     for path in env_files {

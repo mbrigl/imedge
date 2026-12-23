@@ -1,5 +1,5 @@
 //! The metric store of the node on rrdcached and rrdtool (DAT-metrics-local-sensor-value-travels,
-//! OPS-crates-chosen-per-port §5): it writes the measurements of the node in batches to
+//! OPS-one-crate-per-port §5): it writes the measurements of the node in batches to
 //! rrdcached through a client of the rrdcached protocol written here, keeps the inventory of its
 //! RRD files, and runs rrdtool as an external program for graphs and for the RRD files the hub's
 //! comparison of the shadow operation reads (`RrdFileReader`). No C library is linked
@@ -81,7 +81,7 @@ impl RrdMetricStores {
     /// Opens each store as [`RrdMetricStores::open`] does, but through the descriptor of its
     /// directory that a walk opened ([`RrdStore::open_through`]): each store and its inventory
     /// are opened and written through that descriptor, never by the store's path
-    /// (SEC-root-gives-what-it-made §7).
+    /// (SEC-root-commands-walk-and-give §15).
     pub fn open_through(
         stores: Vec<(MetricStoreInfo, OwnedFd)>,
         measurements: Option<Uuid>,

@@ -11,11 +11,9 @@ Q-4 asks that credentials are never stored in plain text on a hub in SQLite mode
 the specification name SNMP credentials as an asset, and a local user on a node as an actor.
 [DAT-central-store-own-schema §11](DAT-central-store-own-schema.md) encrypts each credential before
 the hub writes it, and leaves the key out of scope.
-[OPS-crates-chosen-per-port §10](OPS-crates-chosen-per-port.md) chooses the cipher crate:
-`aes-gcm` or `chacha20poly1305` of RustCrypto. The hub plan lists this key as decision 1 of its
-*ADR impact*, needed before the REST writes of targets and credentials. Its criteria ask that a
-restart and a restored backup open every credential, and that a replaced key opens all of them
-while the old key opens none.
+[OPS-one-crate-per-port §10](OPS-one-crate-per-port.md) chooses the cipher crate:
+`aes-gcm` or `chacha20poly1305` of RustCrypto. A restart and a restored backup must open every
+credential. A replaced key must open all of them, and the old key none.
 
 **What the key protects against.** The database file leaves the hub's control more often than
 the host does. The backup command of
@@ -25,16 +23,11 @@ service user can try to read the file. A key kept apart from the database protec
 these. It does not protect against root on the hub host, nor against an image of the whole disk.
 The threats of the specification do not name root as an actor.
 
-**How the edge node keeps its secrets today.** The edge's `csr` command makes the node's TLS key
+**How the edge node keeps its secrets.** The edge's `csr` command makes the node's TLS key
 once and writes it as a PEM file of mode 0600 with `create_new`, below `/var/lib/imedge/pki`.
 The node refuses to overwrite it. An edge node keeps the credentials it is handed in memory alone
 ([architecture](../ARCHITECTURE.md)). The hub reuses the file of mode 0600, made once and never
 overwritten.
-
-**Prior art.** The unreviewed branch `wip/rust-migration-14` sealed credentials with AES-256-GCM
-of `aes-gcm`. Its key was 32 random bytes in a file of mode 0600 apart from the database. Each
-sealed value carried a random nonce and was bound to the credential UUID. It had no backup story
-and no rotation.
 
 **systemd credentials.** `systemd-creds encrypt` and `LoadCredentialEncrypted=` seal a secret
 with AES256-GCM. The key derives from a TPM2, from the host key
@@ -46,8 +39,8 @@ needs a plain copy of the key in any case.
 
 **AES-GCM with random nonces.** NIST SP 800-38D limits a key to 2^32 encryptions when the nonce is
 random. Credentials are written by operators and by one import, far below that bound. `aes-gcm`
-0.11 is already in the build, since `hpke` 0.15 pulls it for the hub link
-([OPS-hub-link-crates-chosen §3](OPS-hub-link-crates-chosen.md)). The *Decision* names the
+0.11 is in the build, since `hpke` 0.15 pulls it for the hub link
+([OPS-one-crate-per-port §14](OPS-one-crate-per-port.md)). The *Decision* names the
 crate and not its version, so an upgrade of `aes-gcm` needs no new ADR.
 
 ## Decision
@@ -102,7 +95,7 @@ the database and its backups.
 **Out of scope:**
 
 - the key read from systemd credentials or a TPM2, which a later ADR may add;
-- the encryption of the credential columns in MySQL mode, which the hub plan leaves out;
+- the encryption of the credential columns in MySQL mode;
 - how an edge node keeps credentials across a restart;
 - the path of the hub's state directory and the name of its service user, which
   [API-mysql-hub-serves-local-socket §1](API-mysql-hub-serves-local-socket.md) decides.
@@ -121,8 +114,8 @@ the database and its backups.
   one. A restore onto new hardware needs a plain copy of the key anyway. A later ADR may add it as
   an option, read from `$CREDENTIALS_DIRECTORY`.
 - **The backup carries the key** — a stolen backup then reveals every credential. Q-4 would hold
-  for the live file only, and the criterion of ticket 07 that searches the backup would be met in
-  form alone.
+  for the live file only, and a test that searches the backup for a secret would pass in form
+  alone.
 - **The backup carries the key wrapped with a passphrase of the operator** — it needs a key
   derivation crate and a passphrase to manage at every backup and restore. The threats ask for
   nothing that the separate key file does not already give.
@@ -136,7 +129,7 @@ the database and its backups.
 - **A data key per credential, wrapped by a key-encrypting key** — it makes rotation cheaper. But
   an installation holds thousands of credentials at most, which one transaction seals anew.
 - **`ring::aead`** — `ring` is in the build. But
-  [OPS-crates-chosen-per-port §10](OPS-crates-chosen-per-port.md) names RustCrypto, and `aes-gcm`
+  [OPS-one-crate-per-port §10](OPS-one-crate-per-port.md) names RustCrypto, and `aes-gcm`
   is in the build already.
 - **XChaCha20-Poly1305 of `chacha20poly1305`** — its 192-bit nonce lifts the bound on random
   nonces. The bound of AES-GCM is far above the writes of a hub, and the crate would be new to the
@@ -163,8 +156,6 @@ the database and its backups.
   ^0.11.
 - `crates/imedge-node/src/peer_links.rs`, the command `csr`: the node's key written once with the
   mode 0600.
-- The unreviewed branch `wip/rust-migration-14`, `crates/imedge-adapter-sql/src/seal.rs`, for
-  facts only.
 
 ## Consequences
 
@@ -185,7 +176,6 @@ the database and its backups.
 - Follow-ups:
   - The key from systemd credentials or a TPM2, on the distributions that ship systemd 250 or
     later.
-  - The runbook of the hub: where the key file lies, its backup, its restore, and its rotation.
 
 ## Enforcement
 
@@ -205,6 +195,8 @@ assert:
 - a rotation interrupted before or after its rename leaves a hub that starts with the right key,
   at `keys/credential.key` (clause 14);
 - the logs of the hub hold neither the key nor a secret of a credential.
+
+Tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** that the key is zeroed when dropped, and that no error text
 carries the key, are review.

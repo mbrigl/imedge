@@ -82,11 +82,11 @@ fn a_file_flushed_through_its_rrdcached_is_read_with_the_values_it_held() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// SEC-rrdtool-reaches-rrdcached-without-root §1, the coordinator's note under D53: the reader's
+// SEC-helper-sockets-guarded §7, the coordinator's note under D53: the reader's
 // rrdtool gets no address of an rrdcached from its environment, here one where nothing listens,
 // which rrdtool would fail on. `last` and `fetch` read the file on disk; the flush reaches the
 // rrdcached it is given by `--daemon` alone.
-// Verifies: SEC-rrdtool-reaches-rrdcached-without-root
+// Verifies: SEC-helper-sockets-guarded
 #[test]
 fn a_reader_gives_rrdtool_no_address_of_an_rrdcached_from_its_environment() {
     if !available()

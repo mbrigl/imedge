@@ -4,8 +4,8 @@
 //! `CAP_NET_RAW` instead. The crate sends nothing but echo requests (SEC-collectors-only-read). The
 //! collector turns the scenario's request and the targets into the crate's echo and addresses,
 //! and the crate's answers into raw values and the answer of the poll
-//! (ARC-protocol-crates-beside-the-core §15). It delivers raw values; the scenario maps them
-//! (ARC-protocol-neutral-scenarios §2).
+//! (ARC-roles-and-protocol-crates §21). It delivers raw values; the scenario maps them
+//! (ARC-scenarios-neutral-in-domain §2).
 //!
 //! The crate's one receiver thread hands each reply to the poll that waits for its round, so polls
 //! of several slots run at the same time and none waits for another.

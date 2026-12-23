@@ -1,4 +1,4 @@
-//! The traps of the state store (API-hub-link-drops-deleted-nodes §7), in tables apart from the
+//! The traps of the state store (API-hub-link-protocol §8), in tables apart from the
 //! inventory records and the change stream, so that the change stream, which the PHP hub and the
 //! Rust hub read, never carries a trap:
 //!

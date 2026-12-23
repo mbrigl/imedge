@@ -74,7 +74,7 @@ pub fn peer_tls_with(
 }
 
 /// The TLS configurations of a link that runs TLS 1.3 alone, as the hub link does
-/// (API-hub-link-drops-deleted-nodes §2), with the verifier and the certificates of
+/// (API-hub-link-protocol §2), with the verifier and the certificates of
 /// [`peer_tls_with`]. A link of these configurations names its ALPN protocol itself.
 ///
 /// # Errors
@@ -175,7 +175,7 @@ fn certified(
 }
 
 /// The TLS configuration of a listener that runs TLS 1.3 alone, as the hub link does
-/// (API-hub-link-drops-deleted-nodes §2), with the verifier of [`peer_tls_with`] and the
+/// (API-hub-link-protocol §2), with the verifier of [`peer_tls_with`] and the
 /// certificate of `presented`, and the identities its verifier gives the peers it accepts. A link
 /// of this configuration names its ALPN protocol itself.
 ///

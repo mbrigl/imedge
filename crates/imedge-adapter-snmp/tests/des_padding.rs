@@ -52,7 +52,7 @@ fn answer_length(request_id: i32) -> usize {
         .len()
 }
 
-// Verifies: G-2, OPS-async-snmp-patched-locally
+// Verifies: G-2, OPS-async-snmp-vendored-and-patched
 #[test]
 fn des_and_3des_answers_with_a_whole_padding_block_are_read() {
     let advance = std::thread::spawn(advance_into_three_octets);

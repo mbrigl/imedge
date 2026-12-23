@@ -105,7 +105,7 @@ build() {
 
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
 if [[ -z "$binaries" ]]; then
-  # As scripts/check-build.sh: no build calls protoc (OPS-hub-link-crates-chosen §2), and clang
+  # As scripts/check-build.sh: no build calls protoc (OPS-one-crate-per-port §13), and clang
   # cross-compiles the C code for aarch64 against the headers of musl-dev:arm64
   # (OPS-devcontainer-carries-arm64-musl-headers §8).
   export PROTOC=/nonexistent/protoc-is-not-used

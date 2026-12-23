@@ -7,94 +7,83 @@
 
 ## Context
 
-[API-hub-node-protocol §9](API-hub-node-protocol.md) lets the hub call an edge node with the
-operations of the node's management port. It asks for the origin of each call and for a role per
-message kind. [API-hub-node-protocol §10](API-hub-node-protocol.md) asks the node to report its
-health when the hub asks. [API-hub-node-protocol §5](API-hub-node-protocol.md) allows new message
-kinds within `imedge.link.v1`, used only where the peer's hello names them. The first calls are
-those of ticket 09 of the hub: series and graphs of a metric store, the flush of a file, and the
-discovery jobs.
+The hub calls an edge node with the operations of the node's management port
+([API-hub-link-protocol §10](API-hub-link-protocol.md)). Each call carries
+its origin, and each message kind declares the role it requires. The node reports its health when
+the hub asks ([API-hub-link-protocol §11](API-hub-link-protocol.md)). A new
+message kind within `imedge.link.v1` is used only where the peer's hello names it
+([API-hub-link-protocol §5](API-hub-link-protocol.md)). The calls serve the
+module's reads and changes of metric stores, discovery, and SNMP through the hub's local socket
+([API-mysql-hub-serves-local-socket §4](API-mysql-hub-serves-local-socket.md)), and the special
+operations of the REST interface
+([API-versioned-rest-management §23](API-versioned-rest-management.md)).
 
-Building them took decisions the wording of API-hub-node-protocol does not carry:
+The protocol leaves these questions to the calls:
 
 - the message kinds and how the hello gates them;
 - which calls require the control role and the followed hub.
-  [API-hub-node-protocol §9](API-hub-node-protocol.md) and
-  [API-hub-node-protocol §12](API-hub-node-protocol.md) name only "changes a metric store or
-  sends a credential", and a discovery job changes neither.
+  [API-hub-link-protocol §10](API-hub-link-protocol.md) and
+  [API-hub-link-protocol §17](API-hub-link-protocol.md) name only "changes a
+  metric store or sends a credential", and a discovery job changes neither.
 - where the node learns its tenant, which
-  [API-hub-node-protocol §9](API-hub-node-protocol.md) holds a token's call to;
+  [API-hub-link-protocol §10](API-hub-link-protocol.md) holds a token's call
+  to;
 - how large an answer may grow. A frame holds at most 64 MiB
-  ([API-hub-node-protocol §3](API-hub-node-protocol.md)), and an encoder that refuses a larger
-  frame ends the link. A read of series is columns times rows, and a REST token chooses both. A
-  review found that 1,000 repeated names of a data source made one answer of about 440 MB, and
-  the link to the hub ended with it.
+  ([API-hub-link-protocol §3](API-hub-link-protocol.md)), and an encoder
+  that refuses a larger frame ends the link. A read of series is columns times rows, and a REST
+  token chooses both. 1,000 repeated names of a data source make one answer of about 440 MB, and
+  the link to the hub would end with it.
 - how long an answer may take to arrive. Each side ends the link after 45 seconds without a
-  whole frame ([API-hub-node-protocol §10](API-hub-node-protocol.md)). The hub ends it when the
-  answer to a read of the change stream misses its deadline of 60 seconds, of which the node may
-  wait 30 ([API-hub-node-protocol §7](API-hub-node-protocol.md)). The hub counts that deadline
-  from its send of the read, and the node counts its wait from the read's arrival
-  ([API-hub-node-protocol §4](API-hub-node-protocol.md)). A second review found that an answer of
-  11 MB ended the link on an uplink below about 2 Mbit/s. Answers to calls queued ahead of the
-  stream's answer ended it on faster ones. A third review found that the node read no frame while
-  it sent an answer, so a read waited behind that send before the node's wait began. A fourth
-  review found that the node then ended the link when a hub sent assignments faster than the
-  node sent their acknowledgements. A fifth review found that holding such a hub back by TCP
-  blocks both sides: the hub reads nothing while it sends, so the node's answer stalls once the
-  hub's further assignments fill the socket buffers, and a send timeout ends the link.
+  whole frame ([API-hub-link-protocol §11](API-hub-link-protocol.md)). The
+  hub ends it when the answer to a read of the change stream misses its deadline of 60 seconds,
+  of which the node may wait 30
+  ([API-hub-link-protocol §8](API-hub-link-protocol.md)). The hub counts
+  that deadline from its send of the read, and the node counts its wait from the read's arrival
+  ([API-hub-link-protocol §4](API-hub-link-protocol.md)). Five ways end a
+  link unless the calls are bounded:
+  - an answer of 11 MB ends the link on an uplink below about 2 Mbit/s;
+  - answers to calls queued ahead of the stream's answer end it on faster ones;
+  - a node that reads no frame while it sends an answer lets a read wait behind that send before
+    the node's wait begins;
+  - a node that stops reading ends the link when a hub sends assignments faster than the node
+    sends their acknowledgements;
+  - holding such a hub back by TCP blocks both sides: the hub reads nothing while it sends, so the
+    node's answer stalls once the hub's further assignments fill the socket buffers, and a send
+    timeout ends the link.
 - what a deadline means for a call that changes the node.
 
-The maintainer allowed additive changes of the protocol without asking, and asked the session to
-record them in the ADR record (decision 18 of 2026-12-01). API-hub-node-protocol is accepted, and
-an accepted project ADR changes only by supersession
-([NUC-decisions-are-proposed-then-accepted §6](NUC-decisions-are-proposed-then-accepted.md)).
-This ADR adds the rules of the calls within its clauses 3, 4, 5, 7, 8, 9, 10, and 12, and
-supersedes nothing. Clauses 3 and 4 below extend three of its clauses beyond their wording:
+The rules of the calls stand within the clauses of the protocol cited above. Clauses 3 and 4 below
+go beyond the wording of three of them:
 
-- [API-hub-node-protocol §9](API-hub-node-protocol.md) speaks of "the node's tenant", one
-  tenant. Clause 3 holds one tenant for each hub the node links to.
-- [API-hub-node-protocol §12](API-hub-node-protocol.md) has the node apply only the followed
-  hub's assignment and compare the other one. Clause 3 takes the tenant from the assignment of a
-  hub the node does not follow too.
-- [API-hub-node-protocol §8](API-hub-node-protocol.md) has the hub send the assignment "after
-  every change of the assignment". Clause 4 has it wait for the acknowledgement of the one it
-  sent last, and then send only the newest. Every change still reaches the node, later and
-  together with the changes after it. The node acknowledges each generation it receives, as
-  API-hub-node-protocol asks. A state that was never sent takes no generation. The generations
-  the node sees rise, and they skip numbers as before, since the hub takes the clock's
+- [API-hub-link-protocol §10](API-hub-link-protocol.md) speaks of "the
+  node's tenant", one tenant. Clause 3 holds one tenant for each hub the node links to.
+- [API-hub-link-protocol §17](API-hub-link-protocol.md) has the node apply
+  only the followed hub's assignment and compare the other one. Clause 3 takes the tenant from the
+  assignment of a hub the node does not follow too.
+- [API-hub-link-protocol §9](API-hub-link-protocol.md) has the hub send the
+  assignment "after every change of the assignment". Clause 4 has it wait for the acknowledgement
+  of the one it sent last, and then send only the newest. Every change still reaches the node,
+  later and together with the changes after it. The node acknowledges each generation it
+  receives, as the protocol asks. A state that was never sent takes no generation. The
+  generations the node sees rise, and they skip numbers, since the hub takes the clock's
   milliseconds where they are higher. The protocol asks for no consecutive numbers.
 
-Ticket 25 of the hub adds the operations that the module's calls `rrd.*`, `metricStore.*`, and
-`snmp.*` still lacked, under decision 18: the state, the summaries, the forget, and the delete
-of a file, the drop of a discovery job, a walk of a target, the run of a scenario on it, a poll
-of it by a scenario, and the list of the node's scenarios. Each is a further operation of the
-message kind `Call`, a field of its `oneof` beside those of ticket 09. A node of an earlier build
-reads such a call as one without an operation and refuses it, so nothing runs. Clauses 1, 2, and 4
-name them below.
+Each operation of clause 1 is a field of the `oneof` of the message kind `Call`. A node of an
+earlier build reads a call of an operation it does not know as one without an operation and
+refuses it, so nothing runs. The backward read of the change stream serves `node.getDbStream`,
+which the hub's local socket shows in the PHP hub's tables
+([ARC-php-schema-in-shared-crate §9](ARC-php-schema-in-shared-crate.md)). A discovery job's answer
+carries its duration and the bytes of its requests, the fields `duration_ms` and `bytes` of
+`DiscoveryJob`, which the module shows.
 
-Ticket 19 of the hub adds, under decisions 18 and 19, the operations that the compat RPC of the
-hub's local socket asks for Icinga Web 2
-([API-mysql-hub-serves-local-socket §4](API-mysql-hub-serves-local-socket.md)): the description
-of the node with its metric stores, the pending updates of the node's files, a graph or an export
-by the rrdtool command the module writes, the schedule of files for deletion and its list, the
-health of the node's targets, the candidates of a discovery job after a position, and a read of
-the node's change stream backwards from a position, which `node.getDbStream` shows in the PHP
-hub's tables ([ARC-php-schema-in-shared-crate §9](ARC-php-schema-in-shared-crate.md)). They are
-further fields of the same `oneof`, as those of ticket 25, and clauses 1, 2, and 4 name them
-below. A discovery job's answer also gains its duration and the bytes of its requests, the fields
-`duration_ms` and `bytes` of `DiscoveryJob`, which the module shows.
+Two of the node's failures must reach Icinga Web 2 in a form of their own. A target that gave no
+answer must reach it as the PHP node's timeout, and an address outside the allowed networks as the
+node's code -32006, which the hub's local socket also logs as a refusal (Q-4). Told apart by their
+text, a node of another release that words either otherwise would break both. The answer
+therefore carries the field `failure`, the kind of its refusal or failure, beside its `oneof`. A
+node of an earlier build leaves it unset, which reads as no kind.
 
-The review of ticket 19 found that the hub told two of the node's failures apart by their text
-alone. A target that gave no answer must reach Icinga Web 2 as the PHP node's timeout, and an
-address outside the allowed networks as the node's code -32006, which the hub's local socket
-also logs as a refusal (Q-4). A node of another release that words either otherwise would have
-broken both. The answer therefore gains the field `failure`, the kind of its refusal or failure,
-beside its `oneof`. A node of an earlier build leaves it unset, which reads as no kind. No release
-of the hub link exists yet, so the hub falls back to no text.
-
-The maintainer judges at the pull request whether these are extensions or changes that need a
-superseding ADR. Q-3 (only a role grants an action), Q-4, and Q-6 (a hub serves 100 edge nodes)
-bound it.
+Q-3 (only a role grants an action), Q-4, and Q-6 (a hub serves 100 edge nodes) bound the calls.
 
 ## Decision
 
@@ -232,7 +221,7 @@ tenant at each hub and bounded in size and time.
        - the send buffer.
      - The eighth left covers the read's way to the node and the stream's answer. That answer
        may hold up to about 1 MB, less the read's way. An answer found at the wait's last look
-       may hold up to 16 MiB. The bound of that answer predates this ADR (see *Consequences*).
+       may hold up to 16 MiB. The protocol sets the bound of that answer (see *Consequences*).
 5. **Deadlines and waiting calls.**
    - The deadline of a call must be 30 seconds from the question of its caller.
    - The hub must send a call with what is left of its deadline.
@@ -275,18 +264,15 @@ tenant at each hub and bounded in size and time.
 
 ## Alternatives considered
 
-- **Revise API-hub-node-protocol in place.** Its acceptance is on the branch of the hub only, not
-  on `main`. But the human accepted it, and
-  [NUC-decisions-are-proposed-then-accepted §6](NUC-decisions-are-proposed-then-accepted.md)
-  forbids the edit of an accepted ADR.
-- **Supersede API-hub-node-protocol with a restated protocol.** It keeps one ADR for the hub link.
-  It restates thirteen clauses to change none, and the reader cannot tell what was added.
+- **The rules of the calls among the clauses of the protocol.** It keeps one ADR for the hub link.
+  The protocol's clauses would grow by rules they do not need, and a reader could not tell the
+  rules of the calls from those of the link.
 - **The node's tenant from its certificate.** The tenant would travel with the identity. A move of
-  a node to another tenant would then need a new certificate (decision 10 makes the move a hub
-  command). The assignment already carries what the node is given.
-- **One tenant for the node, from whichever hub assigned last.** The first build did this. A node
-  that links to two Rust hubs, which [API-hub-node-protocol §1](API-hub-node-protocol.md)
-  allows, would switch tenants with each assignment.
+  a node to another tenant, a command of the hub, would then need a new certificate. The
+  assignment already carries what the node is given.
+- **One tenant for the node, from whichever hub assigned last.** A node that links to two Rust
+  hubs, which [API-hub-link-protocol §1](API-hub-link-protocol.md) allows,
+  would switch tenants with each assignment.
 - **Only the followed hub names the tenant.** A shadow hub's tokens would read nothing on the node
   until the switch, so shadow operation could not compare measurements.
 - **The discovery jobs on the peer role.** A job sends SNMP requests with a credential of the
@@ -297,7 +283,7 @@ tenant at each hub and bounded in size and time.
 - **Stream a large series in several answers.** It lifts the bound on size. It needs positions,
   flow control, and a protocol of parts for a read that Grafana and Icinga Web 2 never ask that
   large.
-- **1,000,000 values and answers of 16 MiB.** The first rework allowed them. An answer of 11 MB
+- **1,000,000 values and answers of 16 MiB.** An answer of 11 MB
   takes 88 seconds on an uplink of 1 Mbit/s, past the silence of a link. Grafana asks
   10^3 to 10^4 points of a series, so 100,000 values cost a client nothing it asks.
 - **Halve an answer to a call to 1 MiB, and the values of a series with it.** It keeps the
@@ -308,8 +294,8 @@ tenant at each hub and bounded in size and time.
 - **Pace the answers to calls by a rate.** It bounds the bytes ahead of the stream's answer
   without the socket's buffer. It slows every read on a fast uplink to the rate of a slow one.
 - **Hold a hub that sends assignments faster than they are acknowledged back by TCP alone.** The
-  fourth rework did this. The hub reads nothing while it sends, so past the socket buffers the
-  node's answer stalls behind the hub's blocked send, and a send timeout ends the link.
+  hub reads nothing while it sends, so past the socket buffers the node's answer stalls behind the
+  hub's blocked send, and a send timeout ends the link.
 - **Let the hub read while it sends, with a reader and a writer as on the node.** It removes the
   mutual block for every kind of frame. It splits the hub's one loop, a larger change, and the
   hub would still queue assignments the node has not applied yet, each of the node's full set.
@@ -324,9 +310,11 @@ tenant at each hub and bounded in size and time.
 
 ## Sources / Prior art
 
-- [API-hub-node-protocol](API-hub-node-protocol.md), clauses 3, 4, 5, 7, 8, 9, 10, and 12.
-- [API-versioned-rest-management](API-versioned-rest-management.md), clauses 23 and 25: the special
-  operations and their role and tenant checks.
+- [API-hub-link-protocol](API-hub-link-protocol.md), the protocol of the hub
+  link, in the clauses the context cites.
+- [API-versioned-rest-management §23](API-versioned-rest-management.md) and
+  [API-versioned-rest-management §25](API-versioned-rest-management.md): the special operations
+  and their role and tenant checks.
 - `tcp(7)` of the Linux manual pages: `SO_SNDBUF` set by a program doubles in the kernel and
   stops the automatic growth of the send buffer.
 - The length-delimited codec of `tokio-util`:
@@ -336,8 +324,6 @@ tenant at each hub and bounded in size and time.
   [encoding](https://protobuf.dev/programming-guides/encoding/). A double takes 8 bytes and its
   tag 1, so a value of a series in its own message takes 11 bytes.
 - `rrdtool xport` and its option `--maxrows`, as `RrdStore::series` calls it.
-- The review of ticket 09 of the hub, 2026-12-02: the size of an answer and the lists of the
-  calls that change the node.
 
 ## Consequences
 
@@ -371,9 +357,9 @@ tenant at each hub and bounded in size and time.
   - A node that takes long to apply an assignment, or whose acknowledgement waits behind a long
     answer on a slow uplink, delays its next assignment by as long.
   - A node that stays linked and never acknowledges gets no further assignment until its link is
-    made again. API-hub-node-protocol §8 obliges the node to acknowledge each generation, and the
-    edge node does so also for an assignment it leaves unapplied. A dead link ends by the
-    silence of the link.
+    made again. [API-hub-link-protocol §9](API-hub-link-protocol.md)
+    obliges the node to acknowledge each generation, and the edge node does so also for an
+    assignment it leaves unapplied. A dead link ends by the silence of the link.
   - A hub that breaks clause 4 and sends more than 64 assignments ahead of their
     acknowledgements makes the node stop reading until one is sent, and TCP holds the hub back.
     The node does not count that wait as the hub's silence. Where such a hub reads nothing while
@@ -382,8 +368,9 @@ tenant at each hub and bounded in size and time.
   - A refusal for want of room that finds 32 answers waiting is dropped, and the hub's call times
     out.
   - An answer of the change stream itself may hold 16 MiB
-    ([API-hub-node-protocol §7](API-hub-node-protocol.md)). On a slow uplink it can end the link
-    by its time alone. That limit predates this ADR, and the hub asks for those answers itself.
+    ([API-hub-link-protocol §8](API-hub-link-protocol.md)). On a slow
+    uplink it can end the link by its time alone. The protocol sets that limit, and the hub asks
+    for those answers itself.
   - A graph of more than 64 data sources needs several graphs.
   - A start of a discovery job that ran but answered too late still yields a 504, and the job
     runs. The client must list the jobs before it starts again.
@@ -439,3 +426,5 @@ Tests cite this ADR with `Verifies:`.
 - A test of the compat adapter's `hub.rs` answers a silent target with the PHP node's timeout,
   whatever the node's text. It answers an address outside the allowed networks with -32006 and
   logs it.
+
+Tests cite this ADR with `Verifies:`.

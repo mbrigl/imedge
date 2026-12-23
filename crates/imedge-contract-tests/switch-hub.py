@@ -55,7 +55,7 @@ At the end the script stops every process it started, puts the links back, and r
 PHP hub's database the rows it wrote there. It writes `report.json` into the working directory and
 exits 0 when every step holds.
 
-Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-drops-deleted-nodes
+Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-protocol
 Verifies: API-mysql-hub-serves-local-socket
 """
 

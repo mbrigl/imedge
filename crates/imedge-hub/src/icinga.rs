@@ -1,6 +1,6 @@
-//! The Icinga ingest of the hub (ARC-roles-by-composition §2): the hub's own metric store of the
-//! performance data of Icinga 2 on the shared RRD adapter, the receivers of the spool and of the
-//! event stream of the Icinga API that write into it, and the records of its files with their
+//! The Icinga ingest of the hub (ARC-roles-and-protocol-crates §7): the hub's own metric store of
+//! the performance data of Icinga 2 on the shared RRD adapter, the receivers of the spool and of
+//! the event stream of the Icinga API that write into it, and the records of its files with their
 //! tenant in the central inventory (API-versioned-rest-management §14). The store reports its
 //! files to no change stream, so that no measurement of it reaches a link
 //! (DAT-metrics-local-sensor-value-travels). Where `[icinga.clickhouse]` is set, the ingest hands

@@ -34,7 +34,7 @@ pub const DEFAULT_SOCKET: &str = "/run/imedge/node.sock";
 /// credentials of the central database.
 ///
 /// The PHP features whose settings belong to a hub: the inventory feature holds the credentials of
-/// the central database, which an edge node must not hold (ARC-roles-by-composition §4).
+/// the central database, which an edge node must not hold (ARC-roles-and-protocol-crates §9).
 pub const HUB_ONLY_FEATURES: &[&str] = &["inventory"];
 
 /// The whole configuration file.
@@ -53,7 +53,7 @@ pub struct Config {
         skip_serializing_if = "BTreeMap::is_empty"
     )]
     pub metric_stores: BTreeMap<String, toml::Table>,
-    /// The scenarios the node polls, which an edge node runs (ARC-roles-by-composition §1).
+    /// The scenarios the node polls, which an edge node runs (ARC-roles-and-protocol-crates §6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scenarios: Vec<ScenarioSection>,
     /// Where rrdtool and rrdcached are, and how rrdtool runs.
@@ -64,7 +64,7 @@ pub struct Config {
     /// section, since the peer links are those of the PHP mesh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh: Option<MeshSection>,
-    /// The hub link to the Rust hub (API-hub-link-drops-deleted-nodes); without the section, the
+    /// The hub link to the Rust hub (API-hub-link-protocol); without the section, the
     /// node opens none. It stands beside the peer links of `[mesh]`, which a node in shadow
     /// operation keeps.
     #[serde(default, rename = "hub-link", skip_serializing_if = "Option::is_none")]
@@ -126,7 +126,7 @@ pub struct MeshSection {
 
 /// The Rust hub the node links to, and the node's key and certificates for that link: those of
 /// the hub's CA, apart from the certificates of the PHP hub's CA that `[mesh]` names
-/// (API-hub-link-drops-deleted-nodes §2).
+/// (API-hub-link-protocol §2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HubLinkSection {
@@ -287,7 +287,7 @@ pub struct TrapsSection {
     /// nothing itself.
     pub listen: std::net::SocketAddr,
     /// How many traps of each target the node keeps, the most recent
-    /// (API-hub-link-drops-deleted-nodes §7).
+    /// (API-hub-link-protocol §8).
     #[serde(default = "default_traps_per_target", rename = "per-target")]
     pub per_target: u32,
 }
@@ -425,7 +425,7 @@ pub struct MetricStoreEntry {
 }
 
 /// A scenario as the operator configures it: the protocol selects the definition of its mapping
-/// and destinations (ARC-protocol-neutral-scenarios); the operator names the targets and the
+/// and destinations (ARC-scenarios-neutral-in-domain); the operator names the targets and the
 /// interval.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -473,7 +473,7 @@ pub struct NodeSection {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<String>,
     /// The hub the node follows, by its node UUID: the Rust hub of `[hub-link]`, or the PHP hub,
-    /// one of `[mesh.peers]` (API-hub-link-drops-deleted-nodes §12). Without it, the node follows
+    /// one of `[mesh.peers]` (API-hub-link-protocol §17). Without it, the node follows
     /// the PHP hub while `[mesh.peers]` names a peer link to it, and else the hub of `[hub-link]`.
     #[serde(
         default,
@@ -484,7 +484,7 @@ pub struct NodeSection {
     /// The Rust hub the operator accepted, by its node UUID: the hub of `[hub-link]`, which the
     /// node must follow. From then on the node leaves out the PHP-hub adapter, its peer links to
     /// the PHP hub of `[mesh]`, and the PHP hub's floor of its change stream
-    /// (API-hub-link-drops-deleted-nodes §13).
+    /// (API-hub-link-protocol §18).
     #[serde(
         default,
         rename = "accepted-hub",
@@ -581,17 +581,17 @@ pub enum ConfigError {
 }
 
 /// A role this program does not run: it runs the role edge alone, and the hub runs as the program
-/// `imedge-hub` (ARC-roles-by-composition §3, §5).
+/// `imedge-hub` (ARC-roles-and-protocol-crates §8, §10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum OtherProgram {
     #[error(
-        "the role hub runs as the program imedge-hub, not imedge (ARC-roles-by-composition §5); \
+        "the role hub runs as the program imedge-hub, not imedge (ARC-roles-and-protocol-crates §10); \
          give imedge-hub a configuration of the role hub"
     )]
     Hub,
     #[error(
         "the role all-in-one runs as two services on one host, imedge for the edge and \
-         imedge-hub for the hub (ARC-roles-by-composition §3); give imedge a configuration of \
+         imedge-hub for the hub (ARC-roles-and-protocol-crates §8); give imedge a configuration of \
          the role edge, and imedge-hub one of the role hub"
     )]
     AllInOne,
@@ -611,7 +611,7 @@ pub fn runs_here(role: NodeRole) -> Result<(), OtherProgram> {
 pub enum DutyError {
     #[error(
         "an edge node must not hold the settings of the {0} feature, which belong to a hub \
-         (ARC-roles-by-composition §4); a hub runs as the program imedge-hub"
+         (ARC-roles-and-protocol-crates §9); a hub runs as the program imedge-hub"
     )]
     HubSettingsOnEdge(String),
 }
@@ -692,7 +692,7 @@ impl Config {
     /// or `rpc`, through the walk of `crate::no_follow`, as [`Self::read_named`] does. `root` is
     /// the command's effective uid, and `service` the service user where it runs as root
     /// (`crate::service_user::given_as`), whom the walk trusts beside root
-    /// (SEC-root-walks-to-the-configuration §1, §2).
+    /// (SEC-root-commands-walk-and-give §19, §11).
     ///
     /// # Errors
     /// Where the walk refuses the file or a directory on the way, or the text does not load.
@@ -707,8 +707,8 @@ impl Config {
     /// The text of the file `path` that the operator named, read through the walk `named`, and
     /// the configuration it loads to. The read follows no link on the way or in the file's place,
     /// refuses a file with a second hard link or of more than [`CONFIG_AT_MOST`] bytes, and, where
-    /// the command runs as root, a directory as the walk does (SEC-root-walks-named-paths §5,
-    /// SEC-root-walks-to-the-configuration §1).
+    /// the command runs as root, a directory as the walk does (SEC-root-commands-walk-and-give
+    /// §19).
     pub(crate) fn read_named(path: &Path, named: Walker) -> Result<(String, Self), String> {
         let text = no_follow::read_named(path, named, CONFIG_AT_MOST)?;
         let config = Self::parse(&text, path).map_err(|e| e.to_string())?;
@@ -930,7 +930,7 @@ impl Config {
 
     /// The section `[mesh]` the node links to the PHP mesh by: none once the operator accepted
     /// the Rust hub, after which the node leaves out the peer links and their transition mode
-    /// (API-hub-link-drops-deleted-nodes §13).
+    /// (API-hub-link-protocol §18).
     pub fn peer_mesh(&self) -> Option<&MeshSection> {
         self.mesh
             .as_ref()
@@ -958,7 +958,7 @@ impl Config {
             .unwrap_or_default()
     }
 
-    /// The hub the node follows (API-hub-link-drops-deleted-nodes §12): the one `followed-hub`
+    /// The hub the node follows (API-hub-link-protocol §17): the one `followed-hub`
     /// names, else the PHP hub while `[mesh.peers]` names a peer link to it, else the hub of
     /// `[hub-link]`; none where no hub reads the stream, or `followed-hub` names a hub the
     /// configuration does not link to.
@@ -967,7 +967,7 @@ impl Config {
     }
 
     /// What the node keeps of its change stream, by the hubs that read it
-    /// (API-hub-link-drops-deleted-nodes §7, §12, §13): the followed hub, the PHP hub's floor while
+    /// (API-hub-link-protocol §8, §17, §18): the followed hub, the PHP hub's floor while
     /// `[mesh.peers]` names a peer link to the PHP hub, and the Rust hub of `[hub-link]` where the
     /// node does not follow it. None where no hub reads the stream, or `followed-hub` names a hub
     /// the configuration does not link to.
@@ -993,7 +993,7 @@ impl Config {
 
     /// How many traps of each target the state store keeps: the bound of `[traps]`, or the
     /// default without the section, by which the node still trims the traps an earlier
-    /// configuration kept (API-hub-link-drops-deleted-nodes §7).
+    /// configuration kept (API-hub-link-protocol §8).
     pub fn traps_per_target(&self) -> u32 {
         self.traps
             .as_ref()
@@ -1044,8 +1044,8 @@ role = "ROLE"
     }
 
     // The operator names the Rust hub by its address and UUID; the certificates of the hub link
-    // lie apart from those of the PHP hub's CA (API-hub-link-drops-deleted-nodes §2).
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // lie apart from those of the PHP hub's CA (API-hub-link-protocol §2).
+    // Verifies: API-hub-link-protocol
     #[test]
     fn the_hub_link_names_the_hub_by_address_and_uuid() {
         let node = MINIMAL.replace("ROLE", "edge");
@@ -1076,7 +1076,7 @@ role = "ROLE"
     }
 
     // The section [traps] names the address the node listens on, and the bound per target, 1,000
-    // by default (API-hub-link-drops-deleted-nodes §7); without it the node listens for no trap.
+    // by default (API-hub-link-protocol §8); without it the node listens for no trap.
     // Verifies: G-10
     #[test]
     fn the_traps_section_names_the_listener_and_the_bound_per_target() {
@@ -1108,7 +1108,7 @@ role = "ROLE"
     // a peer link to the PHP hub follows the PHP hub, and keeps the Rust hub's entries for at most
     // 72 hours; a node with the hub link alone follows its hub. The setting names either hub, and
     // no other.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[cfg(feature = "php-hub")]
     #[test]
     fn the_followed_hub_is_the_php_hub_of_a_peer_link_and_else_the_hub_of_the_hub_link() {
@@ -1168,7 +1168,7 @@ role = "ROLE"
 
     // Ticket 26 of the hub: the acceptance names the Rust hub the node follows, and no other; with
     // it, the node has no peer links to the PHP mesh, no PHP hub, and no floor of the PHP hub.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[cfg(feature = "php-hub")]
     #[test]
     fn the_acceptance_names_the_followed_rust_hub_and_leaves_out_the_php_hub() {
@@ -1231,7 +1231,7 @@ role = "ROLE"
     // once the operator accepted it, after which the node opens and accepts no peer link, so a
     // peer with a certificate without UUID and roles finds no link that takes it. A transition
     // mode the file names wins.
-    // Verifies: SEC-mtls-node-identity-roles, API-hub-link-drops-deleted-nodes
+    // Verifies: SEC-mtls-node-identity-roles, API-hub-link-protocol
     #[test]
     fn the_transition_mode_is_on_until_the_acceptance_where_the_file_names_none() {
         let rust: Uuid = "0a4e255a-3b49-4f9c-9458-1bda73ade4cf".parse().unwrap();
@@ -1449,7 +1449,7 @@ role = "ROLE"
 
     // A build without the PHP hub's support has no peer links, so it refuses the section [mesh]
     // and its PHP trust settings by name instead of ignoring them.
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[cfg(not(feature = "php-hub"))]
     #[test]
     fn a_build_without_the_php_hub_refuses_the_mesh_section() {
@@ -1470,7 +1470,7 @@ role = "ROLE"
         assert!(Config::load(&write("mesh-not-built-none", &without)).is_ok());
     }
 
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn the_role_edge_is_read() {
         let path = write("role-edge", &MINIMAL.replace("ROLE", "edge"));
@@ -1479,8 +1479,8 @@ role = "ROLE"
     }
 
     // The hub is a program of its own, and an all-in-one host runs both programs
-    // (ARC-roles-by-composition §3, §5); a hub's scenario or credentials change nothing.
-    // Verifies: ARC-roles-by-composition
+    // (ARC-roles-and-protocol-crates §8, §10); a hub's scenario or credentials change nothing.
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn the_roles_hub_and_all_in_one_are_refused_naming_the_programs() {
         let inventory = "\n[features.inventory]\nenabled = true\n\n[features.inventory.settings]\n\
@@ -1523,7 +1523,7 @@ role = "ROLE"
         }
     }
 
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn an_edge_node_with_database_credentials_is_refused() {
         let inventory = "\n[features.inventory]\nenabled = false\n\n[features.inventory.settings]\n\
@@ -1554,7 +1554,7 @@ interval = 10
 targets = ["192.0.2.1"]
 "#;
 
-    // Verifies: ARC-protocol-neutral-scenarios, ARC-roles-by-composition
+    // Verifies: ARC-scenarios-neutral-in-domain, ARC-roles-and-protocol-crates
     #[test]
     fn an_edge_node_reads_its_scenarios() {
         let path = write(

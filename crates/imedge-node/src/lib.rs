@@ -1,6 +1,6 @@
-//! The composition root of the IMEdge node (ARC-protocol-crates-beside-the-core §5): it reads the
-//! configuration and wires the adapters of the node role (ARC-roles-by-composition). The modules
-//! that join the PHP-hub adapter to the node stand behind the Cargo feature `php-hub`.
+//! The composition root of the IMEdge node (ARC-roles-and-protocol-crates §11): it reads the
+//! configuration and wires the adapters of the node role (ARC-roles-and-protocol-crates). The
+//! modules that join the PHP-hub adapter to the node stand behind the Cargo feature `php-hub`.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod certificates;

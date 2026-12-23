@@ -7,10 +7,11 @@
 
 ## Context
 
-Q-2 asks for static builds without system libraries. The decision of 18 November 2026 allows C code
-that is compiled into the binary, and prefers Rust implementations where they are ready for
-production. For TLS no pure Rust provider is ready: rustls-rustcrypto is marked not for production,
-and Graviola is very new ([crate evaluation](../reference/de/zielarchitektur.md)). The hub keeps the
+Q-2 asks that the release binaries build statically for x86_64 and aarch64 Linux with musl and
+link no shared library. It allows C code only in the crates `ring` and `libsqlite3-sys`, compiled
+into the binary. The project prefers Rust implementations where they are ready for production.
+For TLS no pure Rust provider is ready: rustls-rustcrypto is marked not for production, and
+Graviola is very new ([crate evaluation](../reference/de/zielarchitektur.md)). The hub keeps the
 central inventory in SQLite ([DAT-central-store-own-schema](DAT-central-store-own-schema.md)); no
 pure Rust implementation of SQLite is ready for production.
 
@@ -56,6 +57,8 @@ Rust crate exists.
 
 ## Enforcement
 
-`cargo deny check` fails on a banned crate. The build script fails when `cargo tree -i cc` lists a
-crate other than `ring` and `libsqlite3-sys`. It fails when `ldd` finds a shared library in a
-release binary.
+`cargo deny check` fails on a banned crate. The build script `scripts/check-build.sh` fails when
+`cargo tree -i cc` lists a crate other than `ring` and `libsqlite3-sys`. It fails when `ldd` finds
+a shared library in a release binary. The build script, its self-test
+`scripts/test-check-build.sh`, and the test `the_bundled_sqlite_cannot_load_an_extension` of
+`crates/imedge-adapter-sqlite/tests/store.rs` cite this ADR with `Verifies:`.

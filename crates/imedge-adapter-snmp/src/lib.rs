@@ -1,10 +1,10 @@
 //! The SNMP adapter: it implements the port `SnmpPort` on the protocol crate `proto-snmp`, which
 //! queries many targets over a few shared UDP sockets with the caches of engines, master keys, and
-//! clients, on async-snmp (OPS-crates-chosen-per-port §1). It only reads: the crate sends get,
+//! clients, on async-snmp (OPS-one-crate-per-port §1). It only reads: the crate sends get,
 //! getNext, and getBulk, never set (SEC-collectors-only-read). The adapter translates the port's
 //! operation, targets, and credentials into the crate's words, and the crate's answers into
-//! variable bindings and errors of the port (ARC-protocol-crates-beside-the-core §15). It
-//! delivers variable bindings; a scenario maps them (ARC-protocol-neutral-scenarios §2).
+//! variable bindings and errors of the port (ARC-roles-and-protocol-crates §21). It
+//! delivers variable bindings; a scenario maps them (ARC-scenarios-neutral-in-domain §2).
 //!
 //! The application crate applies the context and user rules of a device profile to a credential
 //! before it reaches the port; the adapter hands the credential on as it is. The sweep of

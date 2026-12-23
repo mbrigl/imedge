@@ -58,7 +58,7 @@
 #
 # Verifies: SEC-no-system-libraries, OPS-cargo-tests-name-all-failures, Q-2
 # Verifies: SEC-collectors-only-read
-# Verifies: ARC-roles-by-composition, DAT-central-store-own-schema
+# Verifies: ARC-roles-and-protocol-crates, DAT-central-store-own-schema
 # Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-mysql-mode-ends-with-rest
 # Inputs: scripts/check-build.sh scripts/check-install.sh .cargo/ scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt scripts/fixtures/check-build-log.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
 #
@@ -83,7 +83,7 @@ export CARGO_TARGET_DIR="$own_target"
 
 # workspace <name> — a copy of the files of the workspace that git tracks or would track, printed
 # as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds,
-# and vendor/, which [patch.crates-io] builds (OPS-async-snmp-patched-locally).
+# and vendor/, which [patch.crates-io] builds (OPS-async-snmp-vendored-and-patched).
 workspace() {
   local dir="$work/$1"
   mkdir -p "$dir"
@@ -190,8 +190,8 @@ wire() {
   (cd "$1" && cargo update --workspace --offline --quiet)
 }
 
-# The composition crates stand apart (ARC-roles-by-composition §5): the edge's on the hub's, and
-# the hub's on an adapter only the edge wires, each fail at the gate, before anything compiles.
+# The composition crates stand apart (ARC-roles-and-protocol-crates §10): the edge's on the hub's,
+# and the hub's on an adapter only the edge wires, each fail at the gate, before anything compiles.
 dir="$(workspace edge-on-hub)"
 wire "$dir" imedge-node imedge-hub
 expect "the edge's composition crate on the hub's fails" "$dir" \

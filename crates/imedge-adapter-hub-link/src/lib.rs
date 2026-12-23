@@ -1,18 +1,18 @@
-//! The edge node's side of the hub link (API-hub-link-drops-deleted-nodes §11): the node opens the
+//! The edge node's side of the hub link (API-hub-link-protocol §16): the node opens the
 //! link to the Rust hub its configuration names and holds it, reconnecting after it ends (§1). The
 //! link runs TLS 1.3 with the ALPN protocol `imedge-link/1` and node certificates on both sides,
 //! and refuses a hub whose certificate does not carry the UUID the configuration names (§2). The
-//! node says who it is in its hello, with a new sealing key for each hello (§6, §8), and keeps the
-//! link alive with pings until it falls silent (§10).
+//! node says who it is in its hello, with a new sealing key for each hello (§6, §9), and keeps the
+//! link alive with pings until it falls silent (§11).
 //!
-//! Over the link the node answers the hub's reads of its change stream (§7): the entries after the
+//! Over the link the node answers the hub's reads of its change stream (§8): the entries after the
 //! position the hub asks from, which the read acknowledges, at once where they follow, else once
 //! one arrives or after [`WAIT_AT_MOST`], within the bounds of the read and [`ANSWER_AT_MOST`].
 //! A read below what the node keeps gets the defined answer that names the position above which
 //! it keeps every entry. The node holds one read at a time, so no more than one answer of
 //! [`ANSWER_AT_MOST`] waits for the hub (§3).
 //!
-//! The node offers its trap stream to the hub it follows (§7, §12), where it keeps traps: it names
+//! The node offers its trap stream to the hub it follows (§8, §17), where it keeps traps: it names
 //! the message kind of the read in its hello, and answers a read as one of the change stream, with
 //! the traps after the position within the bounds of the read and [`ANSWER_AT_MOST`], or with the
 //! defined answer for a position at or below the traps it dropped by age or by the bound of all
@@ -21,20 +21,20 @@
 //! node: the trap stream drops a trap past its bounds whether a hub read it or not. The node holds
 //! one read of each stream at a time.
 //!
-//! The node takes the hub's assignments (§8): it names their message kind in its hello, opens
+//! The node takes the hub's assignments (§9): it names their message kind in its hello, opens
 //! each sealed secret in memory with the sealing key of that hello, and applies the assignment at
 //! once and in full through the use case of the targets, where the hub is the hub it follows and
 //! its certificate carries the control role, which a message that sends a credential requires
-//! (§9, §12). It acknowledges the generation of each assignment, saying whether it applied it.
+//! (§10, §17). It acknowledges the generation of each assignment, saying whether it applied it.
 //! An assignment names the node's tenant too, which the node holds each call to.
 //!
 //! The hub the node follows may change while the link is up, when the operator names another
-//! (§12). The node reads it at each message, and ends the link once it follows the link's hub
+//! (§17). The node reads it at each message, and ends the link once it follows the link's hub
 //! where it did not, or no longer follows it, so that the hub sends its whole assignment again
-//! after the next hello (§8); each hub reads the change stream on from its own position.
+//! after the next hello (§9); each hub reads the change stream on from its own position.
 //!
 //! The node answers the hub's calls of its management port and the hub's questions for its
-//! health (§9, §10), where it has the use case of the answers: it names their message kinds in
+//! health (§10, §11), where it has the use case of the answers: it names their message kinds in
 //! its hello, checks the role each call requires of the hub's certificate before it hands the
 //! call to that use case, which holds the call's origin to the node's tenant, and answers each
 //! call by its id at most [`CALLS_AT_MOST`] at once. An answer whose call's deadline passes
@@ -113,7 +113,7 @@ pub const ENTRIES_AT_MOST: usize = 10_000;
 pub const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// The refusal of a read of the trap stream by a hub the node does not follow
-/// (API-hub-link-drops-deleted-nodes §7).
+/// (API-hub-link-protocol §8).
 pub const NOT_FOLLOWED: &str = "the node offers its trap stream only to the hub it follows";
 
 /// The most calls and questions for the health the node answers at once; it refuses a call
@@ -808,7 +808,7 @@ const DIFFERENCES_NAMED: usize = 10;
 
 /// Compares the targets `targets` of the assignment of generation `generation` of the hub `hub`,
 /// which the node does not follow, with the targets the followed hub handed it in `known`, and
-/// applies none of it (API-hub-link-drops-deleted-nodes §12): logs each difference, and returns the
+/// applies none of it (API-hub-link-protocol §17): logs each difference, and returns the
 /// reason of the acknowledgement, which names the first [`DIFFERENCES_NAMED`] of them for the hub's
 /// log, with the differences.
 fn compared(
@@ -1599,7 +1599,7 @@ enum Answer {
 /// entries after its position once one follows, or none after the wait, or the defined answer for
 /// a position below what the node keeps. The wait ends at [`WAIT_AT_MOST`], and at half the
 /// read's deadline, so that the answer reaches the hub in time; a read whose deadline passes is
-/// dropped (API-hub-link-drops-deleted-nodes §4).
+/// dropped (API-hub-link-protocol §4).
 async fn answer(settings: HubLinkSettings, read: ReadChanges, arrived: Instant) -> Answer {
     let deadline = arrived + Duration::from_millis(u64::from(read.deadline_ms));
     let wait_until =
@@ -1887,7 +1887,7 @@ mod tests {
 
     // An answer stops before the entry that would take it past its bound, but holds one entry
     // whatever its size.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn an_answer_holds_at_least_one_entry_and_stays_within_its_bytes() {
         let changes: Vec<Change> = (1..=10).map(|i| change(i, &"x".repeat(1000))).collect();
@@ -2123,7 +2123,7 @@ mod tests {
     // The review of ticket 25 of the hub: a call whose operation this build does not know, such
     // as one a later minor version adds, arrives without an operation; the node refuses it and
     // runs nothing (API-hub-calls-edge-nodes §1).
-    // Verifies: API-hub-calls-edge-nodes, API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-calls-edge-nodes, API-hub-link-protocol
     #[tokio::test]
     async fn a_call_of_an_operation_this_build_does_not_know_is_refused_and_runs_nothing() {
         use prost::Message as _;
@@ -2560,7 +2560,7 @@ mod tests {
 
     // A delete carries the key of the record before it, and neither fields nor a checksum; an
     // integer beyond 64 bits travels in decimal.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn a_delete_carries_its_key_alone_and_a_wide_integer_its_decimal() {
         let mut deleted = change(1, "gone");
@@ -2649,7 +2649,7 @@ mod tests {
     // Criterion 3 of ticket 13 of the hub, at the node: a hub the node does not follow gets the
     // defined refusal and no trap; the hub it follows gets the traps after its position in order,
     // within the bytes it asks, at least one, and the defined answer below the horizon.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[tokio::test]
     async fn the_trap_stream_goes_to_the_hub_the_node_follows_and_is_refused_to_another() {
         let store: Arc<dyn TrapStore> = Arc::new(Kept {

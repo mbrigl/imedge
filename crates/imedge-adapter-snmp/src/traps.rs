@@ -1,5 +1,5 @@
 //! The receiver of SNMP traps and informs of v1, v2c, and v3 (G-10), on the trap receiver of
-//! `proto-snmp` (ARC-protocol-crates-beside-the-core §15). It only listens and answers an inform it
+//! `proto-snmp` (ARC-roles-and-protocol-crates §21). It only listens and answers an inform it
 //! took with the response the protocol asks for; it sends no request to a device
 //! (SEC-collectors-only-read).
 //!

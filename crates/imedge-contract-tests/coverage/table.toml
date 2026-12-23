@@ -377,13 +377,13 @@ proposed = true
 [[call]]
 kind = "json-api"
 name = "checkBearerToken"
-gap = "checks the bearer token of a request of the Grafana endpoints; the module's bearer token reaches the data of every tenant, while each token of the hub is bound to one tenant (SEC-rest-tokens-per-tenant, §3), and the REST core checks it on each request, so no resource type or special operation answers it; the operator issues, lists, and revokes tokens with the hub's command imedge-hub token issue|list|revoke over the admin socket (§5); a gap across tenants of the class the maintainer accepted on 2026-12-01 (decisions 5 and 9), since the module's token reaches every tenant (GrafanaController.php:34, RestApiMethods.php:151)"
+gap = "checks the bearer token of a request of the Grafana endpoints; the module's bearer token reaches the data of every tenant, while each token of the hub is bound to one tenant (SEC-rest-tls-and-tenant-tokens, §9), and the REST core checks it on each request, so no resource type or special operation answers it; the operator issues, lists, and revokes tokens with the hub's command imedge-hub token issue|list|revoke over the admin socket (§11); a gap across tenants of the class the maintainer accepted on 2026-12-01 (decisions 5 and 9), since the module's token reaches every tenant (GrafanaController.php:34, RestApiMethods.php:151)"
 accepted = "2026-12-01"
 
 [[call]]
 kind = "json-api"
 name = "getTokenPermissions"
-gap = "reads the permissions of a bearer token from the module's configuration or its own table of tokens; the module's bearer token reaches the data of every tenant, while each token of the hub is bound to one tenant (SEC-rest-tokens-per-tenant, §3), and the REST core checks it on each request, so no resource type or special operation answers it; the operator issues, lists, and revokes tokens with the hub's command imedge-hub token issue|list|revoke over the admin socket (§5); a gap across tenants of the class the maintainer accepted on 2026-12-01 (decisions 5 and 9), since the module's token reaches every tenant (GrafanaController.php:34, RestApiMethods.php:151)"
+gap = "reads the permissions of a bearer token from the module's configuration or its own table of tokens; the module's bearer token reaches the data of every tenant, while each token of the hub is bound to one tenant (SEC-rest-tls-and-tenant-tokens, §9), and the REST core checks it on each request, so no resource type or special operation answers it; the operator issues, lists, and revokes tokens with the hub's command imedge-hub token issue|list|revoke over the admin socket (§11); a gap across tenants of the class the maintainer accepted on 2026-12-01 (decisions 5 and 9), since the module's token reaches every tenant (GrafanaController.php:34, RestApiMethods.php:151)"
 accepted = "2026-12-01"
 
 [[call]]
@@ -452,7 +452,7 @@ proposed = true
 [[call]]
 kind = "compat"
 name = "node.getDbStream"
-gap = "the view of a node's change stream entry by entry with its positions (NodeDbStreamTable.php:30); the change stream carries the node's inventory to the hub (API-hub-link-drops-deleted-nodes §7), which applies it, and REST serves what it holds as the types inventory-record, metric-file, and trap; a REST read of the raw stream would name its positions, which §2 forbids"
+gap = "the view of a node's change stream entry by entry with its positions (NodeDbStreamTable.php:30); the change stream carries the node's inventory to the hub (API-hub-link-protocol §8), which applies it, and REST serves what it holds as the types inventory-record, metric-file, and trap; a REST read of the raw stream would name its positions, which §2 forbids"
 proposed = true
 
 [[call]]

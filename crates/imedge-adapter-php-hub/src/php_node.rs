@@ -9,16 +9,16 @@
 //! migration runs as root in directories the PHP node's user owns, so it passes one that follows no
 //! link and has the Redis server run as that user ([`NodeFiles::dump_reader`]), in a private
 //! directory it made for that user through its walk ([`NodeFiles::private_dir`]); the reader gives
-//! nothing (SEC-root-gives-what-it-made §7). The server loads a copy of at most [`DUMP_AT_MOST`]
-//! bytes, with `--sanitize-dump-payload yes` from Redis 6.2 on. [`Following`] opens the files by
-//! their paths, as `std::fs` does, and runs the server as the caller. Either way the server runs
-//! through util-linux `setsid`, without the caller's terminal, and with no environment but `PATH`.
-//! Its replies are bounded: each read waits `REPLY_TIMEOUT` at most, but a reply as a whole has no
-//! time bound; a reply holds `REPLY_AT_MOST` bytes at most as sent, each line and value spending
-//! its length and each element of an array one byte more. An element thus spends four bytes at
-//! least but takes some 32 bytes of memory, and both an array and a value read as it comes may take
-//! twice their size in capacity, since their buffers grow by doubling. These leave a server of the
-//! service user a way to slow or burden the migration, not more.
+//! nothing (SEC-root-commands-walk-and-give §16). The server loads a copy of at most
+//! [`DUMP_AT_MOST`] bytes, with `--sanitize-dump-payload yes` from Redis 6.2 on. [`Following`]
+//! opens the files by their paths, as `std::fs` does, and runs the server as the caller. Either way
+//! the server runs through util-linux `setsid`, without the caller's terminal, and with no
+//! environment but `PATH`. Its replies are bounded: each read waits `REPLY_TIMEOUT` at most, but a
+//! reply as a whole has no time bound; a reply holds `REPLY_AT_MOST` bytes at most as sent, each
+//! line and value spending its length and each element of an array one byte more. An element thus
+//! spends four bytes at least but takes some 32 bytes of memory, and both an array and a value read
+//! as it comes may take twice their size in capacity, since their buffers grow by doubling. These
+//! leave a server of the service user a way to slow or burden the migration, not more.
 //!
 //! Mirrors im-edge/node@65f829b: the directories `ssl/` and `trust/` of the
 //! node's configuration directory, the directory and dump of its Redis, and the name of its change
@@ -98,7 +98,7 @@ pub trait NodeFiles {
     /// has the reader make its directory itself. A caller that names a user in
     /// [`NodeFiles::dump_reader`] must return one: the directory and the file must be that
     /// user's before a byte is written, and the reader gives nothing
-    /// (SEC-root-gives-what-it-made §7).
+    /// (SEC-root-commands-walk-and-give §16).
     ///
     /// # Errors
     /// When no directory or file can be made, or the implementation refuses it.
@@ -794,7 +794,7 @@ impl DumpReader {
 
 /// Whether the peer of `stream`, connected to `socket`, is the process `pid`, the Redis server
 /// the reader started, which [`without_terminal`] runs in the process it started; refused
-/// otherwise (SEC-root-checks-helper-peers). The kernel took the peer's process when it
+/// otherwise (SEC-helper-sockets-guarded). The kernel took the peer's process when it
 /// listened (`SO_PEERCRED`), so a socket that another process put in place of the server's names
 /// that process. A wrapper of the program that runs the server in another process is refused,
 /// too.
@@ -821,7 +821,7 @@ fn served_by(stream: &UnixStream, socket: &Path, pid: u32) -> io::Result<()> {
 impl Drop for DumpReader {
     /// Stops the server by Redis's own command on the connection the reader checked: the server
     /// runs in the process the reader started, since a wrapper that runs it in another was
-    /// refused at the start (SEC-root-checks-helper-peers). A server that is still running after
+    /// refused at the start (SEC-helper-sockets-guarded). A server that is still running after
     /// that is killed.
     fn drop(&mut self) {
         let _ = self.command(&["SHUTDOWN", "NOSAVE"]);

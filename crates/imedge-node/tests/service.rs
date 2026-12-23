@@ -123,7 +123,7 @@ fn start(config: &Path, notify: &Path, socket: &UnixDatagram, log: &Path) -> Run
     child
 }
 
-// Verifies: OPS-cargo-tests-name-all-failures, ARC-protocol-crates-beside-the-core
+// Verifies: OPS-cargo-tests-name-all-failures, ARC-roles-and-protocol-crates
 // Verifies: DAT-embedded-store-replaces-redis
 #[test]
 fn the_node_reports_ready_and_stops_cleanly_on_sigterm() {
@@ -347,8 +347,8 @@ fn a_group_that_does_not_exist_writes_no_file() {
 }
 
 // The edge's program runs the role edge alone, so it writes no configuration it would refuse:
-// neither one of the role hub nor of the role all-in-one (ARC-roles-by-composition §3, §5).
-// Verifies: ARC-roles-by-composition
+// neither one of the role hub nor of the role all-in-one (ARC-roles-and-protocol-crates §8, §10).
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn init_writes_no_configuration_of_a_role_the_program_does_not_run() {
     let dir = temp_dir("init-hub");

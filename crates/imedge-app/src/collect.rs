@@ -1,6 +1,6 @@
 //! The use case of the poll collectors: the scheduler calls a collector for the targets of each
 //! slot, the scenario maps the raw values, and the measurements, the inventory records, and the
-//! events go to their ports (ARC-protocol-neutral-scenarios).
+//! events go to their ports (ARC-scenarios-neutral-in-domain).
 
 use std::collections::HashMap;
 use std::io;
@@ -470,7 +470,7 @@ mod tests {
             .collect()
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios, DAT-metrics-local-sensor-value-travels
+    // Verifies: ARC-scenarios-neutral-in-domain, DAT-metrics-local-sensor-value-travels
     #[test]
     fn a_poll_maps_raw_values_into_the_metric_store() {
         let targets = targets(3);
@@ -628,7 +628,7 @@ mod tests {
     // The review of ticket 12: a node that starts its schedule anew, as when a target is
     // planned, keeps each scenario's event state, so a change between the two schedules raises
     // its event; a schedule with a state of its own would take the new value as its first.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_change_between_two_schedules_raises_its_event() {
         let slot = Duration::from_millis(20);
@@ -685,7 +685,7 @@ mod tests {
         assert!(missed.events.lock().unwrap().is_empty());
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_scheduler_polls_each_target_once_per_interval_across_its_slots() {
         // An interval of 10 slots of 20 ms and 25 targets, run for two intervals.
@@ -755,7 +755,7 @@ mod tests {
         }
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn slow_polls_build_no_backlog() {
         // Slots of 50 ms, polls of 300 ms: in order, 20 polls would take 6 s; on schedule 1 s.
@@ -847,7 +847,7 @@ mod tests {
         }
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_slot_whose_poll_still_runs_is_reported_once_not_at_every_due_time() {
         // One slot of 5 ms, whose first poll runs until the node stops.
@@ -953,7 +953,7 @@ mod tests {
         }
     }
 
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn an_snmp_scenario_polls_each_target_in_its_slot_of_the_php_scheduler() {
         // An interval of 400 ms has 20 slots of 20 ms and no offset.

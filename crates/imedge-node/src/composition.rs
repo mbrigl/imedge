@@ -1,7 +1,7 @@
 //! The wiring of the edge node: the adapters the role edge wires to the ports of the application
-//! crate (ARC-protocol-crates-beside-the-core §5, ARC-roles-by-composition). The hub is the crate
-//! `imedge-hub` (ARC-roles-by-composition §5). The peer links and the change stream as the PHP
-//! hub's rows join behind `#[cfg(feature = "php-hub")]`.
+//! crate (ARC-roles-and-protocol-crates §11, ARC-roles-and-protocol-crates). The hub is the crate
+//! `imedge-hub` (ARC-roles-and-protocol-crates §10). The peer links and the change stream as the
+//! PHP hub's rows join behind `#[cfg(feature = "php-hub")]`.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -254,7 +254,7 @@ pub fn run(config: &Config, path: &Path) -> Result<(), NodeError> {
 }
 
 /// The hub link of the configuration, with the answers of the node to its hub's calls and
-/// questions for its health (API-hub-link-drops-deleted-nodes §9, §10): the description of the node
+/// questions for its health (API-hub-link-protocol §10, §11): the description of the node
 /// `node`, the operations of its metric stores `stores`, its discovery jobs and SNMP targets of
 /// `snmp`, and the fill of the queue of measurements `queue` to the metric store as its buffer.
 fn open_hub_link(
@@ -291,7 +291,7 @@ fn open_hub_link(
 }
 
 /// Logs an error where the file names the PHP hub as the followed hub and an entry above the
-/// position the PHP hub stored is gone (API-hub-link-drops-deleted-nodes §12), as `imedge hub
+/// position the PHP hub stored is gone (API-hub-link-protocol §17), as `imedge hub
 /// follow` refuses to name it. The node starts anyway: the gap is there already, such as from a
 /// trim at the limit of the state store, and a refusal to poll would not undo it.
 /// `node.getHubSettings` shows the gap as `phpHubMisses`.
@@ -399,7 +399,7 @@ mod traps {
 
     /// Starts, in the scope `s`, the trim of the traps of `store`, whether or not the node listens
     /// for them, since an earlier configuration may have kept some
-    /// (API-hub-link-drops-deleted-nodes §7), and the writer of `traps` where it listens.
+    /// (API-hub-link-protocol §8), and the writer of `traps` where it listens.
     pub fn spawn<'scope>(
         s: &'scope thread::Scope<'scope, '_>,
         traps: Option<&'scope Traps>,
@@ -823,7 +823,7 @@ fn report_files(stores: &RrdMetricStores, files: &Arc<MetricFileRecords>, stoppi
 }
 
 /// Trims the change stream every [`RETENTION_EVERY`] by what `following` keeps of it then, until
-/// the node stops (API-hub-link-drops-deleted-nodes §7), and logs what it trimmed; trims nothing
+/// the node stops (API-hub-link-protocol §8), and logs what it trimmed; trims nothing
 /// while no hub reads the stream.
 fn keep_by(following: &Following, state: &dyn StateStore, stopping: &AtomicBool) {
     every(RETENTION_EVERY, stopping, || {
@@ -894,7 +894,7 @@ pub(crate) fn open_metric_stores(
 
 /// The metric stores of the configuration as [`open_metric_stores`] opens them, but each through
 /// the descriptor of its directory in `dirs`, by its path, that the migration's walk opened
-/// (SEC-root-gives-what-it-made §7). Only the migration calls it.
+/// (SEC-root-commands-walk-and-give §15). Only the migration calls it.
 #[cfg(feature = "php-hub")]
 pub(crate) fn open_metric_stores_through(
     config: &Config,

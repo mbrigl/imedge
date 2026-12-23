@@ -1,5 +1,5 @@
 //! The REST writes of places, racks, and devices as the hub's program serves them over its SQLite
-//! database (API-versioned-rest-management, SEC-rest-tokens-per-tenant): a token of the role
+//! database (API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens): a token of the role
 //! `admin` writes the addresses, sites, facilities, vendors, models, racks, and devices of its
 //! tenant, a rack shows its placement in a facility and a device its placement in a rack, a
 //! reference to another tenant's object answers as one to a missing object, and a token of the role
@@ -208,7 +208,7 @@ fn changes_show(admin: &Client, site: &str, rack: &str, device: &str, facility: 
 // deletes a site, a rack, and a device of its tenant, and a read over REST shows each state; the
 // rack shows its placement in the facility, and the devices of the rack, listed by their rack, each
 // its position in it; a token of the role read writes none of the types, and nothing changes.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[test]
 fn a_token_writes_and_reads_the_places_racks_and_devices_of_its_tenant() {
     let (hub, address) = rest_hub("places");
@@ -291,7 +291,7 @@ fn a_token_writes_and_reads_the_places_racks_and_devices_of_its_tenant() {
 // with the answer of a reference to a missing object, on a create and on an update, and nothing
 // changes; the name of a site is unique within its tenant regardless of case, and another tenant
 // takes it.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[test]
 fn a_device_in_a_rack_of_another_tenant_is_refused_as_in_a_missing_one() {
     let (hub, address) = rest_hub("places-tenants");

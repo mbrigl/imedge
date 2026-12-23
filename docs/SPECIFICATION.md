@@ -31,9 +31,8 @@ worth doing now because the PHP project approaches its 0.20 release and the inte
 
 The maintainer also builds a discovery solution: network and host inventory, topology, and allowed
 communication, around a core that knows no protocol and no vendor. Monitoring is one of its
-modules. It needs the same protocol building blocks as this node: SNMP, ICMP, and TCP. Today these
-live in adapters bound to this node's domain and application crates, so the discovery solution
-cannot use them without taking this node's targets, scenarios, and tenants along.
+modules. It needs the same protocol building blocks as this node: SNMP, ICMP, and TCP, usable
+without this node's targets, scenarios, and tenants.
 
 ## Mission
 
@@ -61,32 +60,40 @@ crates nor the domain and application logic those crates touch depend on them.
 
 ## Strategy
 
-- Rebuild the node in Rust with a hexagonal structure: a domain without I/O, use cases behind
-  ports, and adapters for every protocol and store.
-- Migrate in two steps. In step 1 only the edge nodes become Rust; they talk to the unchanged PHP
-  hub, and the central database and Icinga Web 2 stay as they are. In step 2 the hub becomes Rust,
-  once every edge node runs Rust.
+- Build the node in Rust from ports and adapters: a domain without I/O, use cases behind ports,
+  adapters for every protocol and store, wired by one composition root per role; the protocols
+  spoken to devices stand in protocol crates that know none of these.
+- The migration ran in two steps. In step 1 only the edge nodes became Rust; they talk to the
+  unchanged PHP hub, and the central database and Icinga Web 2 stay as they are. In step 2 the
+  hub became Rust, for installations whose edge nodes all run Rust.
 - Keep the mesh protocol, the calls of the PHP hub, the change streams, the RRD files, and the
-  local socket of the PHP node compatible through step 1, so that PHP and Rust edge nodes share
-  one mesh and one PHP hub.
+  local socket of the PHP node compatible, so that PHP and Rust edge nodes share one mesh and one
+  PHP hub while an installation moves.
 - Switch edge nodes one at a time, each with its own rollback, after a shadow operation of a Rust
-  edge node against the PHP hub has passed; the mixed operation of step 1 ends with the last edge
-  node.
-- Pin today's behaviour first: a measured baseline, recorded RPC contracts, and recorded SNMP
-  walks; every later step is tested against them.
-- Migrate in vertical slices, each with its own acceptance criterion: in step 1 from the mesh
-  through SNMP and the metric store to an edge node in shadow operation; in step 2 the hub.
-- Step 1 delivers G-1, G-2, G-3, G-5, G-6, G-8, and G-11 and the edge node parts of the quality
-  goals. Step 2 delivers G-4, G-7, G-9, and G-10 and the hub parts of Q-1 and Q-6.
+  edge node against the PHP hub has passed; the mixed operation ends with the last edge node.
+  Switch the hub only after that, with a rollback to the PHP hub.
+- Today's behaviour was pinned first: a measured baseline, recorded RPC contracts, and recorded
+  SNMP walks; every change is tested against them.
+- The migration went in vertical slices, each with its own acceptance criterion: in step 1 from
+  the mesh through SNMP and the metric store to an edge node in shadow operation; in step 2 the
+  hub. Step 1 delivered G-1, G-2, G-3, G-5, G-6, G-8, and G-11 and the edge node parts of the
+  quality goals. Step 2 delivered G-4, G-7, G-9, and G-10 and the hub parts of Q-1 and Q-6,
+  except their measurement in MySQL mode, which is open.
 - The protocol crates were extracted from the adapters of SNMP, ICMP, and TCP one crate at a
   time, without a new feature and without a change of behaviour: each step was done when the
   existing suite passed unchanged against the adapter on the new crate. The extraction delivered
   G-12 and G-13.
+- Collection techniques beyond TCP, ICMP, SNMP, and traps follow after the migration, in a plan
+  of their own, in the order of section 10 of the target architecture
+  ([`reference/de/zielarchitektur.md`](reference/de/zielarchitektur.md)): syslog and HTTP(S),
+  TLS expiry, and DNS first, then streaming telemetry (gNMI), then Redfish, Prometheus and OTLP,
+  and NETCONF, then aggregated flows and industrial protocols.
 
 ## Goals / Success Criteria
 
-1. **G-1** — When a recorded walk of any scenario is replayed against a Rust node, the node shall
-   produce the same inventory rows and measurements as the PHP node for the same walk.
+1. **G-1** — When a recorded walk of a scenario is replayed against a Rust node, the node shall
+   produce the inventory rows and measurements of the scenario's golden file: for a scenario the
+   PHP node runs, those of the PHP node for the same walk.
 2. **G-2** — When a target uses SNMP v1, v2c, or v3 with any authentication protocol of MD5,
    SHA-1, SHA-224, SHA-256, SHA-384, SHA-512 and any privacy protocol of DES, 3DES, AES-128,
    AES-192, AES-256, AES-192C, AES-256C, the node shall query it successfully.
@@ -175,8 +182,6 @@ crates nor the domain and application logic those crates touch depend on them.
 - Discovery, topology, and allowed communication beyond what the node does today: the discovery
   solution owns them. The node keeps its inventory and its sweep of discovery as they are, for the
   compatibility of G-1, G-4, G-7, and G-11, and does not extend them.
-- New features in the protocol crates while they are extracted: no new operation, setting, or
-  protocol version.
 - Icinga 2 or Icinga Web 2 as a part of the discovery solution or of a protocol crate.
 - High availability of the hub; an edge node buffers its changes while the hub is down (Q-6).
 
@@ -242,6 +247,7 @@ crates nor the domain and application logic those crates touch depend on them.
   replaced. Its local patch reaches a consumer of the SNMP protocol crate only through that
   consumer's own patch entry, until a release of async-snmp makes the patch unnecessary.
 - The discovery solution is written in Rust and can take a crate from a git repository.
-- The PHP project keeps its external interfaces stable during the migration.
+- The PHP project keeps its external interfaces stable while installations move to the Rust
+  node and hub.
 - rrdcached remains the upper bound for stored measurements per node; a faster node moves the
   limit to disk I/O, device response time, and the network.

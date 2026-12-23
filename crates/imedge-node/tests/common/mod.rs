@@ -185,7 +185,7 @@ pub fn other_group(dir: &Path) -> Option<(String, u32)> {
 
 /// The first directory from `/` to `path` that the test's user owns: the first one that a command
 /// run as root refuses where uids other than the test's own stand for root and the service user
-/// (SEC-root-refuses-third-user-directories). The directories above it are those of the owner of
+/// (SEC-root-commands-walk-and-give). The directories above it are those of the owner of
 /// `/`.
 pub fn first_own(path: &Path) -> std::path::PathBuf {
     let own = nix::unistd::geteuid().as_raw();
@@ -199,7 +199,7 @@ pub fn first_own(path: &Path) -> std::path::PathBuf {
 }
 
 /// The refusal of the directory `path` of the test's user by a command run as root that gives to
-/// the service user `service` (SEC-root-refuses-third-user-directories §5).
+/// the service user `service` (SEC-root-commands-walk-and-give §9).
 pub fn third_user(path: &Path, service: u32) -> String {
     format!(
         "{path} is owned by the user {own}, neither by root, which runs the command, nor by the \

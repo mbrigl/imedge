@@ -33,7 +33,7 @@ const CLOSED_TYPES: [Type; 4] = [Type::STREAM, Type::DGRAM, Type::SEQPACKET, Typ
 /// binds for a socket unit, and `systemd.socket(5)` has no setting that turns it off. On a port
 /// that needs no privilege, such as one a drop-in moves the trap port to, any local socket with the
 /// option could otherwise bind the same port and receive the traps, communities included. Once
-/// cleared, such a bind fails with `EADDRINUSE` (OPS-snmp-client-sockets-without-reuseaddr §4).
+/// cleared, such a bind fails with `EADDRINUSE` (OPS-async-snmp-vendored-and-patched §8).
 /// A socket that shared the port before the take keeps receiving the traps while it stays open, a
 /// gap the maintainer accepted.
 ///

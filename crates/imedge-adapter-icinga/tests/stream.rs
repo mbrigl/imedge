@@ -143,7 +143,7 @@ async fn receive(
         .collect()
 }
 
-// Verifies: OPS-crates-chosen-per-port
+// Verifies: OPS-one-crate-per-port
 #[tokio::test]
 async fn the_receiver_reconnects_after_the_api_restarts_and_writes_no_event_twice() {
     let ca = TestCa::new("Icinga CA of the test");
@@ -206,7 +206,7 @@ async fn the_receiver_reconnects_after_the_api_restarts_and_writes_no_event_twic
     );
 }
 
-// Verifies: OPS-crates-chosen-per-port
+// Verifies: OPS-one-crate-per-port
 #[tokio::test]
 async fn an_event_longer_than_the_bound_and_a_refused_stream_are_skipped_and_logged() {
     let ca = TestCa::new("Icinga CA of the test");
@@ -248,7 +248,7 @@ async fn an_event_longer_than_the_bound_and_a_refused_stream_are_skipped_and_log
     );
 }
 
-// Verifies: OPS-crates-chosen-per-port
+// Verifies: OPS-one-crate-per-port
 #[tokio::test]
 async fn the_client_trusts_the_ca_it_is_given_alone_and_speaks_https_alone() {
     let ca = TestCa::new("Icinga CA of the test");

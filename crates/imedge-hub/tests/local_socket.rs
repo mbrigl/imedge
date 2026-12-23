@@ -1,5 +1,5 @@
 //! The hub's local socket in MySQL mode as the hub's program serves it
-//! (API-mysql-hub-serves-local-socket §2 to §6, API-hub-link-drops-deleted-nodes §9): the program
+//! (API-mysql-hub-serves-local-socket §2 to §6, API-hub-link-protocol §10): the program
 //! built with the Cargo feature `mysql`, on a MariaDB server of the test with the rows Icinga Web 2
 //! writes, with an edge node as a process of the edge's program linked to it, which polls an SNMP
 //! agent of the test, and an RRD file in the metric stores of both. The compatibility contract
@@ -283,7 +283,7 @@ const DEVIATIONS: &[&str] = &[
 // socket, for the edge node and its metric store through the hub link, and for the hub and its
 // own metric store from the hub, but the deviations the architecture overview lists. A graph of
 // the edge node's RRD file comes back as an SVG, and the edge node keeps serving its own socket.
-// Verifies: API-mysql-hub-serves-local-socket, API-hub-link-drops-deleted-nodes
+// Verifies: API-mysql-hub-serves-local-socket, API-hub-link-protocol
 // Verifies: ARC-php-schema-in-shared-crate
 // Verifies: API-icinga-via-compat-adapter, Q-5
 #[test]
@@ -381,7 +381,7 @@ fn the_contract_suite_passes_on_the_hubs_local_socket() {
 // Criterion 4 of ticket 19 of the hub: a target written into the database, as the module's form
 // stores it, reaches its edge node within 5 seconds of the module's call
 // `inventory.shipConfigForConnectedPeers`, though the hub compares the database only every hour.
-// Verifies: API-mysql-hub-serves-local-socket, API-hub-link-drops-deleted-nodes
+// Verifies: API-mysql-hub-serves-local-socket, API-hub-link-protocol
 // Verifies: DAT-mysql-mode-ends-with-rest
 #[test]
 fn a_stored_target_reaches_its_edge_node_within_5_seconds_of_the_ship_call() {

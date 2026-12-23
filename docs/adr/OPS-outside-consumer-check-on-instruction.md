@@ -9,7 +9,7 @@
 ## Context
 
 G-13 asks that a workspace outside this repository builds the protocol crates at a pinned
-revision. [OPS-consumers-name-async-snmp-patch](OPS-consumers-name-async-snmp-patch.md) asks that
+revision. [OPS-async-snmp-vendored-and-patched](OPS-async-snmp-vendored-and-patched.md) asks that
 such a workspace patches async-snmp with this repository's copy. `scripts/check-outside-consumer.sh`
 shows both. It builds the protocol crates in an outside workspace with the patch entry and runs the
 test of the padding there. It then holds that the same workspace fails without the patch entry. It
@@ -23,9 +23,9 @@ the leg cannot run.
 [NUC-checks-are-bash §7](NUC-checks-are-bash.md) names three kinds of script that run only on a
 human's instruction: a sensor that reads what only the host holds, a sensor whose one run costs a
 full run of the checks or more, and a script that changes the repository. A check is none of them.
-The script nevertheless stood on an `# On instruction:` line of `scripts/check-all.sh`, and its
-header cited that clause as an allowance. The first review of ticket 06 of the spec
-`protocol-crates` sent that header back. The maintainer chose this narrowing on 2026-12-23.
+So that clause alone gives such a check no place on an `# On instruction:` line of
+`scripts/check-all.sh`, and a header that cited it as an allowance would cite a clause that does
+not allow it.
 
 A project ADR may narrow a `NUC-` clause and must name it in its `Narrows:` field
 ([NUC-base-is-fixed §1](NUC-base-is-fixed.md)).
@@ -51,7 +51,7 @@ fourth kind beside the three of [NUC-checks-are-bash §7](NUC-checks-are-bash.md
 - the other kinds of clause 7, which [NUC-checks-are-bash §7](NUC-checks-are-bash.md) keeps;
 - how a human fills Cargo's cache before a run;
 - the end of the patch of async-snmp, which
-  [OPS-consumers-name-async-snmp-patch §4](OPS-consumers-name-async-snmp-patch.md) decides.
+  [OPS-async-snmp-vendored-and-patched §14](OPS-async-snmp-vendored-and-patched.md) decides.
 
 ## Latitude
 
@@ -68,15 +68,14 @@ None.
   the padding stands for it. It needs this ADR anyway, or it gives up the failure without the
   patch entry, and it splits one script into two runs.
 - **A sensor.** The script reports and never fails. It loses the failure that
-  [OPS-consumers-name-async-snmp-patch](OPS-consumers-name-async-snmp-patch.md) asks for.
+  [OPS-async-snmp-vendored-and-patched](OPS-async-snmp-vendored-and-patched.md) asks for.
 - **No decision.** The header keeps citing a clause that does not allow it, and each review sends
   it back.
 
 ## Sources / Prior art
 
-- [NUC-checks-are-bash §7](NUC-checks-are-bash.md) and [NUC-base-is-fixed §1](NUC-base-is-fixed.md).
-- The first review of ticket 06 of the spec `protocol-crates`, must-fix 2, and the hand-off of its
-  branch, which left the choice to the maintainer.
+- [NUC-checks-are-bash §7](NUC-checks-are-bash.md) and
+  [NUC-base-is-fixed §1](NUC-base-is-fixed.md).
 - Cargo's `--offline` flag, which refuses to fetch from the network
   (<https://doc.rust-lang.org/cargo/commands/cargo-build.html>, recalled, not fetched).
 
@@ -84,7 +83,7 @@ None.
 
 - Positive: the hooks and CI stay offline, and a run without a network stays green.
 - Positive: the check keeps its failure without the patch entry, which G-13 and
-  [OPS-consumers-name-async-snmp-patch](OPS-consumers-name-async-snmp-patch.md) ask for.
+  [OPS-async-snmp-vendored-and-patched](OPS-async-snmp-vendored-and-patched.md) ask for.
 - Negative: the check runs only when a human remembers it, as the other scripts of clause 7 do. A
   change that breaks the outside consumer can reach `main` green.
 - Negative: a human fills Cargo's cache with the release of async-snmp before the first run.

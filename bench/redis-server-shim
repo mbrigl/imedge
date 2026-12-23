@@ -21,7 +21,7 @@ fi
 
 # The server takes the shim's own process (exec), so it listens in the process its caller
 # started: the migration refuses a Redis server whose peer on the socket is another process
-# (SEC-root-checks-helper-peers), and the signals reach the server itself.
+# (SEC-helper-sockets-guarded), and the signals reach the server itself.
 exec "$real" "$@" > >(
   while IFS= read -r line; do
     printf '%s\n' "$line"

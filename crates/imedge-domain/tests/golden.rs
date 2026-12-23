@@ -1,6 +1,6 @@
 //! The golden files of the SNMP scenarios: each recorded walk, replayed through the scenarios'
 //! mapping, yields the measurements the PHP node took from the same walk, in metric, instance,
-//! tags, and the name, type, and value of each data source (ARC-protocol-neutral-scenarios). The
+//! tags, and the name, type, and value of each data source (ARC-scenarios-neutral-in-domain). The
 //! inventory side, through the PHP-hub adapter, is the golden test of that adapter. The replay
 //! runs the scenarios of the device profile `generic`, which are those the PHP node runs on every
 //! target.
@@ -165,7 +165,7 @@ fn golden(file: &Value) -> Vec<Value> {
     list
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn every_recorded_walk_yields_the_measurements_of_the_php_node() {
     let mut files = 0;

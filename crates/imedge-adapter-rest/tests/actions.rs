@@ -473,7 +473,7 @@ async fn a_token_walks_its_target_and_an_admin_polls_it_and_drops_a_job() {
 // Ticket 25 of the hub, criterion 4 at the REST adapter: a token of another tenant, or of the
 // default tenant, reaches none of tenant A's files, targets, nodes, or jobs with any typed action:
 // each answers as a missing object, and no call reaches a node.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn no_typed_action_reaches_the_objects_of_another_tenant() {
     let (world, recorded) = world();
@@ -490,7 +490,7 @@ async fn no_typed_action_reaches_the_objects_of_another_tenant() {
 // Ticket 25 of the hub, criterion 4 at the REST adapter: a file or a target of tenant A that
 // names the node of tenant B answers as missing to every typed action, and no call reaches that
 // node: the node must be one the token reaches too.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn no_typed_action_reaches_the_node_of_another_tenant() {
     let (world, recorded) = world();
@@ -546,7 +546,7 @@ async fn no_typed_action_reaches_the_node_of_another_tenant() {
 // action that changes a node, such as a poll or the drop of a discovery job, and reads no state or
 // summaries of a file, which the module grants its global admin alone; no call reaches a node;
 // without a token no action runs at all.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn a_read_token_takes_no_action_that_needs_an_admin() {
     let (world, recorded) = world();

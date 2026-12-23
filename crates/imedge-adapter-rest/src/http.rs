@@ -2,8 +2,8 @@
 //! routes are exactly those [`routes`] derives from the registry, the route of the OpenAPI
 //! document, and the routes of the special operations of [`crate::special`] where the core calls
 //! edge nodes (§23). A request
-//! carries its token as a bearer token (SEC-rest-tokens-per-tenant); its tenant comes from the
-//! token alone (§3).
+//! carries its token as a bearer token (SEC-rest-tls-and-tenant-tokens); its tenant comes from the
+//! token alone (§9).
 
 use std::sync::Arc;
 

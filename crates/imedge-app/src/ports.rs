@@ -1,5 +1,5 @@
 //! The port traits. An adapter crate implements them; the composition root wires them
-//! (ARC-protocol-crates-beside-the-core §4, §5).
+//! (ARC-roles-and-protocol-crates §4, §11).
 
 use std::io;
 
@@ -35,9 +35,9 @@ pub trait StopRequest {
     fn wait(&mut self) -> io::Result<()>;
 }
 
-/// A collector that obtains raw values on the scheduler's call (ARC-protocol-neutral-scenarios
+/// A collector that obtains raw values on the scheduler's call (ARC-scenarios-neutral-in-domain
 /// §4). It only reads: the port has no operation that writes to a device
-/// (SEC-collectors-only-read), and it does no mapping (ARC-protocol-neutral-scenarios §2).
+/// (SEC-collectors-only-read), and it does no mapping (ARC-scenarios-neutral-in-domain §2).
 pub trait PollCollector: Send + Sync {
     /// Sends the request to every target and returns, in the order of the targets, the raw
     /// values of each with what the target answered of the request ([`Answer`]). A target
@@ -92,7 +92,7 @@ pub trait EventSink: Send + Sync {
 }
 
 /// The SNMP port: the read operations of SNMP on many targets at once. It has no set
-/// (SEC-collectors-only-read), and it does no mapping (ARC-protocol-neutral-scenarios §2).
+/// (SEC-collectors-only-read), and it does no mapping (ARC-scenarios-neutral-in-domain §2).
 pub trait SnmpPort: Send + Sync {
     /// Sends the operation to every target and returns the answer of each, in the order of the
     /// targets. The targets are queried side by side, up to the limit of the adapter.
@@ -223,7 +223,7 @@ pub trait StateStore: Send + Sync {
     }
 
     /// Records that the Rust hub `hub` acknowledged every entry up to `position`, as its read of
-    /// the stream from there says (API-hub-link-drops-deleted-nodes §7). A position below the one
+    /// the stream from there says (API-hub-link-protocol §8). A position below the one
     /// recorded changes nothing. A store that keeps no acknowledgement refuses it.
     fn acknowledge(&self, hub: Uuid, position: StreamPosition) -> io::Result<()> {
         let _ = (hub, position);
@@ -306,7 +306,7 @@ pub trait StateStore: Send + Sync {
 }
 
 /// The traps an edge node keeps in its state store, apart from its inventory records and its
-/// change stream (API-hub-link-drops-deleted-nodes §7). Each trap takes a position of the trap
+/// change stream (API-hub-link-protocol §8). Each trap takes a position of the trap
 /// stream from the wall clock, never below the last one, not even once the trap of that position is
 /// gone.
 pub trait TrapStore: Send + Sync {
@@ -325,7 +325,7 @@ pub trait TrapStore: Send + Sync {
     fn trim_traps(&self, per_target: u32, now_ms: u64) -> io::Result<u64>;
 
     /// At most `count` traps after the position `after`, in the order of the trap stream, as the
-    /// hub the node follows reads them (API-hub-link-drops-deleted-nodes §7). A store that offers
+    /// hub the node follows reads them (API-hub-link-protocol §8). A store that offers
     /// no trap stream refuses it.
     fn traps_after(&self, after: StreamPosition, count: usize) -> io::Result<Vec<KeptTrap>> {
         let _ = (after, count);
@@ -345,7 +345,7 @@ pub trait TrapStore: Send + Sync {
 /// The traps the hub keeps of the trap streams of its edge nodes, each with the node it came from
 /// and its position in that node's trap stream, which identify it, and the position of each
 /// node's trap stream up to which the hub has kept and forwarded every trap
-/// (API-hub-link-drops-deleted-nodes §7). A trap carries no tenant: it belongs to the tenant of its
+/// (API-hub-link-protocol §8). A trap carries no tenant: it belongs to the tenant of its
 /// target (API-versioned-rest-management §14).
 pub trait HubTrapStore: Send + Sync {
     /// The position of the trap stream of `node` up to which the hub has kept and forwarded every
@@ -664,7 +664,7 @@ pub struct NodeEntries {
 }
 
 /// One change stream entry as the hub receives it over the hub link, in the words of the domain
-/// (API-hub-link-drops-deleted-nodes §7).
+/// (API-hub-link-protocol §8).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StreamEntry {
     pub position: StreamPosition,
@@ -732,7 +732,7 @@ pub struct CentralRow {
 }
 
 /// The RRD files of one metric store, read by the comparison of the shadow operation
-/// ([`crate::compare`]). An adapter runs rrdtool for it (ARC-protocol-crates-beside-the-core §9).
+/// ([`crate::compare`]). An adapter runs rrdtool for it (ARC-roles-and-protocol-crates §15).
 pub trait RrdFiles {
     /// Has the store's rrdcached write the values it holds of the file `path`, so that a read
     /// after it sees them; nothing where the reader speaks to no rrdcached.
@@ -787,7 +787,7 @@ pub enum ServiceAction<'a> {
     GiveStore(&'a Path),
 }
 
-/// The control of the services of the hub's host (ARC-protocol-crates-beside-the-core §9): an
+/// The control of the services of the hub's host (ARC-roles-and-protocol-crates §15): an
 /// adapter
 /// starts the processes, such as `systemctl`, or the commands the operator names.
 pub trait ServiceControl {
@@ -938,8 +938,8 @@ pub trait SwitchFiles {
 }
 
 /// The edge's program, which writes the edge's part of a PHP node of the role all-in-one
-/// (ARC-roles-by-composition §3): an adapter runs it, so that the hub's crate does not depend on
-/// the edge's (ARC-roles-by-composition §5, ARC-protocol-crates-beside-the-core §9).
+/// (ARC-roles-and-protocol-crates §8): an adapter runs it, so that the hub's crate does not depend
+/// on the edge's (ARC-roles-and-protocol-crates §10, §15).
 pub trait EdgeProgram {
     /// The configuration of the edge node of the PHP node under `home`, beside the hub, read with
     /// the environment files `env_files` of the PHP node's unit.

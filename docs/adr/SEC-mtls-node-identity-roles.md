@@ -7,10 +7,12 @@
 
 ## Context
 
-The PHP node accepts any certificate of a trusted CA for any node, gives every incoming connection
-administrative rights, and leaves its permission extension unused
-([analysis, section 5](../reference/de/analyse.md)).
-Q-3 asks for the opposite. PHP nodes take part in the mesh until the migration ends.
+The PHP node accepts any certificate of a trusted CA for any node. It gives every incoming
+connection administrative rights, and leaves its permission extension unused
+([analysis, section 5](../reference/de/analyse.md)). Q-3 asks for the opposite: a peer is
+accepted only with a certificate of a trusted CA that carries the expected node identity, and
+administrative calls require the admin role in that certificate. PHP nodes take part in the mesh
+until the mixed operation ends with the last edge node.
 
 ## Decision
 
@@ -52,4 +54,19 @@ None.
 ## Enforcement
 
 Integration tests assert that a peer without a trusted certificate, with a wrong UUID, or without
-the admin role cannot run an administrative call. They cite this ADR with `Verifies:`.
+the admin role cannot run an administrative call. They and the unit tests of the certificates
+cite this ADR with `Verifies:`. Their files:
+
+- the node: `crates/imedge-node/tests/peer_links.rs`, `compat_over_links.rs`,
+  `rust_hub_link.rs`, `access_classes.rs`, `hub_link_certificates.rs`, `enroll.rs`,
+  `php_hub_peer_link.rs`, and `two_cas.rs` of `crates/imedge-node/tests/`; and
+  `crates/imedge-node/src/config.rs` and `crates/imedge-node/src/peer_links.rs`;
+- the hub: `hub_link.rs`, `renewal.rs`, `ca.rs`, `enrollment.rs`, and `switch.rs` of
+  `crates/imedge-hub/tests/`;
+- the PHP-hub adapter: `crates/imedge-adapter-php-hub/tests/links.rs`, and
+  `crates/imedge-adapter-php-hub/src/link.rs` and `crates/imedge-adapter-php-hub/src/trust.rs`;
+- the PKI adapter: `crates/imedge-adapter-pki/tests/peer_tls.rs`, and `ca.rs`, `lib.rs`, and
+  `names.rs` of `crates/imedge-adapter-pki/src/`;
+- the application: `certificates.rs`, `enrollment.rs`, and `peer.rs` of `crates/imedge-app/src/`;
+- the others: `crates/imedge-adapter-admin/tests/admin.rs`,
+  `crates/imedge-adapter-rrd/src/store.rs`, and `crates/imedge-link/src/lib.rs`.

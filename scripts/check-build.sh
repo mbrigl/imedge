@@ -21,7 +21,7 @@
 #   4. cargo tree of each composition crate    neither the edge's imedge-node nor the hub's
 #                                              imedge-hub depends on the other, or on an adapter
 #                                              only the other role wires
-#                                              (ARC-roles-by-composition §5), each named on a
+#                                              (ARC-roles-and-protocol-crates §10), each named on a
 #                                              line that ends in [build/roles:apart]
 #  4b. cargo tree of the hub without mysql     the hub built without its feature mysql holds no
 #                                              MySQL client, no MySQL adapter, and no crate of the
@@ -67,7 +67,7 @@
 #      else only when what the build depends on changed since the step last passed (see below)
 # Every step runs with PROTOC set to a file that does not exist, so that a build script that calls
 # protoc fails whether or not the runner has one: the schema of the hub link compiles through
-# protox alone (OPS-hub-link-crates-chosen §2).
+# protox alone (OPS-one-crate-per-port §13).
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
 # it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
 # The step that fails leaves its whole output in .scratch/check-build-failure.log, which git
@@ -108,7 +108,7 @@
 #
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
-# Verifies: OPS-hub-link-crates-chosen, DAT-mysql-mode-ends-with-rest
+# Verifies: OPS-one-crate-per-port, DAT-mysql-mode-ends-with-rest
 #
 # Needs the toolchain of rust-toolchain.toml through rustup, cargo-deny, clang, the C headers of
 # musl for aarch64 (musl-dev:arm64, in AARCH64_MUSL_INCLUDE), ldd, and readelf.
@@ -133,7 +133,7 @@ always_release=0 install=0
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 RELEASE_TARGETS=(x86_64-unknown-linux-musl aarch64-unknown-linux-musl)
-# No build may call protoc (OPS-hub-link-crates-chosen §2): a build script that does finds none.
+# No build may call protoc (OPS-one-crate-per-port §13): a build script that does finds none.
 export PROTOC=/nonexistent/protoc-is-not-used
 # ring and the bundled SQLite compile C code; for aarch64 musl, clang cross-compiles it
 # (.cargo/config.toml). The binutils ar archives its objects, since it reads any little-endian
@@ -145,15 +145,15 @@ clang_include="$(clang -print-resource-dir 2> /dev/null)/include"
 export CFLAGS_aarch64_unknown_linux_musl="${CFLAGS_aarch64_unknown_linux_musl:-"-nostdinc -isystem $clang_include -isystem $AARCH64_MUSL_INCLUDE"}"
 # The binaries of a release, each as <package>:<binary>: the edge node and the comparison of the
 # shadow operation, which an installation runs (README, Installing the node), and the hub
-# (ARC-roles-by-composition §5). Keep imedge first: the self-test's case of a dynamic comparison
-# binary expects imedge built and checked before it.
+# (ARC-roles-and-protocol-crates §10). Keep imedge first: the self-test's case of a dynamic
+# comparison binary expects imedge built and checked before it.
 RELEASE_BINARIES=(imedge-node:imedge imedge-hub:imedge-hub
   imedge-adapter-php-hub:imedge-shadow-compare)
 
-# The composition crate of each role (ARC-roles-by-composition §5), and the adapters only that
+# The composition crate of each role (ARC-roles-and-protocol-crates §10), and the adapters only that
 # role wires: the collectors, the state store, the peer link to the PHP hub, and the edge's side
-# of the hub link of an edge node (§1), and those of the hub: the central inventory in SQLite, the
-# admin socket, the hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), the REST
+# of the hub link of an edge node (§6), and those of the hub: the central inventory in SQLite, the
+# admin socket, the hub's side of the hub link (API-hub-link-protocol §16), the REST
 # interface (API-versioned-rest-management), the Icinga ingest, and its export to ClickHouse. Each
 # adapter joins its list with the ticket that makes it.
 EDGE_CRATE=imedge-node
@@ -334,7 +334,7 @@ sqlite_bundled() {
 
 # roles_apart — fails when a composition crate depends, directly or through another crate, on the
 # composition crate of the other role or on an adapter only the other role wires
-# (ARC-roles-by-composition §5). It reads the normal and build dependencies with every feature
+# (ARC-roles-and-protocol-crates §10). It reads the normal and build dependencies with every feature
 # on, for every target; a dev-dependency, which no program carries, is no such dependency.
 roles_apart() {
   local crate other forbidden deps err rc found=0 dep

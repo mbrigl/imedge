@@ -8,12 +8,12 @@
 //! ([`node_credentials`]).
 //!
 //! Run as root, the commands with `--hub-link` do as the enrollment does, through the walk of
-//! `crate::no_follow` (SEC-root-gives-what-it-made): each opens the directory of the file it
+//! `crate::no_follow` (SEC-root-commands-walk-and-give): each opens the directory of the file it
 //! writes from `/`, none through a link, refuses before it writes where the service user cannot
 //! enter a directory on the way or write to that directory, naming it, makes it where it is
 //! missing and gives it to the service user where the one it opened is root's and empty, and
 //! writes the file through it as the service user's, which runs the node and renews the files
-//! (API-node-renews-over-hub-link). A key that exists stays its owner's: the service user's is
+//! (API-hub-link-protocol). A key that exists stays its owner's: the service user's is
 //! read, and one of root's or of a third user is refused. Run as another user, they write as that
 //! user, through the path.
 

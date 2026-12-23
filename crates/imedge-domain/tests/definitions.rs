@@ -1,5 +1,5 @@
 //! Scenario definitions are data, checked when the workspace builds
-//! (ARC-protocol-neutral-scenarios §5): a definition with an error fails the build of the domain
+//! (ARC-scenarios-neutral-in-domain §5): a definition with an error fails the build of the domain
 //! crate, and the failure names the scenario.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
@@ -8,7 +8,7 @@ use std::process::Command;
 
 use imedge_domain::MetricKind;
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_definition_with_an_error_fails_the_build_naming_the_scenario() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("broken-scenarios");
@@ -93,7 +93,7 @@ fn cargo(dir: &Path, target: &Path, args: &[&str]) -> (bool, String) {
 // worktree is removed; the build from another worktree reads the catalogue from that output, not
 // from the removed worktree. Both worktrees exist before the first build, so the files of the
 // second are no newer than that build, as with worktrees made side by side.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_target_directory_shared_by_worktrees_builds_from_each() {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("worktrees");

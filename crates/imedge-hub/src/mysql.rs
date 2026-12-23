@@ -3,8 +3,8 @@
 //! keeps the PHP hub's single instance lock there, registers its edge nodes there over the hub
 //! link, and writes their change streams into the PHP hub's tables as the PHP hub does. It opens
 //! no database whose server may lose a commit, since it acknowledges a position to an edge node
-//! once its batch commits (API-hub-link-drops-deleted-nodes §7). It hands each edge node the
-//! targets and credentials the database assigns it (§8), and, since Icinga Web 2 writes the
+//! once its batch commits (API-hub-link-protocol §8). It hands each edge node the
+//! targets and credentials the database assigns it (§9), and, since Icinga Web 2 writes the
 //! database without telling the hub, compares each linked node's assignment with the database every
 //! `compare_interval` seconds of `[store.mysql]`. It serves the admin socket and the hub link as in
 //! SQLite mode, but no REST interface (API-versioned-rest-management §26), no Icinga ingest, and no

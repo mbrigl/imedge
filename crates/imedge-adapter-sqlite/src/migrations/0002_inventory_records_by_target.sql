@@ -1,5 +1,5 @@
 -- The central inventory of the hub, version 2: the inventory records that the change streams of
--- the nodes write (API-hub-node-protocol §7), by node, target, record type, and key, since the
+-- the nodes write (API-hub-link-protocol §8), by node, target, record type, and key, since the
 -- key of a record identifies it within its target alone. Each record carries the tenant of its
 -- target when the hub first wrote it, or NULL for a target of no tenant or one the hub does not
 -- know. The definitions of RRD files belong to the node: their target is the UUID the domain

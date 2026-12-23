@@ -11,11 +11,11 @@ The threats of the specification name the CA key as an asset. Q-3 accepts a peer
 certificate of a trusted CA that carries the expected node identity.
 [SEC-mtls-node-identity-roles](SEC-mtls-node-identity-roles.md) decides the names in a node
 certificate, the transition mode, ECDSA P-256 for new keys, and enrollment with a one-time token.
-It decides neither the custody of the CA key nor the takeover of the PHP hub's CA. The hub plan
-lists both as decision 3 of its *ADR impact*, needed before the CA ticket and the switch ticket.
-[ARC-roles-by-composition §2](ARC-roles-by-composition.md) puts the CA in the hub role.
-[API-hub-node-protocol §2](API-hub-node-protocol.md) lets the hub link accept only certificates of
-the hub's CA, never the transition mode. It makes the edge node check the hub's UUID.
+It decides neither the custody of the CA key nor the takeover of the PHP hub's CA.
+[ARC-roles-and-protocol-crates §7](ARC-roles-and-protocol-crates.md) puts the CA in the hub role.
+[API-hub-link-protocol §2](API-hub-link-protocol.md) lets the hub link
+accept only certificates of the hub's CA, never the transition mode. It makes the edge node check
+the hub's UUID.
 
 **What custody must achieve.** The CA signs online: enrollment issues a certificate on a request
 with a one-time token, without an operator at hand. So the hub process needs the key at any time.
@@ -34,32 +34,30 @@ once as PKCS#8 PEM with the mode 0600, and never overwrites it. The edge's `trus
 CA certificate to the trusted CAs of its peer links. With the transition mode on, the PHP hub's CA
 stands in a file of its own, named by `transition-ca`.
 
-**The order of the hub plan.** Every edge node runs Rust before the switch. Each holds a
+**The order of the migration.** Every edge node runs Rust before the hub switches. Each holds a
 certificate of the hub's CA before shadow operation, beside its certificate of the PHP hub's CA.
 So the switch issues no certificate, and nothing at the switch needs the PHP CA's key.
 
-The proposed ADR [SEC-hub-credential-key-in-file](SEC-hub-credential-key-in-file.md) keeps the
-key of the credentials in the directory `keys/` of the hub's state directory. This ADR uses the
-same directory and the same file rules.
+[SEC-hub-credential-key-in-file](SEC-hub-credential-key-in-file.md) keeps the key of the
+credentials in the directory `keys/` of the hub's state directory. This ADR uses the same
+directory and the same file rules.
 
 **The hub's own node certificate.** The hub presents a node certificate on the hub link
-([API-hub-node-protocol §2](API-hub-node-protocol.md)) and at enrollment
-([SEC-enrollment-on-hub-link-port §1](SEC-enrollment-on-hub-link-port.md)). An edge node checks
-the hub's UUID in it. The maintainer decided on 2026-12-01: the hub issues it from its own CA when
-it creates the CA, with its node UUID and the role hub plus admin, and renews it like a node
-certificate. Hub is a configuration role of
-[ARC-roles-by-composition](ARC-roles-by-composition.md), not a certificate role:
-[SEC-mtls-node-identity-roles §3](SEC-mtls-node-identity-roles.md) knows the
-certificate roles peer, control, and admin, and no role hub. This ADR reads "the role hub" as the
-roles the hub's duties on its links need: peer, the role of a node on a link, and control, which
-[API-hub-node-protocol §9](API-hub-node-protocol.md) requires for an operation that changes a
-metric store or sends a credential. The maintainer confirms this reading at the review.
+([API-hub-link-protocol §2](API-hub-link-protocol.md)) and at enrollment
+([SEC-tokens-name-node-until-switch §1](SEC-tokens-name-node-until-switch.md)). An edge node
+checks the hub's UUID in it. The hub issues it from its own CA when it creates the CA. Hub is a
+configuration role of [ARC-roles-and-protocol-crates](ARC-roles-and-protocol-crates.md), not a
+certificate role: [SEC-mtls-node-identity-roles §3](SEC-mtls-node-identity-roles.md) knows the
+certificate roles peer, control, and admin, and no role hub. The hub's certificate therefore carries
+the role admin and the roles its duties on its links need. Peer is the role of a node on a link.
+Control is the role that [API-hub-link-protocol §10](API-hub-link-protocol.md) requires
+for an operation that changes a metric store or sends a credential.
 
 **Where a record of the CA can live.** The hub in MySQL mode keeps the PHP hub's schema unchanged
-([DAT-hub-optionally-on-php-mysql §3, §4](DAT-hub-optionally-on-php-mysql.md)), and no table of it
-holds a fingerprint. In SQLite mode, the switch puts a SQLite file in place that the import has just
-written. A record in the database would thus be missing in one mode and lost at the switch in the
-other. The hub plan keeps the hashes of the REST tokens in a token file of the state directory for
+([DAT-mysql-mode-ends-with-rest §3, §4](DAT-mysql-mode-ends-with-rest.md)), and no table of it
+holds a fingerprint. In SQLite mode, the switch puts a SQLite file in place that the import has
+just written. A record in the database would thus be missing in one mode and lost at the switch in
+the other. The hub keeps the hashes of the REST tokens in a token file of the state directory for
 the same reasons, and the switch keeps that file.
 
 ## Decision
@@ -106,7 +104,8 @@ it lies.
 17. The Rust hub must never sign with the RSA key of the PHP hub's CA.
 18. The switch and its rollback must leave the PHP hub's directory `CA` unchanged.
 19. The edge node must trust the PHP hub's RSA CA on peer links of the PHP mesh alone.
-    SEC-mtls-node-identity-roles §6 decides its transition mode.
+    [SEC-mtls-node-identity-roles §6](SEC-mtls-node-identity-roles.md) decides its transition
+    mode.
 20. The runbook of the hub must tell the operator to remove the PHP hub's CA once both hold:
     - the hub is accepted, so no rollback remains;
     - the overview lists no certificate without UUID and roles.
@@ -123,7 +122,7 @@ it lies.
     - The hub must make a new ECDSA P-256 key for it. The key lies in `keys/node.key` and the
       certificate in `keys/node.pem`, with the modes and the owner of clause 3.
     - The hub must renew it as
-      [SEC-enrollment-on-hub-link-port §9](SEC-enrollment-on-hub-link-port.md) renews a node
+      [SEC-tokens-name-node-until-switch §9](SEC-tokens-name-node-until-switch.md) renews a node
       certificate. It makes a new key once two thirds of the validity have passed, and keeps the
       roles. The hub issues the renewal from its own CA, without a hub link.
     - One of the two files can be missing, or the certificate can stem from another CA. The hub
@@ -135,7 +134,7 @@ it lies.
 - revocation, the validity of certificates, and the renewal of the CA itself, which
   SEC-mtls-node-identity-roles leaves open;
 - the channel of enrollment and how a new node receives the hub's CA certificate through it,
-  which [SEC-enrollment-on-hub-link-port](SEC-enrollment-on-hub-link-port.md) decides;
+  which [SEC-tokens-name-node-until-switch](SEC-tokens-name-node-until-switch.md) decides;
 - a hardware security module or a TPM2 for the CA key;
 - the path of the hub's state directory and the name of its service user, which
   [API-mysql-hub-serves-local-socket §1](API-mysql-hub-serves-local-socket.md) decides.
@@ -160,7 +159,7 @@ it lies.
   lie on the host beside the key. It protects nothing that the file mode does not.
 - **systemd credentials or a TPM2 for the CA key** — they defeat an image of the disk. But systemd
   249 of Ubuntu 22.04 has no encrypted credentials, and a restore onto new hardware needs a plain
-  copy. The ADR on the key of the credentials weighs them in full.
+  copy. [SEC-hub-credential-key-in-file](SEC-hub-credential-key-in-file.md) weighs them in full.
 - **An external CA, such as step-ca or Vault** — one more service per installation, against the
   mission's fewer moving parts. Enrollment would depend on it.
 - **A hardware security module through PKCS#11** — its client libraries are C, which Q-2 and
@@ -173,13 +172,14 @@ it lies.
 - **A certificate role hub** — it names the duty in the certificate. But
   [SEC-mtls-node-identity-roles §3](SEC-mtls-node-identity-roles.md) names three roles, and a
   fourth would supersede it. The edge node already knows the hub by its UUID
-  ([API-hub-node-protocol §2](API-hub-node-protocol.md)), and the control role covers the hub's
-  operations.
+  ([API-hub-link-protocol §2](API-hub-link-protocol.md)), and the control
+  role covers the hub's operations.
 - **The hub enrolls itself with a token, or the operator signs its request by hand** — one path
   for every certificate. But the hub holds the CA key, so a token proves nothing the hub does not
   already hold, and a step by hand stalls the first start.
 - **Pin the hub's certificate rather than its CA** — the hub's certificate changes at each
-  reissue. The UUID check of API-hub-node-protocol §2 already pins the hub within its CA.
+  reissue. The UUID check of API-hub-link-protocol §2 already pins the hub within its
+  CA.
 
 ## Sources / Prior art
 
@@ -255,6 +255,8 @@ Tests of the PKI adapter and of the hub as a process cite this ADR with `Verifie
   (clause 22);
 - past two thirds of its validity, the hub renews its node certificate with a new key and the
   same roles. A hub without `keys/node.pem` issues a new one (clause 22).
+
+Tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** that the key is zeroed when dropped, and that the runbook names
 the removal of the PHP hub's CA, are review.

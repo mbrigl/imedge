@@ -7,7 +7,7 @@
 //!
 //! The adapter passes the objects of discovery, the community, the pacing, and the addresses the
 //! application crate hands it, those outside the allowed networks skipped, and translates the
-//! crate's answers and progress back (ARC-protocol-crates-beside-the-core §15).
+//! crate's answers and progress back (ARC-roles-and-protocol-crates §21).
 
 use std::io;
 use std::sync::Arc;

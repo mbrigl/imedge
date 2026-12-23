@@ -7,12 +7,17 @@
 
 ## Context
 
-The maintainer split the migration into two steps. In step 1 only the edge nodes become Rust, and
-they talk to the unchanged PHP hub
+An installation moves from PHP to Rust in two steps
+([Strategy](../SPECIFICATION.md#strategy)). In step 1 only the edge nodes become Rust, and they
+talk to the unchanged PHP hub
 ([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). The central database, the
 hub, and the Icinga Web 2 module do not change while an edge node switches. Nothing then forces
-the nodes of a location to switch together. The earlier plan switched each site at once because
-its hub moved to a new database first; that reason is gone in step 1.
+the nodes of a location to switch together. A switch of a whole site at once is needed only where
+the hub moves to a new database first, and in step 1 it does not.
+
+A switched node meets the rows that the PHP node wrote to the hub. The hub writes a node's rows
+from its change stream alone. A row the Rust node never creates or deletes would stay at the hub
+as the PHP node left it. A row deleted too early would be lost while the device still holds it.
 
 ## Decision
 
@@ -48,15 +53,14 @@ None.
 
 ## Alternatives considered
 
-- **Start the stream above the hub's position and take over no row** — the first form of item
-  2 of the Decision. The hub skipped the Rust node's create of every row it held, so it kept the
-  PHP node's values until they changed, and it kept for good every row the Rust node never
-  yields.
+- **Start the stream above the hub's position and take over no row** — the hub then skips the
+  Rust node's create of every row it holds. It keeps the PHP node's values until they change, and
+  it keeps for good every row the Rust node never yields.
 - **Delete the rows a scenario did not yield after that scenario's first poll** — simpler, but
   a target whose other scenarios have not answered yet, or a context of a scenario that timed out,
   would lose rows the device still holds.
-- **Each site at once** — the earlier plan; needed while the hub switched first, larger steps and
-  larger rollbacks without a reason in step 1.
+- **Each site at once** — needed only while the hub switches first; larger steps and larger
+  rollbacks without a reason in step 1.
 - **All nodes at once** — no fallback once a defect shows up in production.
 
 ## Sources / Prior art
@@ -78,13 +82,17 @@ None.
 
 ## Enforcement
 
-A test of the migration command cites this ADR with `Verifies:`: against a PHP hub in the Dev
-Container, it switches one PHP edge node to Rust while a second PHP edge node keeps running, and
-rolls the first back. Tests cite this ADR for the rows a migration takes over:
+A test of the migration command cites this ADR with `Verifies:`:
+`crates/imedge-contract-tests/switch-edge.py`. Against a PHP hub in the Dev Container, it switches
+one PHP edge node to Rust while a second PHP edge node keeps running, and rolls the first back.
+
+Tests cite this ADR for the rows a migration takes over:
 
 - a switched node brings the hub's rows to the device it polls;
 - a silent target keeps its rows;
 - a context of a scenario that times out deletes nothing.
+
+Tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** the order of the steps of a switch is a matter of the runbook,
 which the human reviews.

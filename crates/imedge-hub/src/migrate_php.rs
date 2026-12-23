@@ -1,7 +1,7 @@
 //! The import of a PHP node of the role all-in-one, which the PHP hub is where it polls as well:
 //! the hub's part into a configuration of `imedge-hub`, and the edge's part, by the edge's program
 //! `imedge import-php --beside-hub`, into a configuration of `imedge`
-//! (ARC-roles-by-composition §3; the README's runbook *Switching the hub*).
+//! (ARC-roles-and-protocol-crates §8; the README's runbook *Switching the hub*).
 //!
 //! The edge keeps the PHP node's UUID and name, since the targets, the stream position, and the
 //! metric stores of the central database name that node; the hub takes a new UUID and the name
@@ -10,8 +10,8 @@
 //! PHP node's database, which `php.toml` names for `imedge-hub switch`; the switch moves it onto
 //! that database and gives it the PHP node's metric store of Icinga performance data, which the
 //! edge's part leaves out. The hub crate does not depend on the edge's
-//! (ARC-roles-by-composition §5), so the edge's program writes the edge's part, behind the port
-//! [`EdgeProgram`] that an adapter implements (ARC-protocol-crates-beside-the-core §9).
+//! (ARC-roles-and-protocol-crates §10), so the edge's program writes the edge's part, behind the
+//! port [`EdgeProgram`] that an adapter implements (ARC-roles-and-protocol-crates §15).
 
 use std::path::PathBuf;
 

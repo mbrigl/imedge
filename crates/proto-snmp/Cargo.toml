@@ -5,7 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 # A protocol crate declares its licence and stays unpublished itself, not through the workspace
-# (OPS-protocol-crates-carry-their-notices §1, OPS-protocol-crates-start-here §3).
+# (OPS-protocol-crates-here-under-mit §6, §3).
 license = "MIT"
 publish = false
 
@@ -16,13 +16,13 @@ publish = false
 testing = []
 
 [dependencies]
-# The RustCrypto backend, without the mib and crypto-fips features (OPS-crates-chosen-per-port
-# §1). A workspace that builds this crate patches it (OPS-consumers-name-async-snmp-patch).
+# The RustCrypto backend, without the mib and crypto-fips features (OPS-one-crate-per-port
+# §1). A workspace that builds this crate patches it (OPS-async-snmp-vendored-and-patched).
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 # No dev-dependency: a workspace that builds this crate from a git dependency runs its tests,
-# the padding test of OPS-consumers-name-async-snmp-patch §2 among them, with `cargo test -p`.
+# the padding test of OPS-async-snmp-vendored-and-patched §10 among them, with `cargo test -p`.
 
 [lints]
 workspace = true

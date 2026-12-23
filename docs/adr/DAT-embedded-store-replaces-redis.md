@@ -7,8 +7,8 @@
 
 ## Context
 
-The PHP node needs Redis because PHP has no threads: shared state, atomic updates, a message bus,
-and change streams. One Rust process needs only persistent state with a change log
+The PHP node needs Redis because PHP has no threads. Redis gives it shared state, atomic updates,
+a message bus, and change streams. One Rust process needs only persistent state with a change log
 ([analysis, section 6](../reference/de/analyse.md)).
 
 ## Decision
@@ -21,8 +21,8 @@ channels.
 3. Components exchange messages through in-process channels.
 4. The node runs no Redis instance.
 
-**Out of scope:** the measurement path, which [DAT-metrics-stay-local](DAT-metrics-stay-local.md)
-decides.
+**Out of scope:** the measurement path, which
+[DAT-metrics-local-sensor-value-travels](DAT-metrics-local-sensor-value-travels.md) decides.
 
 ## Latitude
 
@@ -37,6 +37,7 @@ None.
 ## Sources / Prior art
 
 - [redb](https://docs.rs/redb)
+- [Analysis, section 6](../reference/de/analyse.md)
 
 ## Consequences
 
@@ -46,5 +47,11 @@ None.
 
 ## Enforcement
 
-A test aborts the process during a write and asserts that no acknowledged change is lost. A test
-asserts that the node starts no Redis process.
+Tests cite this ADR with `Verifies:`.
+
+- A test aborts the process during a write and asserts that no acknowledged change is lost:
+  `no_acknowledged_change_is_lost_when_the_process_is_killed` in
+  `crates/imedge-adapter-store/tests/store.rs`.
+- A test asserts that the node starts no Redis process:
+  `the_node_reports_ready_and_stops_cleanly_on_sigterm` in `crates/imedge-node/tests/service.rs`.
+- Further tests cite this ADR with `Verifies:`.

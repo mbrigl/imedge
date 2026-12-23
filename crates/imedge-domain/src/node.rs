@@ -11,11 +11,11 @@ pub struct NodeIdentity {
     pub name: String,
 }
 
-/// The set of adapters a node runs (ARC-roles-by-composition). It reads and writes as its name,
-/// `edge`, `hub`, or `all-in-one`, in the configuration and on the command line alike. The program
-/// `imedge` runs the role edge and the program `imedge-hub` the role hub; an all-in-one host runs
-/// both programs, each as a service of its own, so neither program runs the role all-in-one
-/// (§3, §5), and each refuses it by name.
+/// The set of adapters a node runs (ARC-roles-and-protocol-crates). It reads and writes as its
+/// name, `edge`, `hub`, or `all-in-one`, in the configuration and on the command line alike. The
+/// program `imedge` runs the role edge and the program `imedge-hub` the role hub; an all-in-one
+/// host runs both programs, each as a service of its own, so neither program runs the role
+/// all-in-one (§8, §10), and each refuses it by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum NodeRole {
@@ -37,12 +37,12 @@ impl NodeRole {
         }
     }
 
-    /// Whether the role wires the adapters of an edge node (ARC-roles-by-composition §1, §6).
+    /// Whether the role wires the adapters of an edge node (ARC-roles-and-protocol-crates §6, §12).
     pub fn includes_edge(self) -> bool {
         matches!(self, NodeRole::Edge | NodeRole::AllInOne)
     }
 
-    /// Whether the role wires the adapters of a hub node (ARC-roles-by-composition §2, §6).
+    /// Whether the role wires the adapters of a hub node (ARC-roles-and-protocol-crates §7, §12).
     pub fn includes_hub(self) -> bool {
         matches!(self, NodeRole::Hub | NodeRole::AllInOne)
     }
@@ -95,7 +95,7 @@ impl From<NodeRole> for String {
 mod tests {
     use super::*;
 
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn all_in_one_wires_both_sets_and_the_others_one_each() {
         assert!(NodeRole::Edge.includes_edge() && !NodeRole::Edge.includes_hub());

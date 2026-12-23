@@ -117,7 +117,7 @@ fn run_activated() -> (std::net::SocketAddr, String) {
 // Ticket 12 of backlog-defects-hygiene: systemd binds the trap socket with SO_REUSEADDR, which
 // would let another local socket with the option share a port that needs no privilege and
 // receive the traps.
-// Verifies: OPS-snmp-client-sockets-without-reuseaddr, OPS-trap-socket-passed-by-systemd
+// Verifies: OPS-async-snmp-vendored-and-patched, OPS-trap-socket-passed-by-systemd
 #[test]
 fn no_other_socket_shares_the_port_of_the_passed_trap_socket() {
     let (address, stdout) = run_activated();

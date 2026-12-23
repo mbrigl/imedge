@@ -9,17 +9,17 @@ publish.workspace = true
 
 [dependencies]
 bytes.workspace = true
-# OPS-hub-link-crates-chosen §3: the sealing key of a hello, DHKEM(P-256, HKDF-SHA256).
+# OPS-one-crate-per-port §14: the sealing key of a hello, DHKEM(P-256, HKDF-SHA256).
 hpke = { version = "0.15", default-features = false, features = ["alloc", "nistp", "aes", "getrandom"] }
-# OPS-hub-link-crates-chosen §1: the messages of the hub link.
+# OPS-one-crate-per-port §12: the messages of the hub link.
 prost = "0.14"
-# OPS-hub-link-crates-chosen §4: the 4-byte length of a frame.
+# OPS-one-crate-per-port §15: the 4-byte length of a frame.
 tokio-util.workspace = true
-# The opened secret of an assignment, cleared when dropped (API-hub-link-drops-deleted-nodes §8).
+# The opened secret of an assignment, cleared when dropped (API-hub-link-protocol §9).
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [build-dependencies]
-# OPS-hub-link-crates-chosen §2: the schema compiled in Rust, without protoc.
+# OPS-one-crate-per-port §13: the schema compiled in Rust, without protoc.
 prost = "0.14"
 prost-build = "0.14"
 protox = "0.10"

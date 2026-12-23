@@ -21,20 +21,20 @@ unused-allowed-license = "allow"
 confidence-threshold = 0.9
 
 # BSD-3-Clause, compatible with MIT, for subtle alone, which async-snmp needs
-# (OPS-crates-chosen-per-port §1), and the admin adapter compares the digest of an enrollment
+# (OPS-one-crate-per-port §1), and the admin adapter compares the digest of an enrollment
 # token's secret with (SEC-tokens-name-node-until-switch §4).
 [[licenses.exceptions]]
 name = "subtle"
 allow = ["BSD-3-Clause"]
 
 # Zlib, compatible with MIT, for foldhash alone, the hasher of hashbrown, which sqlx-core needs
-# (OPS-crates-chosen-per-port §3), and prost-build at build time (OPS-hub-link-crates-chosen §7).
+# (OPS-one-crate-per-port §3), and prost-build at build time (OPS-one-crate-per-port §18).
 [[licenses.exceptions]]
 name = "foldhash"
 allow = ["Zlib"]
 
 # BSD-3-Clause, compatible with MIT, for matchit alone, the router of axum, which the REST adapter
-# needs (OPS-crates-chosen-per-port §7).
+# needs (OPS-one-crate-per-port §7).
 [[licenses.exceptions]]
 name = "matchit"
 allow = ["BSD-3-Clause"]
@@ -61,7 +61,7 @@ deny = [
 ]
 
 # vendor/async-snmp, the patched copy of async-snmp that [patch.crates-io] builds, is a path and
-# no source; its manifest's licence is checked as any other (OPS-async-snmp-patched-locally).
+# no source; its manifest's licence is checked as any other (OPS-async-snmp-vendored-and-patched).
 # A path dependency has no source in Cargo.lock, so cargo deny skips the advisories and yanked
 # checks for async-snmp itself; only its dependencies get them.
 [sources]

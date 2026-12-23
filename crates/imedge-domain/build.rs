@@ -1,5 +1,5 @@
 //! Refuses a scenario definition or a device profile with an error before the crate compiles,
-//! naming the scenario or the profile (ARC-protocol-neutral-scenarios §5), and embeds every
+//! naming the scenario or the profile (ARC-scenarios-neutral-in-domain §5), and embeds every
 //! definition of `scenarios/` into the crate as `catalog.rs` and every profile of `profiles/` as
 //! `profiles.rs`. `IMEDGE_SCENARIOS_DIR` and `IMEDGE_PROFILES_DIR` name other directories, for
 //! the tests that a file with an error fails the build and that a new profile file is recognised.

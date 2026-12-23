@@ -144,7 +144,7 @@ impl Daemon {
             }
             // Each connection is checked before PING: another process that listens on the socket
             // first is sent nothing, and the start is refused
-            // (SEC-root-checks-helper-peers).
+            // (SEC-helper-sockets-guarded).
             if let Ok(client) = RrdCached::open(&layout.socket())
                 && client
                     .served_by(&layout.socket(), daemon.child.id())?

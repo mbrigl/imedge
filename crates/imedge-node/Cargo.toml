@@ -14,7 +14,7 @@ name = "imedge"
 path = "src/main.rs"
 
 # The program runs the role edge alone; the hub is a composition crate of its own, imedge-hub
-# (ARC-roles-by-composition §5), and an all-in-one host runs both programs (§3).
+# (ARC-roles-and-protocol-crates §10), and an all-in-one host runs both programs (§8).
 [features]
 default = ["php-hub"]
 # Takes the section [bench] of SNMP targets with a community in plain text, for the benchmark of
@@ -44,7 +44,7 @@ imedge-adapter-compat.workspace = true
 imedge-adapter-php-hub = { workspace = true, optional = true }
 # The translation into the PHP hub's rows (ARC-php-schema-in-shared-crate §8).
 imedge-php-schema = { workspace = true, optional = true }
-# The link to the Rust hub (API-hub-link-drops-deleted-nodes §11), which the edge alone wires.
+# The link to the Rust hub (API-hub-link-protocol §16), which the edge alone wires.
 imedge-adapter-hub-link.workspace = true
 imedge-adapter-pki.workspace = true
 imedge-link.workspace = true
@@ -63,8 +63,7 @@ thiserror.workspace = true
 toml.workspace = true
 # The certificate types the composition root hands from the PKI adapter to the mesh.
 rustls = { workspace = true, optional = true }
-# The runtime of the peer links and of the hub link (OPS-crates-chosen-per-port §8,
-# OPS-hub-link-crates-chosen §5).
+# The runtime of the peer links and of the hub link (OPS-one-crate-per-port §8, §16).
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 uuid.workspace = true
 

@@ -7,8 +7,10 @@
 
 ## Context
 
-NetFlow, IPFIX, and sFlow deliver very many records. Traffic analysis is a non-goal; tools such
-as ntopng cover it. The decision of 18 November 2026 keeps flows aggregated only.
+NetFlow, IPFIX, and sFlow deliver very many records. Traffic analysis is a non-goal of the
+specification, which names no storage of raw flow records; tools such as ntopng cover it. The
+specification reduces flows to measurements on the edge node. Its strategy places aggregated
+flows among the collection techniques after the migration.
 
 ## Decision
 
@@ -43,5 +45,10 @@ None.
 ## Enforcement
 
 A structural test asserts that no crate of the workspace depends on a crate of flow records, a pin
-while no flow receiver exists. The work that builds the flow receiver adds a test that it writes
-measurements and persists no record, and that test cites this ADR.
+while no flow receiver exists. The tests in `crates/imedge-node/tests/architecture.rs` cite this
+ADR with `Verifies:`: `no_crate_of_the_workspace_depends_on_a_crate_of_flow_records`, and
+`a_crate_of_flow_records_reached_through_another_fails` and
+`a_member_named_as_a_crate_of_flow_records_fails`, which show that the check finds such a crate.
+
+The work that builds the flow receiver adds a test that it writes measurements and persists no
+record, and that test cites this ADR.

@@ -1,4 +1,4 @@
-//! The edge's commands of its hubs (API-hub-link-drops-deleted-nodes §12, §13), which the runbook
+//! The edge's commands of its hubs (API-hub-link-protocol §17, §18), which the runbook
 //! of the switch runs on every edge host, since the hub's commands do not reach one:
 //!
 //! - `imedge hub follow <hub-uuid>` names the hub the node follows, the Rust hub of `[hub-link]`
@@ -12,8 +12,8 @@
 //! file's owner, group, and mode. It reads the file before it acts on it, and writes it, through
 //! the walk of `crate::no_follow`, which follows no link on the way or in the file's place; run as
 //! root, it refuses a directory on the way that another user than root and the service user
-//! `imedge` could replace the file in (SEC-root-walks-named-paths). It changes no other line, so
-//! that the operator's comments and layout stay. It checks that the new file loads to the old
+//! `imedge` could replace the file in (SEC-root-commands-walk-and-give). It changes no other line,
+//! so that the operator's comments and layout stay. It checks that the new file loads to the old
 //! configuration with that one setting changed before it writes. Where the node runs, the command
 //! asks it on its local socket for its positions and has it reload the setting after the write
 //! ([`crate::hubs`]); where the node refuses then, the command puts the old file back. Where the
@@ -137,12 +137,12 @@ struct Named<'a> {
 
 impl Named<'_> {
     /// The text of the file, read through the walk before the command acts on it, and the
-    /// configuration it loads to (SEC-root-walks-named-paths §2).
+    /// configuration it loads to (SEC-root-commands-walk-and-give §19).
     fn read(&self) -> Result<(String, Config), String> {
         Config::read_named(self.path, self.walker)
     }
 
-    /// Replaces the file by `content` through the walk (SEC-root-walks-named-paths §5).
+    /// Replaces the file by `content` through the walk (SEC-root-commands-walk-and-give §20).
     fn replace(&self, content: &str) -> Result<(), String> {
         no_follow::replace_named(self.path, content.as_bytes(), self.walker)
     }
@@ -382,7 +382,7 @@ mod tests {
     // Ticket 26 of the hub: the setting goes into the table [node] after its last setting, or in
     // place of the line that holds it, and every other line, comments and blank lines among
     // them, stays as it was.
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[test]
     fn a_setting_changes_one_line_of_the_table_node_alone() {
         let added = with_node_setting(NODE, "followed-hub", "\"a\"").unwrap();
@@ -413,9 +413,9 @@ mod tests {
 
     // Ticket 26 of the hub: the command writes the configuration atomically in place of the old
     // file, with its owner, group, and mode, and leaves no staged file. The maintainer's decision
-    // D38 of 2026-12-13 (SEC-root-walks-named-paths §5): it writes through the walk, and refuses
-    // a link in the file's place, which it followed before, leaving the file as it was.
-    // Verifies: API-hub-link-drops-deleted-nodes, SEC-root-walks-named-paths
+    // D38 of 2026-12-13 (SEC-root-commands-walk-and-give §20): it writes through the walk, and
+    // refuses a link in the file's place, which it followed before, leaving the file as it was.
+    // Verifies: API-hub-link-protocol, SEC-root-commands-walk-and-give
     #[test]
     fn the_file_is_replaced_with_its_owner_group_and_mode() {
         use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};

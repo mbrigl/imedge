@@ -19,7 +19,7 @@
 #      /usr/lib/tmpfiles.d/imedge-edge.conf, is a directory of imedge, mode 0750
 #      (API-mysql-hub-serves-local-socket §5, §6); /var/lib/imedge/pki is a directory of imedge,
 #      mode 0750, into which the node renews its certificate of the hub link
-#      (API-node-renews-over-hub-link);
+#      (API-hub-link-protocol);
 #   5. net.ipv4.ping_group_range admits the gid of the group imedge: the range of
 #      /etc/sysctl.d/60-imedge-ping.conf where install.sh wrote it, the kernel's otherwise; the
 #      container starts with the empty range '1 0' of Debian and Ubuntu, so that install.sh

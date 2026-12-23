@@ -305,7 +305,7 @@ mod with_the_feature {
     // Criterion of the registration: on a database at version 15 without nodes, an edge node that
     // links over the hub link is recorded with its UUID and name at the position 0-0; when it
     // links again, by another name, its row stays as it was.
-    // Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-drops-deleted-nodes
+    // Verifies: DAT-mysql-mode-ends-with-rest, API-hub-link-protocol
     #[tokio::test(flavor = "multi_thread")]
     async fn an_edge_node_registers_in_the_php_hubs_table_of_nodes() {
         let Some(db) = MariaDb::start("hub-register") else {

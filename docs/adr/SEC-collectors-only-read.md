@@ -4,23 +4,15 @@
 - **Date:** 2026-11-28
 - **Deciders:** Project maintainer
 - **Applies to:** every collector that talks to a monitored device
-- **Supersedes:** [SEC-device-access-read-only](SEC-device-access-read-only.md)
 
 ## Context
 
 The specification forbids write operations to monitored devices. Operational technology reacts
 badly to unexpected load and writes.
 
-[SEC-device-access-read-only](SEC-device-access-read-only.md) decides this in three clauses. Its
-*Enforcement* names a test that an unreleased operational technology target is not queried. No
-such test exists, and none can exist yet: the node has no collector of operational technology, no
-target carries a mark of operational technology, and no operator releases one. Nothing enforces
-the rate cap of its clause 2 either. The whole-branch review of the documents of 2026-11-27 found
-that the *Enforcement* claims what nothing checks
-(`check-traceability` passes only because other tests cite the ADR for clause 1).
-
-This ADR keeps the decision word for word. It restates the *Enforcement* so that it names what
-holds clause 1 today and says that clauses 2 and 3 are not yet enforced.
+The node has no collector of operational technology. No target carries a mark of operational
+technology, and no operator releases one. Clauses 2 and 3 bind the first such collector. No test
+can check them before it exists.
 
 ## Decision
 
@@ -39,8 +31,10 @@ None.
 ## Alternatives considered
 
 - **Write support behind a flag** — one flag away from a forbidden action.
-- **Keep the *Enforcement* of SEC-device-access-read-only** — it names a test that does not
-  exist, so a reader takes clauses 2 and 3 as checked.
+- **An *Enforcement* that names a test that an unreleased target of operational technology is not
+  queried** — no such test exists, and none can before a collector of operational technology. A
+  reader would take clauses 2 and 3 as checked, and the traceability check would pass only on the
+  tests of clause 1.
 - **Drop clauses 2 and 3 until an OT collector exists** — the duties hold for the first such
   collector, and a reader of the record has to find them before writing it.
 
@@ -60,12 +54,20 @@ None.
 
 - A test per collector asserts that it sends no write operation. These tests cite this ADR with
   `Verifies:`:
-  - `tests/read_only.rs` and `tests/discovery.rs` of the SNMP adapter;
-  - the PHP parity test of the TCP adapter;
-  - the unit tests of the ICMP adapter.
+  - `the_port_sends_no_set_on_any_call` and `the_sweep_of_discovery_sends_no_set` of
+    `crates/imedge-adapter-snmp/tests/read_only.rs`;
+  - `a_device_that_answers_a_sweep_is_handed_on_with_its_bindings` and
+    `a_sweep_hands_on_only_the_response_to_its_own_request` of
+    `crates/imedge-adapter-snmp/tests/discovery.rs`;
+  - `the_collector_connects_and_closes_without_sending_a_byte` of
+    `crates/imedge-adapter-tcp/tests/php_parity.rs`, the PHP parity test of the TCP adapter;
+  - `the_pinger_sends_only_echo_requests` of `crates/proto-icmp/src/packet.rs`;
+  - `a_device_is_asked_only_at_a_known_target_with_its_own_credential` and
+    `a_target_is_walked_and_run_by_its_uuid_and_a_run_is_bounded` of
+    `crates/imedge-app/src/snmp_management.rs`.
 - Clippy refuses each call of async-snmp that writes to a device or sends a notification
-  (`disallowed-methods` of `clippy.toml`). The build script names such a call with the key
-  `build/device:write`, and its self-test holds that.
+  (`disallowed-methods` of `clippy.toml`). `scripts/check-build.sh` names such a call with the
+  key `build/device:write`, and its self-test `scripts/test-check-build.sh` holds that.
 
 **Not yet enforced:** clauses 2 and 3. The node has no collector of operational technology yet.
 The first one must ship the tests of both clauses.

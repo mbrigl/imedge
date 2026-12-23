@@ -12,7 +12,7 @@
 //! stream position `0-0`. It writes the change streams of the nodes as the PHP hub does
 //! (`streams`), through the translation of `imedge-php-schema`, and refuses to open a server
 //! that does not keep a commit durable, since the hub acknowledges a position to an edge node
-//! once its batch commits (API-hub-link-drops-deleted-nodes §7).
+//! once its batch commits (API-hub-link-protocol §8).
 //!
 //! It translates the records of both hubs into the rows of the central schema for the comparison
 //! of the shadow operation (`SchemaRows`, the port `CentralSchema`).
@@ -187,7 +187,7 @@ pub enum OpenError {
     },
     #[error(
         "the central database {at} does not keep a commit durable, and the hub acknowledges a \
-         position to an edge node once it commits (API-hub-link-drops-deleted-nodes §7): {settings}; set \
+         position to an edge node once it commits (API-hub-link-protocol §8): {settings}; set \
          them with SET GLOBAL, or in the server's configuration, before this hub starts"
     )]
     Durability { at: String, settings: String },
@@ -679,7 +679,7 @@ mod tests {
     // Criterion 8 of ticket 17 of the hub: each setting that keeps a commit from being durable is
     // named with its value and the value it needs, whatever form the server gives the binary log
     // (MariaDB `1`, MySQL `ON`), and a setting the server did not show is named too.
-    // Verifies: API-hub-link-drops-deleted-nodes, DAT-mysql-mode-ends-with-rest
+    // Verifies: API-hub-link-protocol, DAT-mysql-mode-ends-with-rest
     #[test]
     fn each_setting_that_may_lose_a_commit_is_named_with_its_value_and_the_value_it_needs() {
         for off in ["0", "OFF", "off"] {

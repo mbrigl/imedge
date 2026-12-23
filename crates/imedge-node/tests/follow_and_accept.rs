@@ -1,4 +1,4 @@
-//! The edge's commands of its hubs at the program (API-hub-link-drops-deleted-nodes §7, §12, §13):
+//! The edge's commands of its hubs at the program (API-hub-link-protocol §8, §17, §18):
 //! `imedge hub follow` changes the hub a running or stopped node follows without losing an entry
 //! of its change stream, and refuses the PHP hub where an entry above the position it stored is
 //! gone; `imedge hub accept` records the acceptance of the Rust hub, after which the node leaves
@@ -537,7 +537,7 @@ fn inserted(before: &str, after: &str, line: &str) -> String {
 // unapplied and its flush refused. Each hub reads every entry the stream held before, and `hub
 // accept` changes nothing while the node follows the PHP hub. The command changes one line of
 // the file alone and keeps its mode.
-// Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
+// Verifies: API-hub-link-protocol, API-hub-calls-edge-nodes
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_running_node_follows_either_hub_and_keeps_every_entry() {
     let (mesh_ca, hub_ca) = (TestCa::new("mesh CA"), TestCa::new("hub CA"));
@@ -635,7 +635,7 @@ async fn the_running_node_follows_either_hub_and_keeps_every_entry() {
 // the Rust hub, behind it, still reads every entry from its own position. A later change of the
 // PHP hub's assignment the node compares again with the Rust hub's. The node refuses the Rust
 // hub's calls that change a metric store or send a credential to a device.
-// Verifies: API-hub-link-drops-deleted-nodes, API-hub-calls-edge-nodes
+// Verifies: API-hub-link-protocol, API-hub-calls-edge-nodes
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_node_in_shadow_operation_compares_the_rust_hubs_assignment_and_refuses_its_changes() {
     let (mesh_ca, hub_ca) = (TestCa::new("mesh CA"), TestCa::new("hub CA"));
@@ -787,7 +787,7 @@ fn refused_php() -> String {
 // when the command reads its state store, or runs, when it asks the node; the file stays as it
 // was, and the running node keeps following the Rust hub. A file that names the PHP hub by hand
 // starts the node anyway, with an error in its log and the gap in its settings.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_php_hub_is_refused_where_an_entry_above_its_position_is_gone() {
     let (mesh_ca, hub_ca) = (TestCa::new("mesh CA"), TestCa::new("hub CA"));
@@ -873,7 +873,7 @@ fn followed_by_hand(text: &str) -> String {
 // peer link to the PHP hub and opens none again, drops the PHP hub's floor, and keeps its link to
 // the Rust hub. After a restart the node leaves out the PHP-hub adapter and says so, and the PHP
 // hub is followed no more.
-// Verifies: API-hub-link-drops-deleted-nodes
+// Verifies: API-hub-link-protocol
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_accepted_rust_hub_leaves_out_the_php_hub() {
     let (mesh_ca, hub_ca) = (TestCa::new("mesh CA"), TestCa::new("hub CA"));
@@ -956,15 +956,16 @@ async fn the_accepted_rust_hub_leaves_out_the_php_hub() {
     std::fs::remove_dir_all(&edge.dir).unwrap();
 }
 
-// SEC-root-walks-named-paths §2, §5, and the backlog entry root-writes-by-path-outside-the-walk:
-// `hub follow` and `hub accept` read and replace the configuration through the walk. A link at
-// the path of `--config`, which the command followed before, is refused, naming it, when the
-// command reads the file (D48): before it connects to the socket the file names. Run as root, the
-// command refuses a directory on the way that every user may write to without the sticky bit, or
-// that a user owns other than root and the service user; the file stays as it was. Uids other
-// than the test's own stand for root and the service user, so that the test's user is that third
-// user. The command still writes the file where the walk passes it.
-// Verifies: SEC-root-walks-named-paths
+// SEC-root-commands-walk-and-give §4, §19, §20, and the backlog entry
+// root-writes-by-path-outside-the-walk: `hub follow` and `hub accept` read and replace the
+// configuration through the walk. A link at the path of `--config`, which the command followed
+// before, is refused, naming it, when the command reads the file (D48): before it connects to the
+// socket the file names. Run as root, the command refuses a directory on the way that every user
+// may write to without the sticky bit, or that a user owns other than root and the service user;
+// the file stays as it was. Uids other than the test's own stand for root and the service user, so
+// that the test's user is that third user. The command still writes the file where the walk passes
+// it.
+// Verifies: SEC-root-commands-walk-and-give
 #[test]
 fn hub_follow_and_accept_write_through_the_walk_and_refuse_a_link_or_a_directory_others_own() {
     use imedge_node::hub_command;

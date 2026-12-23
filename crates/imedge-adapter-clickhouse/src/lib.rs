@@ -1,11 +1,11 @@
 //! The export of the hub's measurements to ClickHouse
 //! (DAT-icinga-measurements-optionally-to-clickhouse), which the hub alone wires
-//! (ARC-roles-by-composition §2): [`ClickHouse`] is the port
+//! (ARC-roles-and-protocol-crates §7): [`ClickHouse`] is the port
 //! [`MeasurementExport`](imedge_app::export::MeasurementExport) of the application crate.
 //!
 //! It sends each batch as one request `INSERT INTO <database>.<table> FORMAT JSONEachRow` to the
 //! HTTP interface of ClickHouse (§4), with the batch's `insert_deduplication_token` (§7), through
-//! `reqwest` on rustls with `ring` (OPS-crates-chosen-per-port §6). It speaks HTTPS, and plain
+//! `reqwest` on rustls with `ring` (OPS-one-crate-per-port §6). It speaks HTTPS, and plain
 //! HTTP only to an address of the loopback (§5); it trusts the CA the configuration names, or the
 //! system's trust store where it names none. The user and the password travel in the headers
 //! `X-ClickHouse-User` and `X-ClickHouse-Key` alone, never in the URL (§6), and no message of the

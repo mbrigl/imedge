@@ -1,4 +1,4 @@
-//! The hub's listener of the hub link (API-hub-link-drops-deleted-nodes): the TLS 1.3 of the PKI
+//! The hub's listener of the hub link (API-hub-link-protocol): the TLS 1.3 of the PKI
 //! adapter, which presents the hub's own node certificate and accepts only certificates of the
 //! hub's CA (SEC-hub-ca-one-online-key §22), under the strict identity policy alone, joined to the
 //! node-link adapter, which accepts the links of edge nodes, registers them in the central

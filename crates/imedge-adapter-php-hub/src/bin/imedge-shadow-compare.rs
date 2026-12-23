@@ -292,7 +292,7 @@ fn fetch(options: &Options, row: &Row, start: u64) -> Result<Option<compare::Ser
     }
     let path = dir.join(&filename);
     // rrdtool reads the file on disk and reaches no rrdcached, whatever the environment names
-    // (SEC-rrdtool-reaches-rrdcached-without-root §1).
+    // (SEC-helper-sockets-guarded §7).
     let output = Command::new(&options.rrdtool)
         .env_remove("RRDCACHED_ADDRESS")
         .arg("fetch")

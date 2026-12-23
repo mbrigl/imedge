@@ -147,7 +147,7 @@ allowed-networks = ["10.0.0.0/8", "2001:db8::/32"]   # see below
 
 [Chapter 7](07-reference.md#nodetoml) lists every key with its default. The node refuses an
 unknown key, a role other than `edge`, and the settings of the PHP inventory feature, which
-belong to a hub ([ARC-roles-by-composition](../adr/ARC-roles-by-composition.md)).
+belong to a hub ([ARC-roles-and-protocol-crates](../adr/ARC-roles-and-protocol-crates.md)).
 
 **Allowed networks.** A call the PHP hub relays for another node is checked against the hub's
 certificate, not the caller's. Whoever reaches the hub can thus have the node send a credential to

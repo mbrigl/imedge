@@ -30,7 +30,7 @@ none. Few entries that hold beat many that are skimmed; which go is
   feature `v5` of `uuid` brings `sha1_smol`, whose licence `deny.toml` does not allow. The
   structural test `crates/imedge-node/tests/architecture.rs` reads the crates named before the
   colon of this entry, so a crate joins by its name there
-  ([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md), *Latitude*).
+  ([ARC-roles-and-protocol-crates](adr/ARC-roles-and-protocol-crates.md), *Latitude*).
 - **What rests on upstream code names its source** — an item that rests on reading a repository
   of im-edge names it once per repository, with the analysed commit of `docs/reference/README.md`:
   `Mirrors im-edge/<repo>@<commit>: <what>` for a format, protocol, or schema rebuilt in own words,

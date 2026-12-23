@@ -21,13 +21,13 @@ imedge-adapter-sqlite.workspace = true
 imedge-adapter-admin.workspace = true
 # The REST interface (API-versioned-rest-management), which the hub alone wires.
 imedge-adapter-rest.workspace = true
-# The hub's side of the hub link (API-hub-link-drops-deleted-nodes §11), which the hub alone
+# The hub's side of the hub link (API-hub-link-protocol §16), which the hub alone
 # wires, on the TLS of the PKI adapter.
 imedge-adapter-node-link.workspace = true
 imedge-adapter-pki.workspace = true
 imedge-link.workspace = true
-# The Icinga ingest (ARC-roles-by-composition §2), which the hub alone wires, and the shared RRD
-# adapter of the hub's own metric store it writes into.
+# The Icinga ingest (ARC-roles-and-protocol-crates §7), which the hub alone wires, and the shared
+# RRD adapter of the hub's own metric store it writes into.
 imedge-adapter-icinga.workspace = true
 imedge-adapter-rrd.workspace = true
 # The export of the hub's measurements to ClickHouse
@@ -52,7 +52,7 @@ nix = { version = "0.31", default-features = false, features = ["user"] }
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-# The runtime of the hub link (OPS-hub-link-crates-chosen §5).
+# The runtime of the hub link (OPS-one-crate-per-port §16).
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 uuid.workspace = true
 
@@ -72,7 +72,7 @@ mysql = [
 
 [dev-dependencies]
 # The edge node's side of the hub link, which the tests link to the hub as a node does; a
-# dev-dependency, which the program of the hub does not carry (ARC-roles-by-composition §5).
+# dev-dependency, which the program of the hub does not carry (ARC-roles-and-protocol-crates §10).
 imedge-adapter-hub-link.workspace = true
 # The edge node's state store, whose change stream the tests replay a recorded walk into and the
 # hub reads; a dev-dependency, as the edge's adapter above.

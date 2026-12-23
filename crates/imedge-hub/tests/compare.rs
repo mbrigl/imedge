@@ -157,7 +157,7 @@ fn found(report: &Value, section: &str) -> Vec<(String, String, String)> {
 // differences, each by its target, table, and column, and the command fails. The Rust hub records
 // itself on the copy, which the PHP hub's database lacks, and the comparison finds no difference
 // in it: it decides the exception of G-4 for the Rust hub's record of its own node.
-// Verifies: DAT-mysql-mode-ends-with-rest, ARC-roles-by-composition, G-4
+// Verifies: DAT-mysql-mode-ends-with-rest, ARC-roles-and-protocol-crates, G-4
 #[test]
 fn two_hubs_in_mysql_mode_fed_the_same_stream_differ_in_nothing_but_a_planted_change() {
     let Some(db) = MariaDb::start("compare-mysql") else {

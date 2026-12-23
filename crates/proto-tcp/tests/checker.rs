@@ -32,7 +32,7 @@ fn once(connect_timeout: Duration) -> Attempts {
     }
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn each_address_answers_what_its_attempts_observed() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -49,7 +49,7 @@ fn each_address_answers_what_its_attempts_observed() {
     assert_eq!(answers[1..], [Some(Reach::Unreachable); 2]);
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_stopped_checker_checks_no_address() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

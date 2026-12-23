@@ -137,7 +137,7 @@ fn a_file_stays_while_the_sink_fails_and_is_read_again() {
 }
 
 // A link of a spool file's name is set aside, never read: the hub reads no file a link leads to.
-// Verifies: ARC-roles-by-composition
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_link_in_the_spool_is_set_aside_unread() {
     let (dir, sink, spool, _) = receiver("link");
@@ -152,7 +152,7 @@ fn a_link_in_the_spool_is_set_aside_unread() {
 
 // The bounds of the spool: a scan takes the first FILES_PER_SCAN files, and once the directory of
 // the files set aside holds ASIDE_AT_MOST, a file that cannot be parsed is deleted.
-// Verifies: ARC-roles-by-composition
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_scan_and_the_files_set_aside_are_bounded() {
     let (dir, _, spool, logged) = receiver("bounds");
@@ -186,7 +186,7 @@ fn a_scan_and_the_files_set_aside_are_bounded() {
 
 // A link in place of the directory of the files set aside leads no file elsewhere: the file that
 // cannot be parsed is deleted, and the link's target gets nothing.
-// Verifies: ARC-roles-by-composition
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_link_in_place_of_the_directory_set_aside_takes_no_file() {
     let (dir, _, spool, logged) = receiver("aside-link");
@@ -209,7 +209,7 @@ fn a_link_in_place_of_the_directory_set_aside_takes_no_file() {
 // opened for another reason than being a link or no directory, here its permissions, deletes no
 // file: the file stays, and the error names the real cause. The test runs as a user without the
 // right to bypass permissions, as the hub does.
-// Verifies: ARC-roles-by-composition
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn a_directory_set_aside_that_cannot_be_opened_deletes_no_file() {
     use std::os::unix::fs::PermissionsExt;
@@ -256,7 +256,7 @@ impl PerformanceSink for Batches {
 
 // The review of ticket 10 of the hub: a file of many failed lines writes a bounded number of
 // lines to the log, and the values of long lines go to the sink in batches of bounded memory.
-// Verifies: ARC-roles-by-composition
+// Verifies: ARC-roles-and-protocol-crates
 #[test]
 fn the_log_of_failed_lines_and_the_batches_to_the_sink_are_bounded() {
     let (dir, _, spool, logged) = receiver("log-bound");

@@ -74,8 +74,8 @@ pub trait HubCertificates: Send + Sync {
     fn ca_digest(&self) -> [u8; 32];
 
     /// Where the certificate `certificate_der`, in DER, stands among those the CA recorded for
-    /// `node`: the latest, the one the latest replaced, or another (API-node-renews-over-hub-link
-    /// §3).
+    /// `node`: the latest, the one the latest replaced, or another (API-hub-link-protocol
+    /// §14).
     ///
     /// # Errors
     /// When the record cannot be read.

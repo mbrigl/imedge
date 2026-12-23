@@ -1,6 +1,6 @@
 //! The control of the services of the hub's host (`ServiceControl`), and the run of the edge's
 //! program (`EdgeProgram`): the processes the switch of the hub and the migration of a PHP node
-//! start, which no composition crate starts itself (ARC-protocol-crates-beside-the-core §9).
+//! start, which no composition crate starts itself (ARC-roles-and-protocol-crates §15).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

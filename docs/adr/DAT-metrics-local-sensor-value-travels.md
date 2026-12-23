@@ -4,38 +4,33 @@
 - **Date:** 2026-11-30
 - **Deciders:** Project maintainer
 - **Applies to:** the measurement path from collectors to the metric store, and what a node sends over a peer link or the hub link
-- **Supersedes:** [DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md)
 
 ## Context
 
-[DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md) stores
-measurements on the node that collects them. Its clause 4 keeps measurements off the hub. Its
-clause 7 allows one exception: while a node serves the PHP hub, the column `sensor_value` of the
-PHP hub's table `inventory_physical_entity_sensor` may carry the measured value of a sensor. IMEdge
-stores very many measurements in a short time (Q-1), and storing them on the polling node spreads
-the write load.
+IMEdge exists to store very many measurements in a short time (Q-1). Storing them on the node
+that polls spreads the write load. The PHP node does so too, but its path passes JSON, Lua in
+Redis, a stream, and a second process before rrdcached ([analysis](../reference/de/analyse.md)).
 
 The scenario `entity-sensors` both measures and records the value of a sensor
 (`entPhySensorValue`). The domain's inventory record `entity_sensor` carries it as its field
-`value`; `crates/imedge-adapter-php-hub/src/translation.toml` maps that field onto the column
-`sensor_value`.
+`value`. `crates/imedge-php-schema/src/translation.toml` maps that field onto the column
+`sensor_value` of the PHP hub's table `inventory_physical_entity_sensor`.
 
-Step 2 brings the Rust hub and its hub link
-([API-hub-node-protocol](API-hub-node-protocol.md)). API-hub-node-protocol §7 makes a change
-stream entry carry the fields of an inventory record in the words of the domain. The hub plan's
-ticket of the change streams sends those fields over the hub link. So the sensor's `value` reaches
-the Rust hub, and the earlier clause 7 names only the PHP hub's column. Without a decision, the
-Rust hub would either break clause 4 or receive a sensor record without the value the PHP hub
-shows.
+A node can reach a hub on two kinds of link:
 
-The earlier clause 5 lets queries of measurements reach the storing node through the mesh. The
-Rust hub reaches an edge node over the hub link, not through the mesh
-([API-hub-node-protocol §1](API-hub-node-protocol.md) and
-[API-hub-node-protocol §9](API-hub-node-protocol.md)). Its REST reads of measurements thus need
-clause 5 widened to the hub link.
+- **The peer link to the PHP hub.** In mixed operation, the PHP hub reads the record from the
+  change stream into its table. It shows the column `sensor_value` in its view of the sensors,
+  which [API-mixed-operation-compatible](API-mixed-operation-compatible.md) keeps working.
+- **The hub link to the Rust hub.** A change stream entry carries the fields of an inventory
+  record in the words of the domain
+  ([API-hub-link-protocol §8](API-hub-link-protocol.md)). So the sensor's
+  field `value` reaches the Rust hub. G-4 compares the Rust hub's inventory with the PHP hub's,
+  and the PHP hub shows the value.
 
-The maintainer decided on 2026-11-30: the current value of a sensor may travel as an attribute of
-the inventory record over the hub link to the Rust hub too, and no other measurement may.
+The Rust hub reaches an edge node over the hub link, not through the mesh
+([API-hub-link-protocol §1](API-hub-link-protocol.md) and
+[API-hub-link-protocol §10](API-hub-link-protocol.md)). Its REST reads of
+measurements thus ask the storing node over the hub link.
 
 ## Decision
 
@@ -70,24 +65,36 @@ None.
 
 ## Alternatives considered
 
-- **Keep DAT-metrics-stay-local-sensor-excepted unchanged** — the hub link then carries a
-  measured value that clause 7 does not allow. Or the Rust hub drops the field, and its sensor
-  view differs from the PHP hub's, against G-4.
+- **No measurement ever travels to a hub, and queries reach the storing node through the mesh
+  alone** — the first rule. It did not stand, because the PHP hub's sensor row carries a measured
+  value over the peer link, and because the Rust hub reaches an edge node over the hub link and
+  not through the mesh.
+- **An exception for the PHP hub's column `sensor_value` alone** — the second rule. It did not
+  stand once the Rust hub came: the hub link then carries the field `value`, which that exception
+  did not allow. Or the Rust hub drops the field, and its sensor view differs from the PHP hub's,
+  against G-4.
+- **Leave `sensor_value` empty in the PHP hub's sensor row** — breaks the PHP hub's view of its
+  sensors in mixed operation, which
+  [API-mixed-operation-compatible](API-mixed-operation-compatible.md) rules out.
 - **Leave the field `value` out of the record over the hub link** — the Rust hub holds sensors
   without a value. The import from the PHP hub's database brings the values, and the next change
   stream entry would not keep them, so G-4 compares unequal.
 - **Exempt any field that a scenario both records and measures** — wider than the one case. It
-  lets a new such field reach a hub without a decision, which the earlier ADR already refused.
+  lets a new such field reach a hub without a decision.
 - **Send the sensor's value as a measurement into a metric store of the hub** — a time series on
   the hub, against clause 4, for a value the record already holds.
+- **Central metric store on the hub** — concentrates write load and sends every measurement over
+  the network.
+- **Buffer measurements in redb** — adds disk writes to the hot path.
 
 ## Sources / Prior art
 
 - [Target architecture, section 8](../reference/de/zielarchitektur.md)
+- [Analysis](../reference/de/analyse.md), on the measurement path of the PHP node
 - The table `inventory_physical_entity_sensor` of the PHP hub, as
-  `crates/imedge-adapter-php-hub/src/translation.toml` maps the record `entity_sensor` onto it.
-- [API-hub-node-protocol §7](API-hub-node-protocol.md), on the fields of a change stream entry.
-- The hub plan, `docs/plan/hub/spec.md`, *ADR impact*, decision 7.
+  `crates/imedge-php-schema/src/translation.toml` maps the record `entity_sensor` onto it.
+- [API-hub-link-protocol §8](API-hub-link-protocol.md), on the fields of a
+  change stream entry.
 
 ## Consequences
 
@@ -102,14 +109,16 @@ None.
 
 The benchmark of Q-1 measures stored measurements per second per node.
 
-The test `no_measurement_reaches_a_peer_link` in `crates/imedge-node/tests/metrics_stay_local.rs`
-cites this ADR with `Verifies:`. It fails when a measured value reaches a peer link unasked, outside
-the column of clause 7. It also fails when a further measured value of a scenario reaches an
-inventory record without a decision. `a_measurement_sent_over_the_link_is_found` shows that the
-check finds a measured value on the link.
+Tests in `crates/imedge-node/tests/metrics_stay_local.rs` cite this ADR with `Verifies:`:
 
-The hub plan's ticket of the change streams adds a test of the same kind for the hub link, citing
-this ADR with `Verifies:`. It fails when a message the node starts carries a measured value
-over the hub link outside the field `value` of the record `entity_sensor`.
-The answers to a query of clause 5 are excepted. It also shows that its check finds a measured value
-on the hub link.
+- `no_measurement_reaches_a_peer_link` fails when a measured value reaches a peer link unasked,
+  outside the column of clause 7. It also fails when a further measured value of a scenario
+  reaches an inventory record without a decision. `a_measurement_sent_over_the_link_is_found`
+  shows that the check finds a measured value on the link.
+- `no_measurement_but_the_sensor_value_reaches_the_hub_link` fails when a message the node starts
+  carries a measured value over the hub link outside the field `value` of the record
+  `entity_sensor`. The answers to a query of clause 5 are excepted.
+  `a_measurement_planted_in_another_record_on_the_hub_link_is_found` shows that its check finds a
+  measured value on the hub link.
+
+Further tests cite this ADR with `Verifies:`.

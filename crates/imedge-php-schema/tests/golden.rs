@@ -2,7 +2,7 @@
 //! through the scenarios' mapping and then through the translation, yields the
 //! change stream entries the PHP node wrote from the same walk, in table, action, key, key
 //! properties, checksum, and value (ARC-php-schema-in-shared-crate,
-//! ARC-protocol-neutral-scenarios).
+//! ARC-scenarios-neutral-in-domain).
 //!
 //! An entry that deviates from the PHP node's on purpose holds the translation's form and a member
 //! `deviation`, which says why and holds the PHP node's `checksum` and `value`; `bench/golden.py`
@@ -89,7 +89,7 @@ fn sort_key(entry: &Value) -> (String, String) {
     (entry["table"].to_string(), entry["key"].to_string())
 }
 
-// Verifies: ARC-php-schema-in-shared-crate, ARC-protocol-neutral-scenarios
+// Verifies: ARC-php-schema-in-shared-crate, ARC-scenarios-neutral-in-domain
 #[test]
 fn every_recorded_walk_yields_the_entries_of_the_php_node() {
     let mut files = 0;
@@ -216,7 +216,7 @@ fn compare(
     failures
 }
 
-// Verifies: ARC-php-schema-in-shared-crate, ARC-protocol-neutral-scenarios
+// Verifies: ARC-php-schema-in-shared-crate, ARC-scenarios-neutral-in-domain
 #[test]
 fn the_scenarios_the_php_node_runs_on_request_are_withheld_and_match_its_rows() {
     let hub = Translation::php_hub();

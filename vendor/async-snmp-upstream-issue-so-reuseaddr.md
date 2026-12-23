@@ -27,7 +27,7 @@ port and steal traffic". Releases 0.19.1 and later still bind client sockets wit
 `UdpEndpointBuilder::from_socket` for a socket the caller bound.
 
 The decision is
-[OPS-snmp-client-sockets-without-reuseaddr](../docs/adr/OPS-snmp-client-sockets-without-reuseaddr.md);
+[OPS-async-snmp-vendored-and-patched](../docs/adr/OPS-async-snmp-vendored-and-patched.md);
 `no_other_socket_takes_a_port_of_the_adapter_and_a_get_through_it_is_answered` in
 `crates/imedge-adapter-snmp/tests/sockets.rs` holds it. The patch goes once a release binds client
 sockets without the option, or once the adapter hands its own sockets to a release that takes

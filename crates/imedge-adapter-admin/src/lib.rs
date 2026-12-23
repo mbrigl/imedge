@@ -9,7 +9,7 @@
 //! (API-versioned-rest-management §22).
 //!
 //! Its further requests show and clear the error that stopped a node's change stream
-//! (API-hub-link-drops-deleted-nodes §7): the hub's link to the node looks every 12 seconds whether
+//! (API-hub-link-protocol §8): the hub's link to the node looks every 12 seconds whether
 //! the error is gone, and reads the stream on.
 //!
 //! The protocol is a line of request and a line of answer:
@@ -29,8 +29,8 @@
 //!   manages a tenant (API-versioned-rest-management §5) and answers `ok <UUID>` or `ok`; it
 //!   deletes no tenant that holds an object or a token;
 //! - `token-issue <tenant UUID or default> <read or admin> [<lifetime in seconds>]` — the hub
-//!   issues an API token (SEC-rest-tokens-per-tenant), which expires after the lifetime where one
-//!   is given, and answers `ok <id> <token>`, followed by ` <expiry>` for a token that expires,
+//!   issues an API token (SEC-rest-tls-and-tenant-tokens), which expires after the lifetime where
+//!   one is given, and answers `ok <id> <token>`, followed by ` <expiry>` for a token that expires,
 //!   in seconds since the Unix epoch: the one time the token is shown;
 //! - `tokens` — `ok list <count>`, followed by a line `<id> <tenant> <role>` per token, and
 //!   ` expires <time>` or ` expired <time>` in UTC for a token that expires;

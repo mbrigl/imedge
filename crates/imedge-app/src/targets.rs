@@ -564,7 +564,7 @@ mod tests {
 
     // Ticket 12: a target that does not answer when it is planned is planned once it answers;
     // until then the health scenario alone polls it.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_target_that_did_not_answer_is_planned_once_it_answers() {
         let port = Arc::new(Swapped::default());
@@ -587,7 +587,7 @@ mod tests {
 
     // Ticket 12, the maintainer's decision of 2026-11-22: the chosen variant is pinned in the
     // state store, and a later plan after a restart keeps it whatever the probe answers.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn a_chosen_variant_stays_after_a_restart_whatever_the_probe_answers() {
         let port = Arc::new(Swapped(Mutex::new(router(true))));
@@ -616,7 +616,7 @@ mod tests {
 
     // Ticket 12, the maintainer's decision of 2026-11-22: the switch limits a node to the
     // scenarios of the PHP node, those of `generic`, over a pinned variant, which stays stored.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_switch_polls_the_scenarios_of_generic_alone_and_keeps_the_pins() {
         let port = Arc::new(Swapped(Mutex::new(router(false))));
@@ -638,7 +638,7 @@ mod tests {
     }
 
     // Ticket 12: the `snmp_context` records of a target name the SNMP contexts it is polled in.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_contexts_a_target_records_reach_its_poll() {
         let port = Arc::new(Swapped(Mutex::new(router(true))));
@@ -673,7 +673,7 @@ mod tests {
 
     // Ticket 12, criterion 5: targets of different device families each run the scenarios their
     // plans select, with the quirks of their profiles.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn targets_of_different_families_run_their_plans_with_the_quirks_of_their_profiles() {
         let agents = router(true).device(
@@ -724,7 +724,7 @@ mod tests {
     // Ticket 34: the families whose profiles follow the provisional answers, each answering the
     // tables of its vendor's variants, are polled on the scenarios of the PHP node alone, with
     // no quirk and no context, while the switch is set.
-    // Verifies: ARC-protocol-neutral-scenarios
+    // Verifies: ARC-scenarios-neutral-in-domain
     #[test]
     fn the_switch_polls_the_families_of_ticket_34_on_the_scenarios_of_the_php_node() {
         let devices: [(&str, &str, &str, &str); 7] = [

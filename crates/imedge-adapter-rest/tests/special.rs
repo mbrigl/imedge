@@ -232,7 +232,7 @@ fn graphs(target: Uuid) -> String {
 // Criterion 1 of ticket 09 of the hub, at the REST adapter: a token reads the measurements of a
 // target of its tenant; the hub calls the node that stores the file with the token as the
 // origin, and shows the node's values by time and column.
-// Verifies: API-versioned-rest-management, API-hub-link-drops-deleted-nodes
+// Verifies: API-versioned-rest-management, API-hub-link-protocol
 // Verifies: DAT-metrics-local-sensor-value-travels
 #[tokio::test]
 async fn a_token_reads_the_measurements_of_its_tenants_target_from_its_node() {
@@ -300,7 +300,7 @@ async fn a_token_reads_the_measurements_of_its_tenants_target_from_its_node() {
 
 // Criterion 2 of ticket 09 of the hub, at the REST adapter: a token requests a graph of a target
 // of its tenant and receives the image the node rendered.
-// Verifies: API-versioned-rest-management, API-hub-link-drops-deleted-nodes
+// Verifies: API-versioned-rest-management, API-hub-link-protocol
 #[tokio::test]
 async fn a_graph_is_the_image_the_node_renders() {
     let (world, recorded) = world();
@@ -326,7 +326,7 @@ async fn a_graph_is_the_image_the_node_renders() {
 
 // Criterion 3 of ticket 09 of the hub, at the REST adapter: a token reads the discovery jobs of a
 // node of its tenant and a job with its results; a token of the role admin starts and stops one.
-// Verifies: API-versioned-rest-management, API-hub-link-drops-deleted-nodes
+// Verifies: API-versioned-rest-management, API-hub-link-protocol
 #[tokio::test]
 async fn a_token_reads_the_discovery_jobs_of_its_node_and_an_admin_starts_and_stops_one() {
     let (world, recorded) = world();
@@ -400,7 +400,7 @@ async fn a_token_reads_the_discovery_jobs_of_its_node_and_an_admin_starts_and_st
 // Criterion 4 of ticket 09 of the hub: a token of one tenant reads no measurement, graph, or
 // discovery job of another tenant, and starts and stops none: each answers as a missing object,
 // a credential of the other tenant as a missing reference, and the hub sends no call.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn no_call_reaches_a_node_for_a_token_of_another_tenant() {
     let (world, recorded) = world();
@@ -460,7 +460,7 @@ async fn no_call_reaches_a_node_for_a_token_of_another_tenant() {
 
 // Criterion 5 of ticket 09 of the hub: a token of the role read starts and stops no discovery
 // job, and the hub sends no call; without a token nothing is called either.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn a_read_token_changes_nothing_on_a_node() {
     let (world, recorded) = world();
@@ -583,7 +583,7 @@ async fn a_read_past_the_bound_of_an_answer_is_refused_without_a_call() {
 
 // A file record of a tenant's target that names the node of another tenant answers as missing,
 // and no call reaches that node: the node of the file must be one the token reaches too.
-// Verifies: API-versioned-rest-management, SEC-rest-tokens-per-tenant
+// Verifies: API-versioned-rest-management, SEC-rest-tls-and-tenant-tokens
 #[tokio::test]
 async fn a_file_on_the_node_of_another_tenant_is_not_read() {
     let (world, recorded) = world();

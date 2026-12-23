@@ -1,6 +1,6 @@
 //! The SNMP scenarios the PHP node does not run on its schedule, written from their public MIB:
 //! replayed on the recorded walk `host.snmprec`, each yields the records and measurements the MIB
-//! describes for the objects of the walk (ARC-protocol-neutral-scenarios). The expectations below
+//! describes for the objects of the walk (ARC-scenarios-neutral-in-domain). The expectations below
 //! are read from the walk and the MIB; where the PHP node runs a scenario on request, the golden
 //! file `host.on-request` of `golden.rs` holds it to the PHP node as well. The scenarios of Icom,
 //! whose MIB is not public, are derived from the PHP node's scenario classes instead and replayed
@@ -176,7 +176,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ),
 ];
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn each_scenario_from_a_mib_yields_what_the_mib_describes() {
     for (name, expected) in EXPECTED {
@@ -210,7 +210,7 @@ const ICOM: &[(&str, &[&str])] = &[
     ),
 ];
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn each_scenario_of_icom_yields_what_the_php_node_reads() {
     for (name, expected) in ICOM {

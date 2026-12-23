@@ -1,6 +1,6 @@
 //! The walk of the commands of the edge's program that run as root
-//! (SEC-root-gives-what-it-made). It opens paths from `/` one directory at a time, none through a
-//! link or a `..`: such a command runs in directories the service user owns, which could swap a
+//! (SEC-root-commands-walk-and-give). It opens paths from `/` one directory at a time, none through
+//! a link or a `..`: such a command runs in directories the service user owns, which could swap a
 //! directory or a file for a link to one of root's while it runs, and opening each directory by
 //! itself with `O_NOFOLLOW`, and the file below the last one, leads such a link nowhere. The
 //! command reads, writes, and renames its files through the directory the walk opened ([`At`],
@@ -17,15 +17,15 @@
 //!
 //! Where it gives, the walk refuses each directory it opens on the way to what it writes or
 //! gives, and below it, that every user may write to without the sticky bit: any local user could
-//! replace an entry there (SEC-root-refuses-world-writable-directories). It refuses one there,
+//! replace an entry there (SEC-root-commands-walk-and-give). It refuses one there,
 //! too, that a user other than root and the service user owns, who could replace any entry in it
-//! (SEC-root-refuses-third-user-directories). It reads the mode and the owner from the
+//! (SEC-root-commands-walk-and-give). It reads the mode and the owner from the
 //! descriptor it opened ([`Walker::may_write_below`]).
 //!
 //! The files the operator names by path, `--output`, the configuration of `hub follow` and `hub
 //! accept`, and the files of `--env-file`, go through this walk too ([`write_new_named`],
 //! [`replace_named`], [`read_file`]), with the user each command trusts ([`Walker::of`],
-//! SEC-root-walks-named-paths).
+//! SEC-root-commands-walk-and-give).
 //!
 //! The Redis dumps read here are loaded by a `redis-server` that the migration runs as the
 //! service user (`migrate_php`), not by root.
@@ -79,7 +79,7 @@ const DIRECTORY: OFlag = OFlag::O_RDONLY
     .union(OFlag::O_NOFOLLOW);
 
 /// How a walk makes a directory that is missing: of the mode `mode`, and as the user `root`, the
-/// uid that `main.rs` passed down as root's (SEC-root-gives-what-it-made §2, §3).
+/// uid that `main.rs` passed down as root's (SEC-root-commands-walk-and-give §6, §5).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Making {
     pub(crate) root: u32,
@@ -128,7 +128,7 @@ pub(crate) fn walk_visiting(
 /// directory gets the mode, whatever the umask. The name is opened again after the `mkdirat`, so
 /// another process may have put a directory of its own or of root's there; one that holds an
 /// entry keeps its mode, and one of root's that holds none holds nothing of root's
-/// (SEC-root-gives-what-it-made §3).
+/// (SEC-root-commands-walk-and-give §5).
 fn make_at(
     parent: &OwnedFd,
     name: &OsStr,
@@ -177,7 +177,7 @@ pub(crate) fn walk(names: &[OsString]) -> Result<Option<OwnedFd>, String> {
 /// refuses a directory on the way that every user may write to without the sticky bit, or that a
 /// user owns whom the walk does not trust there ([`Walker::may_pass`]). For a walk of
 /// [`Walker::reading_from`], the owner of the home is trusted from the directory the walk opened
-/// as the home down (SEC-root-refuses-third-user-directories §4).
+/// as the home down (SEC-root-commands-walk-and-give §11).
 fn walk_reading(names: &[OsString], reading: Walker) -> Result<Option<OwnedFd>, String> {
     let mut below_home = false;
     walk_visiting(names, None, &mut |path, dir| {
@@ -227,7 +227,7 @@ pub(crate) fn kind_at(dir: &OwnedFd, name: &OsStr) -> Result<SFlag, Errno> {
 /// which may name a file of root's elsewhere. Where the walk `reading` is a command's run as root,
 /// the import's or the migration's, it refuses a directory on the way, the file's own included,
 /// that every user may write to without the sticky bit
-/// (SEC-root-refuses-world-writable-directories §2).
+/// (SEC-root-commands-walk-and-give §10).
 pub(crate) fn read_file(path: &Path, reading: Walker) -> io::Result<Option<File>> {
     let refused = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
     let Some((dir, name)) = find_parent(path, reading).map_err(refused)? else {
@@ -400,7 +400,7 @@ pub(crate) fn list(path: &Path, reading: Walker) -> io::Result<Option<Vec<(OsStr
     Ok(Some(listed))
 }
 
-/// How a command walks for the service user (SEC-root-gives-what-it-made): `root`, the uid that
+/// How a command walks for the service user (SEC-root-commands-walk-and-give): `root`, the uid that
 /// `main.rs` passed down as root's, the command's own effective uid; `service`, the service user
 /// whose access the walk checks; whether the walk gives that user what it made, which it does
 /// only where the command runs as root (`crate::service_user::given_as`); and `home`, the home
@@ -415,7 +415,7 @@ pub(crate) struct Walker {
 
 /// The home of a PHP node that `import-php` run as root reads, as the descriptor the walk opened
 /// showed it: its owner, whom the walk trusts from the home down, and the device and inode that
-/// mark it (SEC-root-refuses-third-user-directories §4).
+/// mark it (SEC-root-commands-walk-and-give §11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Home {
     uid: u32,
@@ -445,7 +445,7 @@ impl Walker {
 
     /// The walk of the reads of `import-php` run as root, which gives nothing and checks no
     /// service user's access: it trusts root, and the owner of `home` from the home down
-    /// (SEC-root-refuses-third-user-directories §4).
+    /// (SEC-root-commands-walk-and-give §11).
     pub(crate) fn reading_from(root: u32, home: Home) -> Self {
         Walker {
             root,
@@ -457,7 +457,7 @@ impl Walker {
 
     /// The walk of a command whose effective uid is `root`, which reads and writes the files the
     /// operator names by path where it runs as root as `as_root` trusts ([`AsRoot`]), and checks
-    /// and gives nothing otherwise (SEC-root-walks-named-paths §2).
+    /// and gives nothing otherwise (SEC-root-commands-walk-and-give §4).
     pub(crate) fn of(root: u32, as_root: Option<AsRoot>) -> Self {
         match as_root {
             Some(AsRoot::Service(service)) => Walker::giving(root, Some(service)),
@@ -494,7 +494,7 @@ impl Walker {
 
     /// Gives the directory `dir`, which is `path`, to the service user where the walk gives and
     /// the descriptor shows it root's and empty, whether the walk made it or found it; its mode
-    /// stays as it is (SEC-root-gives-what-it-made §4).
+    /// stays as it is (SEC-root-commands-walk-and-give §13).
     fn give_directory(self, dir: &OwnedFd, path: &Path) -> Result<(), String> {
         let Some(given) = self.given() else {
             return Ok(());
@@ -521,11 +521,11 @@ impl Walker {
     /// Refuses the directory `path` of `stat`, of a walk that [`Walker::holds`], where:
     ///
     /// - its mode lets every user write to it without the sticky bit. The sticky bit, as `/tmp`
-    ///   has it, and a group's write pass (SEC-root-refuses-world-writable-directories);
+    ///   has it, and a group's write pass (SEC-root-commands-walk-and-give);
     /// - a user owns it that is neither root, [`Walker::root`] or the owner of `/`, nor the user
     ///   the walk trusts there: the service user it gives to, or the owner of its home where
     ///   `below_home`, the directory being the home or one the walk opened below it
-    ///   (SEC-root-refuses-third-user-directories).
+    ///   (SEC-root-commands-walk-and-give).
     fn may_pass(self, stat: &FileStat, path: &Path, below_home: bool) -> Result<(), String> {
         shut_to_every_user(stat, path)?;
         let owner = stat.st_uid;
@@ -594,7 +594,7 @@ impl Walker {
 }
 
 /// Refuses the directory `path` of `stat` where its mode lets every user write to it without
-/// the sticky bit (SEC-root-refuses-world-writable-directories).
+/// the sticky bit (SEC-root-commands-walk-and-give).
 fn shut_to_every_user(stat: &FileStat, path: &Path) -> Result<(), String> {
     let mode = stat.st_mode & 0o7777;
     if mode & 0o002 == 0 || mode & 0o1000 != 0 {
@@ -610,7 +610,7 @@ fn shut_to_every_user(stat: &FileStat, path: &Path) -> Result<(), String> {
 
 /// The owner of `/`, root on a host, whose directories, such as `/tmp`, a walk passes. It is
 /// read from `/`, which only root may replace, so that no uid is compared with 0 here
-/// (SEC-root-refuses-third-user-directories §1, §3).
+/// (SEC-root-commands-walk-and-give §9).
 fn owner_of_root() -> Result<u32, String> {
     stat("/")
         .map(|stat| stat.st_uid)
@@ -620,7 +620,7 @@ fn owner_of_root() -> Result<u32, String> {
 /// The home `path` of a PHP node as [`Walker::reading_from`] takes it: opened from `/`, none of it
 /// through a link, its owner and its inode read from the descriptor. It checks no mode and no
 /// owner on the way: each read of the import walks from `/` again and checks every directory
-/// (SEC-root-refuses-third-user-directories §4).
+/// (SEC-root-commands-walk-and-give §11).
 ///
 /// # Errors
 /// Where `path` or a directory on the way is missing or cannot be opened, naming it.
@@ -637,7 +637,7 @@ pub(crate) fn home_of(path: &Path) -> Result<Home, String> {
 /// Opens the directory of the file `path` that the operator named, from `/`, each directory by
 /// itself and none through a link, and returns it with the file's name. Where the walk `named`
 /// is a command's run as root, it refuses a directory on the way, the file's own included, as
-/// [`walk_reading`] does (SEC-root-walks-named-paths §2).
+/// [`walk_reading`] does (SEC-root-commands-walk-and-give §4).
 fn named_parent(path: &Path, named: Walker) -> Result<(OwnedFd, OsString), String> {
     find_parent(path, named)?.ok_or_else(|| {
         format!(
@@ -650,7 +650,7 @@ fn named_parent(path: &Path, named: Walker) -> Result<(OwnedFd, OsString), Strin
 /// The text of the file `path` that the operator named, read through the directory the walk
 /// `named` opened, of `at_most` bytes at most. It refuses a link on the way or in the file's
 /// place, an entry that is no regular file, a file with a second hard link, and, where the
-/// command runs as root, a directory as [`walk_reading`] does (SEC-root-walks-named-paths §2).
+/// command runs as root, a directory as [`walk_reading`] does (SEC-root-commands-walk-and-give §4).
 pub(crate) fn read_named(path: &Path, named: Walker, at_most: u64) -> Result<String, String> {
     let missing = || format!("cannot read {}: No such file or directory", path.display());
     let (dir, name) = find_parent(path, named)?.ok_or_else(missing)?;
@@ -678,7 +678,7 @@ pub(crate) fn read_named(path: &Path, named: Walker, at_most: u64) -> Result<Str
 /// Refuses the file `path` that the operator named for a new file where it exists, a link
 /// among them, or where its directory is refused as [`named_parent`] refuses it. It writes
 /// nothing: the migration checks `--output` so before it writes anything
-/// (SEC-root-walks-named-paths §4).
+/// (SEC-root-commands-walk-and-give §18).
 pub(crate) fn check_new_named(path: &Path, named: Walker) -> Result<(), String> {
     let (dir, name) = named_parent(path, named)?;
     match kind_at(&dir, &name) {
@@ -692,7 +692,7 @@ pub(crate) fn check_new_named(path: &Path, named: Walker) -> Result<(), String> 
 /// command's own user and the group `gid`, through the directory [`named_parent`] opened. It
 /// refuses an entry that exists, a link among them, and follows none; where it fails after it
 /// made the file, it removes it. It gives nothing to the service user: the file stays the
-/// command's own (SEC-root-walks-named-paths §3).
+/// command's own (SEC-root-commands-walk-and-give §17).
 pub(crate) fn write_new_named(
     path: &Path,
     content: &[u8],
@@ -738,7 +738,7 @@ pub(crate) fn write_new_named(
 /// file's owner, group, and permission bits, synced, renamed over it, and the directory synced.
 /// An error of that last sync is reported although the file was replaced. It refuses
 /// a link in place of the file, and an entry that is no regular file. SELinux labels and ACLs of
-/// the old file are not carried over (SEC-root-walks-named-paths §5).
+/// the old file are not carried over (SEC-root-commands-walk-and-give §20).
 pub(crate) fn replace_named(path: &Path, content: &[u8], named: Walker) -> Result<(), String> {
     let (dir, name) = named_parent(path, named)?;
     let failed = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
@@ -883,7 +883,7 @@ fn walk_checked(
 /// The first pass of a command, which checks alone and changes nothing: the service user of
 /// `walker` must enter each directory on the way to each of `files`, and write to the directory
 /// of each where it exists, as it will once the second pass ([`open_given`]) gave it. The command
-/// runs it before it writes anything (SEC-root-gives-what-it-made §5).
+/// runs it before it writes anything (SEC-root-commands-walk-and-give §7).
 ///
 /// # Errors
 /// Naming the first directory the service user could not enter or write to, or every user may
@@ -907,7 +907,7 @@ pub(crate) fn check(files: &[&Path], walker: Walker, kept: Kept) -> Result<(), S
 /// service user where the descriptor it opened shows it root's and empty, and only that one: a
 /// directory further out that it made stays root's. It then refuses the directory, on that
 /// descriptor, where the service user cannot write to it, whatever the first pass found
-/// (SEC-root-gives-what-it-made §4, §6).
+/// (SEC-root-commands-walk-and-give §13, §14).
 ///
 /// # Errors
 /// Where the service user cannot enter a directory on the way or write to the directory of
@@ -977,7 +977,7 @@ pub(crate) fn open_directory_at(
 /// Makes a new private directory below `base` under the first name of `names` that nothing holds
 /// yet, of mode `mode`, and the empty file `file` in it, of mode 0600, opened for writing. A name
 /// that exists, a link among them, is never used. It gives both to the service user before a byte
-/// is written, where the walk gives (SEC-root-gives-what-it-made §7).
+/// is written, where the walk gives (SEC-root-commands-walk-and-give §16).
 ///
 /// # Errors
 /// Where `base` is missing or lies behind a link, every user may write to it or to a directory
@@ -1025,8 +1025,8 @@ pub(crate) fn make_private(
 
 /// Gives the entry `name` of the directory `dir`, which is `path`, to the service user where the
 /// walk gives: the inventory of a metric store, which the RRD adapter wrote through the store's
-/// descriptor (SEC-root-gives-what-it-made §7). The inventory is a file, so it refuses a link in
-/// place of the entry, an entry that is no regular file, a directory too, a file with a second
+/// descriptor (SEC-root-commands-walk-and-give §15). The inventory is a file, so it refuses a link
+/// in place of the entry, an entry that is no regular file, a directory too, a file with a second
 /// hard link, and an entry of a user that is neither root nor the service user.
 ///
 /// # Errors
@@ -1168,7 +1168,7 @@ impl At {
     /// regular file, and a file with a second hard link. With the service user of the walk, it
     /// refuses a file of root's, naming the `chown` that gives it, and one of a user that is
     /// neither root nor the service user. It refuses a file whose text `serves` refuses. It gives
-    /// nothing: the file stays its owner's (SEC-root-gives-what-it-made §4, §5, §6).
+    /// nothing: the file stays its owner's (SEC-root-commands-walk-and-give §13, §7, §14).
     pub(crate) fn read_key(
         &self,
         serves: &dyn Fn(&str) -> Result<(), String>,
@@ -1307,11 +1307,11 @@ mod tests {
         open_given(file, walker, Kept::Renewed)?.write_new(b"written", 0o600)
     }
 
-    // SEC-root-gives-what-it-made §3, §4, and finding 5 of review 3 of 2026-11-29 (with `--pki
+    // SEC-root-commands-walk-and-give §5, §13, and finding 5 of review 3 of 2026-11-29 (with `--pki
     // /etc/imedge/pki` and no `/etc/imedge`, the migration gave `/etc/imedge` away): the walk
     // gives the directory of the file it made, and the file; a directory further out that it made
     // stays root's, of mode 0755.
-    // Verifies: SEC-root-gives-what-it-made, OPS-edges-switch-one-by-one
+    // Verifies: SEC-root-commands-walk-and-give, OPS-edges-switch-one-by-one
     #[test]
     fn a_directory_the_walk_made_is_given_and_one_further_out_stays_roots() {
         let Some(group) = other_group() else {
@@ -1335,10 +1335,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §3: a directory the walk made gets the mode its caller names,
+    // SEC-root-commands-walk-and-give §5: a directory the walk made gets the mode its caller names,
     // whatever the umask, such as 0777, which a umask of 022 or 002 would narrow, and a dump
     // reader's private directory 0700.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_directory_the_walk_made_gets_the_mode_its_caller_names_whatever_the_umask() {
         let dir = scratch("mode");
@@ -1365,11 +1365,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §4, and the backlog entry enroll-gives-a-directory-it-did-not-
-    // make: an empty directory of root's that the service user put in the place of a missing one
-    // between the passes holds nothing of root's; it is given as one the walk made, and keeps its
-    // mode, here 0775. A mode of 0777 is refused (SEC-root-refuses-world-writable-directories).
-    // Verifies: SEC-root-gives-what-it-made
+    // SEC-root-commands-walk-and-give §13, and the backlog entry
+    // enroll-gives-a-directory-it-did-not- make: an empty directory of root's that the service user
+    // put in the place of a missing one between the passes holds nothing of root's; it is given as
+    // one the walk made, and keeps its mode, here 0775. A mode of 0777 is refused
+    // (SEC-root-commands-walk-and-give).
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn an_empty_directory_of_roots_in_place_of_a_missing_one_is_given_and_keeps_its_mode() {
         let Some(group) = other_group() else {
@@ -1387,9 +1388,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §4: an empty directory of root's that the first pass found is
-    // given, as the maintainer decided, and keeps the operator's mode.
-    // Verifies: SEC-root-gives-what-it-made
+    // SEC-root-commands-walk-and-give §13: an empty directory of root's that the first pass found
+    // is given, as the maintainer decided, and keeps the operator's mode.
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn an_empty_directory_of_roots_that_the_first_pass_found_is_given_and_keeps_its_mode() {
         let Some(group) = other_group() else {
@@ -1404,9 +1405,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §3, §4: an empty directory of root's further out on the way
+    // SEC-root-commands-walk-and-give §5, §13: an empty directory of root's further out on the way
     // keeps its mode and stays root's; only the directory of the file is given.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn an_empty_directory_of_roots_further_out_keeps_its_mode_and_stays_roots() {
         let Some(group) = other_group() else {
@@ -1422,10 +1423,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §3: a walk that makes nothing changes no mode and no owner, and
-    // neither does the first pass of a command, which checks alone, nor a read through the walk's
-    // module, even of an empty directory of root's that the second pass would give.
-    // Verifies: SEC-root-gives-what-it-made
+    // SEC-root-commands-walk-and-give §5: a walk that makes nothing changes no mode and no owner,
+    // and neither does the first pass of a command, which checks alone, nor a read through the
+    // walk's module, even of an empty directory of root's that the second pass would give.
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_walk_that_makes_nothing_and_the_first_pass_change_no_mode_and_no_owner() {
         let Some(group) = other_group() else {
@@ -1461,7 +1462,7 @@ mod tests {
     // directory the second pass would make stays the command's own, which that user cannot write
     // to. The first pass refuses it before anything is made; where the service user is the
     // command's own user, it passes.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_missing_directory_that_a_walk_giving_nothing_would_make_for_another_user_is_refused_first()
     {
@@ -1499,10 +1500,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §5, and the backlog entry enroll-gives-a-directory-it-did-not-
-    // make: a directory of root's that holds a file, put in place of a missing one between the
-    // passes, is not given; the command refuses it where the service user cannot write to it.
-    // Verifies: SEC-root-gives-what-it-made
+    // SEC-root-commands-walk-and-give §7, and the backlog entry
+    // enroll-gives-a-directory-it-did-not- make: a directory of root's that holds a file, put in
+    // place of a missing one between the passes, is not given; the command refuses it where the
+    // service user cannot write to it.
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_directory_of_roots_that_holds_a_file_put_in_place_between_the_passes_is_not_given() {
         let Some(group) = other_group() else {
@@ -1542,11 +1544,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §1, §2, and the fix of enroll-gives-a-directory-it-did-not-make:
-    // the walk counts a directory as root's by the uid the command passed as root's, not by its
-    // own; an empty directory of the test's user is not root's where the test passes another uid,
-    // and is not given.
-    // Verifies: SEC-root-gives-what-it-made
+    // SEC-root-commands-walk-and-give §2, §6, and the fix of
+    // enroll-gives-a-directory-it-did-not-make: the walk counts a directory as root's by the uid
+    // the command passed as root's, not by its own; an empty directory of the test's user is not
+    // root's where the test passes another uid, and is not given.
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn an_empty_directory_of_the_test_user_is_not_roots_where_another_uid_is_roots() {
         let Some(group) = other_group() else {
@@ -1571,12 +1573,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §6, and the backlog entry
+    // SEC-root-commands-walk-and-give §14, and the backlog entry
     // enroll-second-pass-does-not-check-write-access-again: the second pass checks the service
     // user's access on the directory it writes through, whatever the first pass found. A
     // directory that the first pass found open to the service user, swapped between the passes
     // for one it cannot write to, is refused, and nothing is written there.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_directory_swapped_between_the_passes_for_one_the_service_user_cannot_write_to_is_refused()
     {
@@ -1607,7 +1609,7 @@ mod tests {
     }
 
     /// The refusal of the directory `path` of mode `mode`, which every user may write to without
-    /// the sticky bit (SEC-root-refuses-world-writable-directories §5).
+    /// the sticky bit (SEC-root-commands-walk-and-give §8).
     fn every_user(path: &Path, mode: u32) -> String {
         format!(
             "{path} has the mode {mode:o}, which lets every user write to it without the sticky \
@@ -1621,13 +1623,13 @@ mod tests {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    // SEC-root-refuses-world-writable-directories §1, §2, §4, and the backlog entry
+    // SEC-root-commands-walk-and-give §8, §10, §13, and the backlog entry
     // root-writes-in-directories-others-may-write-to: a directory of mode 0777 on the way, or in
     // the file's place, is refused by the first pass before anything is made, and by the second
     // pass on the descriptor it opened. An empty directory of root's of that mode, put in the
     // file's place between the passes, is refused rather than given, and keeps its owner and
     // mode. The sticky bit, as `/tmp` has it, and a group's write pass.
-    // Verifies: SEC-root-refuses-world-writable-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_directory_every_user_may_write_to_without_the_sticky_bit_is_refused_on_the_way_and_in_place()
      {
@@ -1675,10 +1677,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-refuses-world-writable-directories §2: below a walk, a directory of rrdcached of
+    // SEC-root-commands-walk-and-give §10: below a walk, a directory of rrdcached of
     // mode 0777 is refused with and without making, and so is the base of a dump reader's
     // private directory; nothing is given or made.
-    // Verifies: SEC-root-refuses-world-writable-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_directories_below_a_walk_are_refused_where_every_user_may_write_to_them() {
         let Some(group) = other_group() else {
@@ -1710,11 +1712,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-refuses-world-writable-directories §2, §6, and the maintainer's decision D33 of
+    // SEC-root-commands-walk-and-give §10, §12, and the maintainer's decision D33 of
     // 2026-12-13: where the command runs as root, a read of a file and a listing refuse a
     // directory of mode 0777 on the way and in place, as the migration reads the PHP node's
     // files. Without the walk of a command run as root, and with the sticky bit, they pass.
-    // Verifies: SEC-root-refuses-world-writable-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_read_for_a_command_run_as_root_refuses_a_directory_every_user_may_write_to() {
         let dir = scratch("every-user-read");
@@ -1760,9 +1762,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-refuses-world-writable-directories §6: a command run as another user than root
+    // SEC-root-commands-walk-and-give §12: a command run as another user than root
     // gives nothing, writes as its own user, and passes a directory of mode 0777.
-    // Verifies: SEC-root-refuses-world-writable-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_walk_that_gives_nothing_passes_a_directory_every_user_may_write_to() {
         let dir = scratch("every-user-ungiven");
@@ -1811,13 +1813,13 @@ mod tests {
     }
 
     /// The refusal of the directory `path` of the test's user by a walk of [`of_others`]
-    /// (SEC-root-refuses-third-user-directories §5).
+    /// (SEC-root-commands-walk-and-give §9).
     fn third_user(path: &Path) -> String {
         third_user_of(path, own() + 2)
     }
 
     /// The refusal of the directory `path` of the test's user by a walk of a command run as root
-    /// that gives to the service user `service` (SEC-root-refuses-third-user-directories §5).
+    /// that gives to the service user `service` (SEC-root-commands-walk-and-give §9).
     pub(crate) fn third_user_of(path: &Path, service: u32) -> String {
         format!(
             "{path} is owned by the user {uid}, neither by root, which runs the command, nor by \
@@ -1830,12 +1832,12 @@ mod tests {
         )
     }
 
-    // SEC-root-refuses-third-user-directories §1, §2, §5, and the backlog entry
+    // SEC-root-commands-walk-and-give §9, §10, and the backlog entry
     // root-walks-through-directories-of-a-third-user: a directory of a third user on the way, or
     // in the file's place, is refused by the first pass and by the second, which makes nothing
     // below it. The test's user is that third user; `/tmp` and the directories above the first
     // one of the test's user are those of the owner of `/`, which pass.
-    // Verifies: SEC-root-refuses-third-user-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_directory_of_a_third_user_is_refused_on_the_way_and_in_place() {
         let dir = scratch("third-user");
@@ -1860,10 +1862,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-refuses-third-user-directories §2: below a walk, a directory of rrdcached that a
+    // SEC-root-commands-walk-and-give §10: below a walk, a directory of rrdcached that a
     // third user owns is refused with and without making, and so is the base of a dump reader's
     // private directory; nothing is made.
-    // Verifies: SEC-root-refuses-third-user-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_directories_below_a_walk_are_refused_where_a_third_user_owns_them() {
         let dir = scratch("third-user-below");
@@ -1884,11 +1886,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-refuses-third-user-directories §2, §6: where the command runs as root, a read of
+    // SEC-root-commands-walk-and-give §10, §12: where the command runs as root, a read of
     // a file and a listing refuse a directory of a third user, as the migration and the import
     // read the PHP node's files. A directory of the walk's root or of its service user passes,
     // and so does any directory for a command run as another user.
-    // Verifies: SEC-root-refuses-third-user-directories
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_read_for_a_command_run_as_root_refuses_a_directory_of_a_third_user() {
         let dir = scratch("third-user-read");
@@ -1929,10 +1931,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §5, and the review of 2026-11-29, findings 1 and 2: a link or a
-    // `..` on the way, or a link in place of the entry, is refused, by the first pass and the
+    // SEC-root-commands-walk-and-give §7, and the review of 2026-11-29, findings 1 and 2: a link or
+    // a `..` on the way, or a link in place of the entry, is refused, by the first pass and the
     // second, and by each write, read, and give; nothing lands where a link leads.
-    // Verifies: SEC-root-gives-what-it-made, OPS-edges-switch-one-by-one
+    // Verifies: SEC-root-commands-walk-and-give, OPS-edges-switch-one-by-one
     #[test]
     fn a_link_or_a_parent_step_on_the_way_or_in_place_of_the_entry_is_refused() {
         let dir = scratch("links");
@@ -1994,11 +1996,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §5, and the review of 2026-11-29, finding 4: a file with a
+    // SEC-root-commands-walk-and-give §7, and the review of 2026-11-29, finding 4: a file with a
     // second hard link may name a file of root's elsewhere, a pipe is neither a file nor a
     // directory, and an entry of a third user, neither root nor the service user, is not one the
     // command made; each is refused, by the give of an inventory and by the read of a key.
-    // Verifies: SEC-root-gives-what-it-made, OPS-edges-switch-one-by-one
+    // Verifies: SEC-root-commands-walk-and-give, OPS-edges-switch-one-by-one
     #[test]
     fn a_second_hard_link_an_entry_neither_file_nor_directory_and_one_of_a_third_user_are_refused()
     {
@@ -2027,7 +2029,7 @@ mod tests {
         );
         // The directory of the key is the third user's, too, so the walk refuses the first
         // directory of the test's user before the key is read
-        // (SEC-root-refuses-third-user-directories).
+        // (SEC-root-commands-walk-and-give).
         let why = open_given(&dir.join("inventory"), walker, Kept::Renewed)
             .err()
             .unwrap();
@@ -2089,10 +2091,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §6, and review 1 of ticket 04 of backlog-defects-hygiene,
+    // SEC-root-commands-walk-and-give §14, and review 1 of ticket 04 of backlog-defects-hygiene,
     // lesser 2: a file read for the service user as a key must parse as a key; one that does not
     // is refused, and stays its owner's.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_file_that_is_no_key_is_not_given_and_stays_its_owners() {
         let Some(group) = other_group() else {
@@ -2116,9 +2118,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §4, §5: an existing key of root's is refused, naming the chown
-    // that gives it, and stays root's; the walk gives no file it did not make in this run.
-    // Verifies: SEC-root-gives-what-it-made
+    // SEC-root-commands-walk-and-give §13, §7: an existing key of root's is refused, naming the
+    // chown that gives it, and stays root's; the walk gives no file it did not make in this run.
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_key_of_the_uid_passed_as_roots_is_refused_naming_the_chown_and_stays_its_owners() {
         let dir = scratch("roots-key");
@@ -2148,9 +2150,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-gives-what-it-made §4, §6: a key of the service user's is read, and stays its
+    // SEC-root-commands-walk-and-give §13, §14: a key of the service user's is read, and stays its
     // owner's.
-    // Verifies: SEC-root-gives-what-it-made
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_key_of_the_service_users_is_read_and_stays_its_owners() {
         let Some(group) = other_group() else {
@@ -2246,7 +2248,7 @@ mod tests {
     // writes the files of the hub link through the directory it opened. A link the service user
     // puts in place of the pending key is not read, nor a second hard link; a link in place of a
     // file written, or of its staged `.new`, is replaced and its target stays as it was.
-    // Verifies: API-node-renews-over-hub-link
+    // Verifies: API-hub-link-protocol
     #[test]
     fn a_write_or_read_through_an_opened_directory_follows_no_link() {
         let dir = scratch("at");
@@ -2280,13 +2282,13 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-walks-named-paths §1, §2, §3, and the backlog entry
+    // SEC-root-commands-walk-and-give §3, §4, §17, and the backlog entry
     // root-writes-by-path-outside-the-walk: the configuration that `--output` names is written
     // new through the walk. It refuses a file that exists, a link in its place, and a link on the
     // way, and writes nothing where the link leads. Run as root, it refuses a directory every
     // user may write to without the sticky bit, and one of a third user. Run as another user, it
     // passes the former.
-    // Verifies: SEC-root-walks-named-paths
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_file_named_by_path_is_written_new_through_the_walk() {
         let dir = scratch("named-new");
@@ -2390,10 +2392,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-walks-named-paths §1, §2, §4: before the migration writes anything, the check of
-    // `--output` refuses a file that exists, a link in its place or on the way, and, run as root,
-    // a directory of a third user; it passes a new file and writes nothing.
-    // Verifies: SEC-root-walks-named-paths
+    // SEC-root-commands-walk-and-give §3, §4, §18: before the migration writes anything, the check
+    // of `--output` refuses a file that exists, a link in its place or on the way, and, run as
+    // root, a directory of a third user; it passes a new file and writes nothing.
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_new_file_named_by_path_is_checked_before_anything_is_written() {
         let dir = scratch("named-check");
@@ -2421,14 +2423,14 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-walks-named-paths §1, §2, §3, §5, and the backlog entry
+    // SEC-root-commands-walk-and-give §3, §4, §17, §20, and the backlog entry
     // root-writes-by-path-outside-the-walk: the configuration that `hub follow` and `hub accept`
     // change is replaced through the directory the walk opened: a new file beside it with the old
     // one's owner, group, and mode, renamed over it, which leaves no staged file. A link in the
     // file's place, which the command followed before, is refused, naming it, and so is a link on
     // the way. Run as root, a directory every user may write to without the sticky bit, and one
     // of a third user, are refused; the file stays as it was.
-    // Verifies: SEC-root-walks-named-paths
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_file_named_by_path_is_replaced_through_the_walk() {
         let dir = scratch("named-replace");
@@ -2503,11 +2505,11 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // SEC-root-walks-named-paths §5, and review round 2 of item A, S-1: the read of the
+    // SEC-root-commands-walk-and-give §19, and review round 2 of item A, S-1: the read of the
     // configuration takes `at_most` bytes at most. A longer file is refused, naming it, rather
     // than read in part; a file of `at_most` bytes is read whole. A link in the file's place is
     // refused, naming it and the file to name instead.
-    // Verifies: SEC-root-walks-named-paths
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn a_file_named_by_path_is_read_through_the_walk_up_to_its_bound() {
         let dir = scratch("named-read");

@@ -7,9 +7,17 @@
 
 ## Context
 
-Icinga Web 2 calls 31 methods over the local socket, found by a code search, and reads stream
-positions in the format of Redis streams. G-5 asks that it keeps working unchanged. G-7 asks for an
+Icinga Web 2 calls the methods of the PHP node over the local socket `/run/imedge/node.sock`.
+`crates/imedge-contract-tests/cases/methods.json` lists them with their call sites. The module
+also reads stream positions in the format of Redis streams. G-5 asks that every call of the
+recorded compatibility contract returns what the PHP node returns, except a deviation the contract
+records with its reason. Q-5 holds that suite in every release against the edge node until the
+hub has switched, and against the hub's local socket in MySQL mode. G-7 asks for a management
 interface without Icinga terms.
+
+The constraints keep the local socket at `/run/imedge/node.sock`. The edge node serves it, and the
+hub in MySQL mode serves it on a hub host
+([API-mysql-hub-serves-local-socket](API-mysql-hub-serves-local-socket.md)).
 
 ## Decision
 
@@ -28,7 +36,7 @@ We will serve Icinga Web 2 through a compat RPC adapter on the management port.
 5. `node.wait` exists only in debug builds.
 
 **Out of scope:** the database access of Icinga Web 2, which
-[DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) serves.
+[DAT-mysql-mode-ends-with-rest](DAT-mysql-mode-ends-with-rest.md) serves.
 
 ## Latitude
 
@@ -42,10 +50,11 @@ None.
 ## Sources / Prior art
 
 - [Target architecture, section 11](../reference/de/zielarchitektur.md)
+- The recorded compatibility contract under `crates/imedge-contract-tests/cases/`
 
 ## Consequences
 
-- Positive: Icinga Web 2 works unchanged during the migration.
+- Positive: Icinga Web 2 works unchanged while installations move to the Rust node and hub.
 - Negative / trade-offs: the adapter carries legacy formats as long as Icinga Web 2 uses them.
 
 ## Enforcement
@@ -60,3 +69,5 @@ These tests run in CI and cite this ADR with `Verifies:`:
 The run of the suite against a running Rust node is an ignored test, since CI starts no node. A
 session runs it by hand in the Dev Container, through `rust-node.py`, when it changes the compat
 RPC adapter or the contract cases.
+
+Tests cite this ADR with `Verifies:`.

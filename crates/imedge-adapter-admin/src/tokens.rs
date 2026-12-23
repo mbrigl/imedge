@@ -1,6 +1,6 @@
-//! The token file of the hub (SEC-rest-tokens-per-tenant): the API tokens the hub's command issues,
-//! each bound to one tenant and one role, kept as a SHA-256 hash alone in a file of its own in
-//! the state directory, readable by the hub's user alone. The file lies apart from the database,
+//! The token file of the hub (SEC-rest-tls-and-tenant-tokens): the API tokens the hub's command
+//! issues, each bound to one tenant and one role, kept as a SHA-256 hash alone in a file of its own
+//! in the state directory, readable by the hub's user alone. The file lies apart from the database,
 //! so a replaced database keeps the tokens. Only the hub process opens it while it runs; the
 //! hub's command reaches it over the admin socket, so a revocation takes effect at once.
 //!
@@ -750,7 +750,7 @@ mod tests {
     // A token issued with a lifetime is granted up to its expiry and refused from it on, as a
     // token the hub never issued is; one without a lifetime never expires; the expiry survives the
     // file.
-    // Verifies: SEC-rest-tokens-per-tenant
+    // Verifies: SEC-rest-tls-and-tenant-tokens
     #[test]
     fn a_token_with_a_lifetime_is_refused_from_its_expiry_on() {
         let dir = directory("expiry");
@@ -799,7 +799,7 @@ mod tests {
 
     // A token file whose expiry lies beyond what a time holds is refused when the hub opens it,
     // naming the file, and checks no token; the latest expiry it may hold is checked as any other.
-    // Verifies: SEC-rest-tokens-per-tenant
+    // Verifies: SEC-rest-tls-and-tenant-tokens
     #[test]
     fn a_tampered_expiry_makes_the_file_invalid() {
         let dir = directory("tampered");

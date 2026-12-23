@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 /// Where the hub keeps its configuration: a directory of its own, apart from `/etc/imedge` of the
 /// edge's program, since the hub's configuration will hold credentials an edge node must not
-/// reach (ARC-roles-by-composition §4).
+/// reach (ARC-roles-and-protocol-crates §9).
 pub const DEFAULT_PATH: &str = "/etc/imedge-hub/hub.toml";
 
 /// Where the hub keeps its state, the central inventory among it
@@ -27,7 +27,7 @@ pub struct HubConfig {
     #[serde(default)]
     pub hub: HubSection,
     /// The listener of the hub link, over which edge nodes link to the hub
-    /// (API-hub-link-drops-deleted-nodes); without the section, the hub accepts none.
+    /// (API-hub-link-protocol); without the section, the hub accepts none.
     #[serde(default, rename = "hub-link")]
     pub hub_link: Option<HubLinkSection>,
     /// The REST interface (API-versioned-rest-management); absent, the hub serves none.
@@ -280,7 +280,7 @@ impl MysqlSection {
 }
 
 /// The receivers of the performance data of Icinga 2, and the hub's own metric store they write
-/// into (ARC-roles-by-composition §2).
+/// into (ARC-roles-and-protocol-crates §7).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IcingaSection {
@@ -450,7 +450,7 @@ impl ClickHouseSection {
     }
 }
 
-/// The settings of the REST interface (SEC-rest-over-tls-in-hub): HTTPS where it names a
+/// The settings of the REST interface (SEC-rest-tls-and-tenant-tokens): HTTPS where it names a
 /// certificate and a key, plain HTTP on a loopback address alone otherwise.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -476,7 +476,7 @@ impl RestSection {
 
 /// The listener of the hub link. The hub presents its own node certificate there and accepts
 /// only certificates of its own CA, both in `keys/` of its state directory
-/// (SEC-hub-ca-one-online-key §22, API-hub-link-drops-deleted-nodes §2), so the section names no
+/// (SEC-hub-ca-one-online-key §22, API-hub-link-protocol §2), so the section names no
 /// file.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -540,19 +540,19 @@ pub enum ConfigError {
     },
     #[error(
         "{path}: the role edge runs as the program imedge, not imedge-hub \
-         (ARC-roles-by-composition §5); give imedge-hub a configuration of the role hub"
+         (ARC-roles-and-protocol-crates §10); give imedge-hub a configuration of the role hub"
     )]
     EdgeRole { path: PathBuf },
     #[error(
         "{path}: the role all-in-one runs as two services on one host, imedge for the edge and \
-         imedge-hub for the hub (ARC-roles-by-composition §3); give imedge-hub a configuration \
+         imedge-hub for the hub (ARC-roles-and-protocol-crates §8); give imedge-hub a configuration \
          of the role hub, and imedge one of the role edge"
     )]
     AllInOneRole { path: PathBuf },
     #[error(
         "{path}: [rest] listen = \"{listen}\" is no loopback address, and [rest] names no \
          certificate and key; the hub serves plain HTTP on a loopback address alone \
-         (SEC-rest-over-tls-in-hub §5): name [rest] certificate and key, or listen on a loopback \
+         (SEC-rest-tls-and-tenant-tokens §5): name [rest] certificate and key, or listen on a loopback \
          address"
     )]
     RestPlainBeyondLoopback {
@@ -561,7 +561,7 @@ pub enum ConfigError {
     },
     #[error(
         "{path}: [rest] names a certificate or a key without the other; TLS needs both \
-         (SEC-rest-over-tls-in-hub §6)"
+         (SEC-rest-tls-and-tenant-tokens §6)"
     )]
     RestHalfTls { path: PathBuf },
     #[error(
@@ -830,7 +830,7 @@ role = "ROLE"
         HubConfig::parse(&MINIMAL.replace("ROLE", role), Path::new("hub.toml"))
     }
 
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn a_configuration_of_the_role_hub_is_read() {
         let config = parse("hub").unwrap();
@@ -839,8 +839,8 @@ role = "ROLE"
     }
 
     // The hub's program runs the role hub alone; an all-in-one host runs both programs
-    // (ARC-roles-by-composition §3).
-    // Verifies: ARC-roles-by-composition
+    // (ARC-roles-and-protocol-crates §8).
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn the_roles_of_the_edges_program_are_refused_naming_it() {
         let edge = parse("edge").unwrap_err();
@@ -887,7 +887,7 @@ role = "ROLE"
         assert!(config.hub.switched);
     }
 
-    // Verifies: API-hub-link-drops-deleted-nodes, SEC-hub-ca-one-online-key
+    // Verifies: API-hub-link-protocol, SEC-hub-ca-one-online-key
     #[test]
     fn the_hub_link_listens_where_the_section_says() {
         assert!(
@@ -913,7 +913,7 @@ role = "ROLE"
             assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
         }
 
-        // The hub link has no transition mode to switch on (API-hub-link-drops-deleted-nodes §2).
+        // The hub link has no transition mode to switch on (API-hub-link-protocol §2).
         let transition = format!("{text}transition-mode = true\n");
         let refused = HubConfig::parse(&transition, Path::new("hub.toml")).unwrap_err();
         assert!(matches!(refused, ConfigError::Parse { .. }), "{refused:?}");
@@ -926,7 +926,7 @@ role = "ROLE"
 
     // Plain HTTP is served on a loopback address, of either family, alone; any other address
     // needs a certificate and a key, and the refusal names the setting.
-    // Verifies: SEC-rest-over-tls-in-hub
+    // Verifies: SEC-rest-tls-and-tenant-tokens
     #[test]
     fn plain_http_beyond_the_loopback_is_refused_naming_the_setting() {
         for loopback in ["127.0.0.1:8080", "127.1.2.3:8080", "[::1]:8080"] {
@@ -962,7 +962,7 @@ role = "ROLE"
         );
     }
 
-    // Verifies: SEC-rest-over-tls-in-hub
+    // Verifies: SEC-rest-tls-and-tenant-tokens
     #[test]
     fn a_certificate_without_its_key_is_refused() {
         for half in [
@@ -986,7 +986,7 @@ role = "ROLE"
 
     // The Icinga ingest is off without its section; its store lies in the state directory by
     // default under a UUID derived from the hub's, and the API is reached over HTTPS alone.
-    // Verifies: ARC-roles-by-composition
+    // Verifies: ARC-roles-and-protocol-crates
     #[test]
     fn the_icinga_ingest_reads_where_its_section_says() {
         assert!(parse("hub").unwrap().icinga.is_none());
@@ -1133,7 +1133,7 @@ role = "ROLE"
     // second to a day; it refuses the REST interface (API-versioned-rest-management §26) and the
     // receivers of the Icinga ingest beside it, but keeps the hub's own metric store.
     // Verifies: DAT-mysql-mode-ends-with-rest, API-versioned-rest-management
-    // Verifies: API-hub-link-drops-deleted-nodes
+    // Verifies: API-hub-link-protocol
     #[cfg(feature = "mysql")]
     #[test]
     fn the_setting_mysql_needs_its_section_and_takes_no_rest() {

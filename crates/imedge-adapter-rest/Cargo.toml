@@ -9,14 +9,14 @@ publish.workspace = true
 
 [dependencies]
 imedge-app.workspace = true
-# The REST adapter on axum, its OpenAPI document from utoipa (OPS-crates-chosen-per-port §7).
+# The REST adapter on axum, its OpenAPI document from utoipa (OPS-one-crate-per-port §7).
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 utoipa = "5"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
-# HTTPS on rustls with ring, as the hub link (SEC-rest-over-tls-in-hub §3).
+# HTTPS on rustls with ring, as the hub link (SEC-rest-tls-and-tenant-tokens §3).
 rustls.workspace = true
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 uuid.workspace = true

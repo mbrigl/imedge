@@ -79,7 +79,7 @@ fn target_of(case: &str, listening: &TcpListener) -> (Target, Option<Socket>) {
     }
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn the_tcp_scenario_returns_what_the_php_node_returns() {
     let golden: Value = serde_json::from_str(include_str!("golden/php-tcp-check.json")).unwrap();

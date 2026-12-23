@@ -1,4 +1,4 @@
-//! A client of the rrdcached protocol, written in this project (OPS-crates-chosen-per-port §5):
+//! A client of the rrdcached protocol, written in this project (OPS-one-crate-per-port §5):
 //! one command per line, and an answer whose first line starts with a count. A negative count
 //! is an error with its message; otherwise the count of lines that follow.
 
@@ -53,7 +53,7 @@ impl RrdCached {
 
     /// The connection, where the peer of `socket` is the process `pid`, the rrdcached the node
     /// started; refused otherwise, before a command was sent
-    /// (SEC-root-checks-helper-peers). The kernel took the peer's process when it
+    /// (SEC-helper-sockets-guarded). The kernel took the peer's process when it
     /// listened (`SO_PEERCRED`), so a socket that another process put in place of rrdcached's
     /// names that process.
     ///

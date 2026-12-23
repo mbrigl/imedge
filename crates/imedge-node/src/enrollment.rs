@@ -25,15 +25,15 @@
 //! `O_NOFOLLOW` and no `..` (`crate::no_follow`), and reads, writes, and renames the files through
 //! the directories it opened, none through a link. It reads the configuration so before it sends
 //! the request, and adds the section `[hub-link]` so, with the old file's owner, group, and
-//! permission bits (SEC-root-walks-to-the-configuration). Run as root, it works in directories the
+//! permission bits (SEC-root-commands-walk-and-give). Run as root, it works in directories the
 //! service user owns, which could swap a directory for a link while the request travels: the
 //! writes still land in the directory the command opened.
 //!
 //! Where the command runs as root, it gives the service user, which renews the files as it runs
-//! the node (API-node-renews-over-hub-link), what its walk made: the pending key, and with it the
+//! the node (API-hub-link-protocol), what its walk made: the pending key, and with it the
 //! key, the certificate, and the CA certificate, each on the descriptor that made it, and the
-//! directory of each where it is root's and empty (SEC-root-gives-what-it-made). Before it writes
-//! anything, it refuses a directory on the way that the service user cannot enter, and a
+//! directory of each where it is root's and empty (SEC-root-commands-walk-and-give). Before it
+//! writes anything, it refuses a directory on the way that the service user cannot enter, and a
 //! directory of a file that exists and that the service user cannot write to, naming the chown,
 //! as the migration refuses a metric store; its second pass checks that again on the directory it
 //! writes through. It refuses a pending key of root's, naming the chown, and one of a third user,
@@ -82,10 +82,10 @@ pub struct Destination<'a> {
     pub address: Option<&'a str>,
     pub pki: Option<&'a Path>,
     /// The command's effective uid, which `main.rs` read: root's, where the command gives its
-    /// files away (SEC-root-gives-what-it-made §2).
+    /// files away (SEC-root-commands-walk-and-give §6).
     pub root: u32,
     /// The service user, which renews the files as it runs the node
-    /// (API-node-renews-over-hub-link); `None` where the files stay the command's user's.
+    /// (API-hub-link-protocol); `None` where the files stay the command's user's.
     pub owner: Option<ServiceUser>,
 }
 
@@ -377,7 +377,7 @@ impl Opened {
 
 /// Replaces `path` by `content` of mode `mode`: a new file beside it, synced, renamed, and the
 /// directory synced. The renewal writes its files so, as the service user; the configuration is
-/// replaced through the walk instead (SEC-root-walks-to-the-configuration §3).
+/// replaced through the walk instead (SEC-root-commands-walk-and-give §20).
 pub(crate) fn durable(path: &Path, content: &[u8], mode: u32) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     if let Some(dir) = path.parent()
@@ -415,7 +415,7 @@ pub(crate) fn sync_directory(path: &Path) -> std::io::Result<()> {
 /// the configuration `path`, and keeps the file as it was where the result does not load. It reads
 /// the file, replaces it with its owner, group, and permission bits, reads the result, and puts
 /// the old text back, each through the walk `named`, which follows no link
-/// (SEC-root-walks-to-the-configuration §3).
+/// (SEC-root-commands-walk-and-give §20).
 fn add_section(
     path: &Path,
     address: &str,
@@ -510,8 +510,8 @@ mod tests {
     // The section [hub-link] that an enrollment adds names the hub's address, its UUID, and the
     // files, and the configuration loads with it; the rest of the file stays as it was. Where the
     // result does not load, the old text is put back through the walk, with the group and the
-    // mode of the file (SEC-root-walks-to-the-configuration §3, D52).
-    // Verifies: SEC-tokens-name-node-until-switch, SEC-root-walks-to-the-configuration
+    // mode of the file (SEC-root-commands-walk-and-give §20, D52).
+    // Verifies: SEC-tokens-name-node-until-switch, SEC-root-commands-walk-and-give
     #[test]
     fn the_added_section_names_the_hub_and_the_files_and_keeps_the_rest() {
         let dir =
@@ -563,7 +563,7 @@ mod tests {
     // old one's place, not a write in place. It refuses a link in the file's place and changes
     // nothing where it leads. The test's user stands for root and the
     // service user, and a group of its own besides its own for the service user's group.
-    // Verifies: SEC-root-walks-to-the-configuration
+    // Verifies: SEC-root-commands-walk-and-give
     #[test]
     fn the_rewritten_configuration_keeps_its_group_and_mode_and_refuses_a_link() {
         let dir = std::env::temp_dir().join(format!("imedge-enroll-kept-{}", std::process::id()));
@@ -610,8 +610,8 @@ mod tests {
 
     // Review 1 of ticket 04 of the backlog plan, lesser 2: the enrollment parses a pending key
     // it reads for the service user as a key before it uses it. A file that holds no key is
-    // refused, naming it, and stays its owner's (SEC-root-gives-what-it-made §6).
-    // Verifies: SEC-tokens-name-node-until-switch, SEC-root-gives-what-it-made
+    // refused, naming it, and stays its owner's (SEC-root-commands-walk-and-give §14).
+    // Verifies: SEC-tokens-name-node-until-switch, SEC-root-commands-walk-and-give
     #[test]
     fn the_enrollment_gives_no_pending_file_that_is_no_key() {
         use std::os::unix::fs::MetadataExt as _;

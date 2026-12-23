@@ -10,24 +10,21 @@
 The PHP hub keeps the central inventory, targets, credentials, and tenants in MySQL or MariaDB,
 in the schema of `inventory-feature`. The Icinga Web 2 module reads and writes that database
 directly ([target architecture](../reference/de/zielarchitektur.md)). The PHP hub has no high
-availability. The hub becomes Rust in step 2 of the migration, after every edge node runs Rust
-([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). An installation with
-Icinga Web 2 runs the hub on the PHP hub's MySQL database
-([DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md)). This ADR decides the
-default store of every other installation.
-
-On 2026-11-30 the maintainer asked to evaluate that store again for its purpose and to choose the
-best alternative, other than MySQL. MySQL or MariaDB stays only as the optional compatibility mode
-for today's Icinga Web 2, compiled in only through an explicit Cargo feature, which a separate ADR
-decides.
+availability. The hub became Rust in step 2 of the migration, for installations whose edge nodes
+all run Rust ([API-mixed-operation-compatible](API-mixed-operation-compatible.md)). An
+installation with Icinga Web 2 runs the hub on the PHP hub's MySQL database
+([DAT-mysql-mode-ends-with-rest](DAT-mysql-mode-ends-with-rest.md)). This ADR decides the default
+store of every other installation. MySQL or MariaDB is not that default; it stays only the
+optional compatibility mode for today's Icinga Web 2, compiled in only through an explicit Cargo
+feature.
 
 **What the store holds.** Inventory records, targets, credentials, tenants, nodes, discovery
 rules and candidates, places, racks, devices, RRD file entries, reference data, and the stream
 position of each node. The PHP schema has about 40 tables in eight areas, with few foreign keys
 and a tenant column on most objects ([central schema](../../schema/php-hub/central-schema.md)).
 Measurements stay in RRD files on the nodes
-([DAT-metrics-stay-local-sensor-excepted](DAT-metrics-stay-local-sensor-excepted.md)), so the store
-holds no time series.
+([DAT-metrics-local-sensor-value-travels](DAT-metrics-local-sensor-value-travels.md)), so the
+store holds no time series.
 
 **The workload.** One hub process writes; it has no high availability (Non-Goals). It writes
 batched upserts from the change streams of up to 100 edge nodes, in order per node. Q-6 asks for
@@ -47,13 +44,14 @@ migrates its schema, and encrypts the credentials at rest (Q-4).
   its format.
 - Q-1: the hub stores at least as many changes per second as the PHP hub on the same hardware.
   The baseline benchmark measured the PHP hub at 19,169 changes per second on 2026-11-29. That
-  figure is context; clause 17 compares with the PHP figure of the same window. The maintainer
-  decided on 2026-11-30 that the judgement is strict: no tolerance below the PHP figure.
+  figure is context; clause 17 compares with the PHP figure of the same window. The judgement is
+  strict: no tolerance below the PHP figure.
   One batched writer serves it, as the PHP hub's ingest batches. WAL lets the reads of REST run
   beside that writer.
 - Durability: the position the hub asks from acknowledges every change up to it, and the edge node
-  may then trim them ([API-hub-node-protocol §7](API-hub-node-protocol.md)). In WAL mode,
-  `synchronous=NORMAL` lets a power loss or an operating system crash roll back the last commits.
+  may then trim them ([API-hub-link-protocol §8](API-hub-link-protocol.md)).
+  In WAL mode, `synchronous=NORMAL` lets a power loss or an operating system crash roll back the
+  last commits.
   A position acknowledged from such a commit would lose changes the edge node no longer holds. So
   every ingest commit must reach the disk before the hub acknowledges it. `synchronous=FULL` syncs
   the WAL at each commit; batched commits spread that sync over many changes, and the benchmark of
@@ -65,8 +63,9 @@ migrates its schema, and encrypts the credentials at rest (Q-4).
 - Q-4: credentials never rest in plain text on a hub in this mode.
 - The mission asks for fewer moving parts. A database server adds a service per installation and
   serves no client but the hub.
-- [ARC-hexagonal-ports-adapters](ARC-hexagonal-ports-adapters.md) keeps the store behind the
-  inventory repository and the configuration source. A later store replaces one adapter.
+- [ARC-roles-and-protocol-crates](ARC-roles-and-protocol-crates.md) keeps the store
+  behind the inventory repository and the configuration source. A later store replaces one
+  adapter.
 - [DAT-embedded-store-replaces-redis](DAT-embedded-store-replaces-redis.md) puts the state store
   of every node into redb, a key-value store without a query language.
 
@@ -117,7 +116,7 @@ schema this project owns.
 16. A reading connection must not hold a read transaction beyond the one request it serves.
 17. The hub must store at least as many changes per second in the central database as the PHP
     hub (Q-1). The benchmark must measure both back to back in one quiet window on the same
-    hardware. A figure below the PHP figure is a finding the plan must resolve, not a tolerance.
+    hardware. A figure below the PHP figure is a finding that must be resolved, not a tolerance.
 18. The writer must commit the stream position of each node in the same transaction as that
     node's changes.
 19. The writing connection must run SQLite with `synchronous=FULL`. The hub must acknowledge a
@@ -127,13 +126,14 @@ schema this project owns.
 
 - high availability of the hub;
 - the optional MySQL mode, which
-  [DAT-hub-optionally-on-php-mysql](DAT-hub-optionally-on-php-mysql.md) decides, and
+  [DAT-mysql-mode-ends-with-rest](DAT-mysql-mode-ends-with-rest.md) decides, and
   the Cargo feature that compiles the MySQL client in;
-- where the key of the credentials lives.
+- where the key of the credentials lives, which
+  [SEC-hub-credential-key-in-file](SEC-hub-credential-key-in-file.md) decides.
 
 ## Latitude
 
-- The SQL client crate is the one [OPS-crates-chosen-per-port](OPS-crates-chosen-per-port.md)
+- The SQL client crate is the one [OPS-one-crate-per-port](OPS-one-crate-per-port.md)
   names; this decision needs only bundled SQLite through `libsqlite3-sys`.
 - How the schema stores the fields of an inventory record, as columns or as JSON text, needs no
   ADR.
@@ -199,8 +199,6 @@ schema this project owns.
   [GlueSQL](https://github.com/gluesql/gluesql)
 - [Central schema of the PHP hub](../../schema/php-hub/central-schema.md)
 - [Target architecture, sections 2 and 11](../reference/de/zielarchitektur.md)
-- Prior art: the unreviewed branch `wip/rust-migration-14`, a SQLite adapter on `sqlx` 0.9 with
-  its bundled source, WAL mode, and AES-GCM sealed credentials
 
 ## Consequences
 
@@ -225,36 +223,63 @@ schema this project owns.
   serves them.
 - Negative / trade-offs: Icinga Web 2 cannot read an SQLite database; an installation with Icinga
   Web 2 runs the MySQL mode.
-- Follow-ups: the build that carries the MySQL client for the import, since the separate ADR puts
-  that client behind a Cargo feature.
-- Follow-ups: the key of the credentials at rest, where it lives and how a backup carries it.
+- Negative / trade-offs: the import reads MySQL through the MySQL client, so only a build with the
+  Cargo feature of the MySQL mode carries it. A build without the feature refuses the import and
+  names the feature.
 - Follow-ups: Turso at 1.0, weighed against Q-2 and this decision.
 
 ## Enforcement
 
 Integration tests cite this ADR with `Verifies:`. They assert:
 
-- an imported MySQL database of a PHP hub yields the same inventory, targets, and tenants;
+- an imported MySQL database of a PHP hub yields the same inventory, targets, and tenants:
+  `a_php_hubs_database_and_its_import_hold_the_same_inventory` in
+  `crates/imedge-hub/tests/import.rs`;
 - every credential in the database is encrypted, after the import and after a write through the
-  hub;
-- the import refuses a non-empty target database;
-- the database of the PHP hub is unchanged after the import;
-- a backup taken while the hub writes opens and holds the same inventory, and the hub writes it;
-- the database file is readable by the service user only;
-- a second hub refuses to open a database file that a running hub holds.
+  hub: `the_store_writes_the_snapshot_once_with_each_secret_sealed` in
+  `crates/imedge-adapter-sqlite/tests/import.rs`,
+  `a_credential_is_sealed_in_the_database_and_its_copy_and_opens_after_a_restart` in
+  `crates/imedge-adapter-sqlite/tests/credentials.rs`, and
+  `an_admin_token_writes_targets_and_credentials_and_no_secret_leaves_the_hub` in
+  `crates/imedge-hub/tests/credentials.rs`;
+- the import refuses a non-empty target database:
+  `an_import_into_a_database_that_holds_inventory_is_refused` in
+  `crates/imedge-hub/tests/import.rs`;
+- the database of the PHP hub is unchanged after the import:
+  `the_command_imports_a_php_hubs_database_and_reports_what_it_keeps_otherwise` in
+  `crates/imedge-hub/tests/import.rs`;
+- a backup taken while the hub writes opens and holds the same inventory, and the hub writes it:
+  `the_backup_of_a_running_hub_is_written_by_the_hub` in `crates/imedge-hub/tests/store.rs`, and
+  `a_copy_taken_while_the_store_writes_opens_and_is_consistent` in
+  `crates/imedge-adapter-sqlite/tests/store.rs`;
+- the database file is readable by the service user only:
+  `the_database_its_wal_its_lock_and_its_copy_are_the_users_alone` in
+  `crates/imedge-adapter-sqlite/tests/store.rs`;
+- a second hub refuses to open a database file that a running hub holds:
+  `a_second_hub_on_the_same_database_refuses_to_start_naming_it` in
+  `crates/imedge-hub/tests/store.rs`, and `a_second_store_on_a_held_database_is_refused_naming_it`
+  in `crates/imedge-adapter-sqlite/tests/store.rs`.
 
-The build script asserts:
+The build script `scripts/check-build.sh`, tested by `scripts/test-check-build.sh`, asserts:
 
 - `libsqlite3-sys` builds with its bundled source;
 - no feature that loads SQLite extensions is enabled;
 - `cargo tree -i cc` lists only `ring` and `libsqlite3-sys`.
 
+The test `the_bundled_sqlite_cannot_load_an_extension` in
+`crates/imedge-adapter-sqlite/tests/store.rs` asserts the same of the built library.
+
 Two further tests hold clauses 18 and 19:
 
 - A test of the SQLite adapter asserts that the writing connection reports `synchronous` as FULL,
-  the value 2 of the pragma.
+  the value 2 of the pragma: `the_writing_connection_syncs_each_commit` in
+  `crates/imedge-adapter-sqlite/tests/store.rs`.
 - An integration test kills the hub's process during ingest. It asserts that the hub then asks
-  from no position above the changes it committed, and that no change is lost or written twice.
+  from no position above the changes it committed, and that no change is lost or written twice:
+  `the_hub_holds_the_records_of_the_nodes_state_store_across_restarts` in
+  `crates/imedge-hub/tests/change_streams.rs`.
+
+Further tests cite this ADR with `Verifies:`.
 
 **Not mechanically decidable:** that a commit survives a power loss. A test cannot cut the power
 of the Dev Container. A copy of the files without the sync of the WAL models the operating system

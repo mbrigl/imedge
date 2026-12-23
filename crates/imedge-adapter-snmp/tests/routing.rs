@@ -1,7 +1,7 @@
 //! BGP peers and VRFs read over SNMP: the agent of async-snmp, in process, serves the synthetic
 //! walks of `crates/imedge-domain/tests/routing/` per community, and the node plans its targets,
 //! polls them through this adapter and `SnmpPollCollector`, and maps the answers with the
-//! scenarios (ARC-protocol-neutral-scenarios).
+//! scenarios (ARC-scenarios-neutral-in-domain).
 //!
 //! The ticket asks for two FRR containers with a BGP session in the default VRF and in another
 //! one. The Dev Container runs no container engine, so the agents stand in for FRR: each serves a
@@ -198,7 +198,7 @@ fn peers(scenario: &Scenario, collector: &SnmpPollCollector, target: Target) -> 
         .collect()
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn two_frr_routers_report_their_peers_with_the_vrf_of_each() {
     let runtime = runtime();
@@ -245,7 +245,7 @@ fn two_frr_routers_report_their_peers_with_the_vrf_of_each() {
 /// such as those of the lab, instead of the captures. A VRF other than the default needs
 /// `NET_ADMIN`, which the Dev Container lacks; the test of the synthetic walks above stands in
 /// for it.
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn two_frr_routers_of_the_dev_container_report_each_other_as_peers() {
     let runtime = runtime();
@@ -333,7 +333,7 @@ fn vrf_peer(asn: u32) -> String {
     )
 }
 
-// Verifies: ARC-protocol-neutral-scenarios
+// Verifies: ARC-scenarios-neutral-in-domain
 #[test]
 fn a_cisco_router_serves_each_vrf_in_its_context_and_the_rows_map_to_that_vrf() {
     let runtime = runtime();
