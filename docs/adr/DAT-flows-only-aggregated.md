@@ -1,6 +1,6 @@
 # DAT-flows-only-aggregated: Flows are kept only as aggregated measurements
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-18
 - **Deciders:** Project maintainer
 - **Applies to:** flow collectors and flow data
