@@ -272,4 +272,52 @@ mod tests {
             }
         }
     }
+
+    // Verifies: Q-4
+    #[test]
+    fn no_claim_of_a_trap_shows_its_community_or_user_to_a_formatter() {
+        use crate::traps::{Claim, Level, TrapVersion};
+
+        let secret = "public";
+        // The bytes of the secret as a derived `Debug` of a byte slice lists them.
+        let bytes = secret
+            .bytes()
+            .map(|b| b.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let credential = ();
+        let claims: [Claim<'_, ()>; 5] = [
+            Claim::Community {
+                version: TrapVersion::V1,
+                community: secret.as_bytes(),
+            },
+            Claim::Community {
+                version: TrapVersion::V2c,
+                community: secret.as_bytes(),
+            },
+            Claim::User {
+                user: secret.as_bytes(),
+                level: Level::NoAuthNoPriv,
+                checked_with: None,
+            },
+            Claim::User {
+                user: secret.as_bytes(),
+                level: Level::AuthNoPriv,
+                checked_with: Some(&credential),
+            },
+            Claim::User {
+                user: secret.as_bytes(),
+                level: Level::AuthPriv,
+                checked_with: Some(&credential),
+            },
+        ];
+        for claim in claims {
+            for text in [format!("{claim:?}"), format!("{claim:#?}")] {
+                let packed: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                assert!(!text.contains(secret), "{secret} in {text}");
+                assert!(!packed.contains(&bytes), "the bytes of {secret} in {text}");
+                assert!(text.contains("***"), "{text}");
+            }
+        }
+    }
 }

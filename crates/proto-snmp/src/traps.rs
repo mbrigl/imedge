@@ -23,6 +23,7 @@
 //! a user, or a key, save what the caller hands it as the names of credentials it cannot check.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -81,7 +82,7 @@ pub enum Level {
 }
 
 /// What a trap claims of its sender, as the receiver decoded it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub enum Claim<'a, C> {
     /// An SNMPv1 or SNMPv2c trap or inform with its community.
     Community {
@@ -95,6 +96,30 @@ pub enum Claim<'a, C> {
         level: Level,
         checked_with: Option<&'a C>,
     },
+}
+
+/// To a formatter, a claim shows its version, its level, and whether a credential checked it, but
+/// neither its community nor its user, so that no log line carries them (Q-4).
+impl<C> fmt::Debug for Claim<'_, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Claim::Community { version, .. } => f
+                .debug_struct("Community")
+                .field("version", version)
+                .field("community", &format_args!("***"))
+                .finish(),
+            Claim::User {
+                level,
+                checked_with,
+                ..
+            } => f
+                .debug_struct("User")
+                .field("user", &format_args!("***"))
+                .field("level", level)
+                .field("checked", &checked_with.is_some())
+                .finish(),
+        }
+    }
 }
 
 /// A trap or inform in the form of SNMPv2: an SNMPv1 trap takes the trap OID that RFC 3584 §3.1
