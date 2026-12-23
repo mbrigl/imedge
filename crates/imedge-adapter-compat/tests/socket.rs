@@ -124,10 +124,10 @@ fn serving(rpc: CompatRpc, name: &str, test: impl FnOnce(&PathBuf)) {
     let rpc = Arc::new(rpc);
     let stop = AtomicBool::new(false);
     thread::scope(|s| {
-        let server = s.spawn(|| rpc.clone().serve(&socket, &stop));
-        while !socket.exists() {
-            thread::sleep(Duration::from_millis(10));
-        }
+        // The file of a socket exists from bind(2) on, but a connect is refused until listen(2);
+        // `bind` returns after both, so each connect of the test finds the socket listening.
+        let listener = imedge_adapter_compat::bind(&socket).unwrap();
+        let server = s.spawn(|| rpc.clone().serve_on(listener, &socket, &stop));
         test(&socket);
         stop.store(true, Ordering::Release);
         server.join().unwrap().unwrap();
@@ -174,10 +174,10 @@ fn the_socket_routes_by_target_and_answers_as_the_php_node() {
     let rpc = Arc::new(CompatRpc::new(node(None)));
     let stop = AtomicBool::new(false);
     thread::scope(|s| {
-        let server = s.spawn(|| rpc.clone().serve(&socket, &stop));
-        while !socket.exists() {
-            thread::sleep(Duration::from_millis(10));
-        }
+        // The file of a socket exists from bind(2) on, but a connect is refused until listen(2);
+        // `bind` returns after both, so each connect of the test finds the socket listening.
+        let listener = imedge_adapter_compat::bind(&socket).unwrap();
+        let server = s.spawn(|| rpc.clone().serve_on(listener, &socket, &stop));
         let twice = imedge_adapter_compat::bind(&socket).expect_err("the socket is in use");
         assert_eq!(twice.kind(), std::io::ErrorKind::AddrInUse);
         let stores = call(
