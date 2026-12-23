@@ -1,5 +1,5 @@
 //! The wiring of the edge node: the adapters the role edge wires to the ports of the application
-//! crate (ARC-composition-roots-only-wire §5, ARC-roles-by-composition). The hub is the crate
+//! crate (ARC-protocol-crates-beside-the-core §5, ARC-roles-by-composition). The hub is the crate
 //! `imedge-hub` (ARC-roles-by-composition §5). The peer links and the change stream as the PHP
 //! hub's rows join behind `#[cfg(feature = "php-hub")]`.
 

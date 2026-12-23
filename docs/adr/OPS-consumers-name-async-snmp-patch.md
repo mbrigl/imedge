@@ -1,7 +1,7 @@
 # OPS-consumers-name-async-snmp-patch: Each workspace that builds the SNMP protocol crate names the patched async-snmp of this repository in its own patch section
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-12-22
+- **Status:** 🟢 accepted
+- **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** the SNMP protocol crate, its README, its tests of the patched behaviour, and the `[patch.crates-io]` entry of every workspace that builds it
 

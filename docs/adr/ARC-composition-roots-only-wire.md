@@ -1,6 +1,6 @@
 # ARC-composition-roots-only-wire: Ports and adapters, wired by a composition root per role
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [ARC-protocol-crates-beside-the-core](ARC-protocol-crates-beside-the-core.md)
 - **Date:** 2026-12-07
 - **Deciders:** Project maintainer
 - **Applies to:** all crates under crates/

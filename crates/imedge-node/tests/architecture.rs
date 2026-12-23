@@ -1,4 +1,5 @@
-//! The structural test of the shape (ARC-composition-roots-only-wire): it reads `cargo metadata` of
+//! The structural test of the shape (ARC-protocol-crates-beside-the-core): it reads
+//! `cargo metadata` of
 //! the workspace and fails on a dependency against the rules of the ADR.
 //!
 //! - The domain crate depends on pure utility crates only (§1, §2).
@@ -31,7 +32,7 @@
 //!   MySQL adapter reaches no `imedge-wire` (§7, §8). The manifests' declarations decide, since
 //!   `cargo metadata` resolves the default features alone.
 //! - Neither composition crate starts a process outside its tests
-//!   (ARC-composition-roots-only-wire §9): the search reads the `src/` of each and finds
+//!   (ARC-protocol-crates-beside-the-core §9): the search reads the `src/` of each and finds
 //!   `Command` of a `process` module, such as `std::process::Command`, outside the items under
 //!   `#[cfg(test)]` and the files of modules declared there. A comment or a string is no code; a
 //!   `Command` reached by another name, such as a renamed import, escapes it.
@@ -244,7 +245,7 @@ fn violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-composition-roots-only-wire, OPS-cargo-tests-name-all-failures
+// Verifies: ARC-protocol-crates-beside-the-core, OPS-cargo-tests-name-all-failures
 #[test]
 fn the_workspace_keeps_the_shape_of_ports_and_adapters() {
     let graph = graph(&metadata());
@@ -266,7 +267,7 @@ fn with_dependency(krate: &str, dep: &str) -> Graph {
     graph
 }
 
-// Verifies: ARC-composition-roots-only-wire
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn the_domain_depending_on_tokio_fails() {
     let found = violations(&with_dependency(DOMAIN, "tokio"));
@@ -280,7 +281,7 @@ fn the_domain_depending_on_tokio_fails() {
     );
 }
 
-// Verifies: ARC-composition-roots-only-wire
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn a_forbidden_crate_reached_through_another_fails() {
     let mut graph = with_dependency(DOMAIN, "serde");
@@ -296,7 +297,7 @@ fn a_forbidden_crate_reached_through_another_fails() {
     );
 }
 
-// Verifies: ARC-composition-roots-only-wire
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn the_application_depending_on_an_adapter_fails() {
     let found = violations(&with_dependency(APPLICATION, "imedge-adapter-systemd"));
@@ -308,7 +309,7 @@ fn the_application_depending_on_an_adapter_fails() {
     );
 }
 
-// Verifies: ARC-composition-roots-only-wire, ARC-roles-by-composition
+// Verifies: ARC-protocol-crates-beside-the-core, ARC-roles-by-composition
 #[test]
 fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
     for root in ROOTS {
@@ -324,7 +325,7 @@ fn each_composition_crate_may_wire_adapters_and_no_other_crate() {
     );
 }
 
-// Verifies: ARC-composition-roots-only-wire
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn an_adapter_depending_on_another_adapter_fails() {
     let mut graph = with_dependency("imedge-adapter-systemd", "imedge-adapter-other");
@@ -341,7 +342,7 @@ fn an_adapter_depending_on_another_adapter_fails() {
     );
 }
 
-// Verifies: ARC-composition-roots-only-wire
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn an_adapter_without_the_application_crate_fails() {
     let mut graph = graph(&metadata());
@@ -1478,7 +1479,7 @@ fn process_violations(files: &[(String, String)]) -> Vec<String> {
         if starts_a_process(&code) {
             found.push(format!(
                 "{path} starts a process outside its tests, which only an adapter may \
-                 (ARC-composition-roots-only-wire §9)"
+                 (ARC-protocol-crates-beside-the-core §9)"
             ));
         }
     }
@@ -1542,7 +1543,7 @@ fn composition_sources() -> Vec<(String, String)> {
 
 // Ticket 02 of the revision of 2026-12-07, criterion 1: neither composition crate starts a
 // process outside its tests.
-// Verifies: ARC-composition-roots-only-wire
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn the_composition_crates_start_no_process() {
     let files = composition_sources();
@@ -1560,7 +1561,7 @@ fn the_composition_crates_start_no_process() {
 // Ticket 02 of the revision of 2026-12-07, criterion 2: a composition crate that starts a process
 // outside its tests is found, and the file named; one in its tests, a comment, or a string is
 // not.
-// Verifies: ARC-composition-roots-only-wire
+// Verifies: ARC-protocol-crates-beside-the-core
 #[test]
 fn a_composition_crate_that_starts_a_process_is_found() {
     let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
@@ -1600,13 +1601,13 @@ fn a_composition_crate_that_starts_a_process_is_found() {
         process_violations(&files),
         [
             "src/after.rs starts a process outside its tests, which only an adapter may \
-             (ARC-composition-roots-only-wire §9)",
+             (ARC-protocol-crates-beside-the-core §9)",
             "src/grouped.rs starts a process outside its tests, which only an adapter may \
-             (ARC-composition-roots-only-wire §9)",
+             (ARC-protocol-crates-beside-the-core §9)",
             "src/switch.rs starts a process outside its tests, which only an adapter may \
-             (ARC-composition-roots-only-wire §9)",
+             (ARC-protocol-crates-beside-the-core §9)",
             "src/tokio.rs starts a process outside its tests, which only an adapter may \
-             (ARC-composition-roots-only-wire §9)",
+             (ARC-protocol-crates-beside-the-core §9)",
         ]
     );
 }
@@ -1846,7 +1847,7 @@ fn protocol_violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here
+// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here, G-12
 #[test]
 fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     let graph = graph_with_dev();
@@ -1857,12 +1858,23 @@ fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here
+// Verifies: ARC-protocol-crates-beside-the-core, OPS-protocol-crates-start-here, G-12
 #[test]
 fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(
         protocol_violations(&with_dev_graph_dependency("proto-tcp", DOMAIN)),
         ["the protocol crate proto-tcp depends on imedge-domain, a crate of this workspace"]
+    );
+    assert_eq!(
+        protocol_violations(&with_dev_graph_dependency("proto-tcp", APPLICATION)),
+        ["the protocol crate proto-tcp depends on imedge-app, a crate of this workspace"]
+    );
+    assert_eq!(
+        protocol_violations(&with_dev_graph_dependency(
+            "proto-tcp",
+            "imedge-adapter-snmp"
+        )),
+        ["the protocol crate proto-tcp depends on imedge-adapter-snmp, a crate of this workspace"]
     );
     let mut graph = with_dev_graph_dependency("proto-tcp", "helper");
     graph
@@ -1884,7 +1896,7 @@ fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
 }
 
-// Verifies: ARC-protocol-crates-beside-the-core
+// Verifies: ARC-protocol-crates-beside-the-core, G-12
 #[test]
 fn a_dev_dependency_of_a_protocol_crate_on_the_core_is_found() {
     let mut metadata = metadata();

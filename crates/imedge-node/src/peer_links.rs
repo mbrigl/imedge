@@ -527,7 +527,7 @@ mod tests {
     // Criterion 3 of ticket 08 of takeover-hardening: the mesh the node's composition opens from
     // its configuration takes the default share of passed-on answers; only the tests choose
     // another.
-    // Verifies: ARC-composition-roots-only-wire, ARC-php-schema-in-shared-crate
+    // Verifies: ARC-protocol-crates-beside-the-core, ARC-php-schema-in-shared-crate
     #[test]
     fn the_composition_opens_links_with_the_default_share_of_passed_on_answers() {
         use std::os::unix::fs::PermissionsExt;

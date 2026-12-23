@@ -29,10 +29,9 @@ node certificates over the admin socket, import a PHP hub's database, compare th
 Rust hub in shadow operation, and switch the hub. The PHP
 node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
-[ARC-composition-roots-only-wire](adr/ARC-composition-roots-only-wire.md) and
+[ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md), with protocol crates beside the core
-that this node and the discovery solution share
-([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md), proposed);
+that this node and the discovery solution share;
 the way on is the plan under
 [`plan/rust-migration/`](plan/rust-migration/spec.md). The hub's plan closed with the design
 revision of 2026-12-07 (`docs/plan/hub/spec.md` in the history).
@@ -87,7 +86,7 @@ golden path and the test pattern an agent copies from are named here.
   IPv4-mapped IPv6 address and one of NAT64's `64:ff9b::/96` judged as IPv4. It performs no
   I/O
   and depends on pure utility crates only
-  ([ARC-composition-roots-only-wire](adr/ARC-composition-roots-only-wire.md)).
+  ([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md)).
   - Its build script reads every definition under `scenarios/` with `scenario/definition.rs`,
     fails the build on an error, naming the scenario, and embeds the files. It and the crate
     include `oid.rs`, the one reader of a dotted object identifier, which the SNMP port and
@@ -396,12 +395,12 @@ golden path and the test pattern an agent copies from are named here.
   adapter translates between its types and those of `imedge-app`
   ([ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md),
   [ARC-icinga-stays-at-the-edge](adr/ARC-icinga-stays-at-the-edge.md),
-  [ARC-scenarios-stay-in-domain](adr/ARC-scenarios-stay-in-domain.md), all proposed). Each stands
+  [ARC-scenarios-stay-in-domain](adr/ARC-scenarios-stay-in-domain.md)). Each stands
   under `crates/` as a member of this workspace with `publish = false`
-  ([OPS-protocol-crates-start-here](adr/OPS-protocol-crates-start-here.md), proposed), and carries
+  ([OPS-protocol-crates-start-here](adr/OPS-protocol-crates-start-here.md)), and carries
   `license = "MIT"`, its `LICENSE`, a `README.md`, and a `NOTICE.md` of what it rests on
-  ([OPS-protocol-crates-carry-their-notices](adr/OPS-protocol-crates-carry-their-notices.md),
-  proposed). The structural test `crates/imedge-node/tests/architecture.rs` knows a protocol crate
+  ([OPS-protocol-crates-carry-their-notices](adr/OPS-protocol-crates-carry-their-notices.md)).
+  The structural test `crates/imedge-node/tests/architecture.rs` knows a protocol crate
   by its prefix `proto-` and holds these rules. The crates `imedge-wire` and `imedge-link` depend
   on no crate of the core either, but serve the mesh and the hub link, not a monitored device, and
   are none.
@@ -432,8 +431,8 @@ golden path and the test pattern an agent copies from are named here.
     `[patch.crates-io]` entry a workspace that builds it adds; its test
     `des_and_3des_answers_with_a_whole_padding_block_are_read` answers from a stand-in agent of
     its own and fails without that patch
-    ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md),
-    proposed). `Sweep::start` sweeps the addresses its caller hands with one SNMPv2c get of the
+    ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md)).
+    `Sweep::start` sweeps the addresses its caller hands with one SNMPv2c get of the
     objects the caller names, sent with the caller's community at the caller's `Pacing` from a
     UDP socket of its own on two threads, and hands every answer to a request it sent to the
     caller's callback; an address the caller hands as skipped costs no request and receives no
@@ -730,7 +729,8 @@ golden path and the test pattern an agent copies from are named here.
   socket with it
   ([ARC-php-schema-in-shared-crate §3](adr/ARC-php-schema-in-shared-crate.md)). It is a crate of its
   own, not an adapter, because two adapters share it and no adapter may depend on another
-  ([ARC-composition-roots-only-wire §6](adr/ARC-composition-roots-only-wire.md)); the domain and
+  ([ARC-protocol-crates-beside-the-core §6](adr/ARC-protocol-crates-beside-the-core.md));
+  the domain and
   the application crate do not use it.
 - **`imedge-php-schema`** — the PHP hub's central schema as data
   ([ARC-php-schema-in-shared-crate §2, §7](adr/ARC-php-schema-in-shared-crate.md)): the
@@ -1711,7 +1711,7 @@ golden path and the test pattern an agent copies from are named here.
   of Icinga performance data, which the edge's program writes (`imedge import-php --beside-hub`)
   behind the port `EdgeProgram` of the systemd adapter, since the hub's crate does not depend on
   the edge's (`migrate_php.rs`); neither runs a process itself, which the structural test holds
-  (ARC-composition-roots-only-wire §9);
+  (ARC-protocol-crates-beside-the-core §9);
   `crates/imedge-contract-tests/switch-hub.py` follows the README's runbook *Switching the hub*
   against the PHP hub of `php-mesh.py`, with commands of its own in place of systemd; the README's
   *What the Dev Container proves* says what it covers, and that no test applies `systemd-tmpfiles`

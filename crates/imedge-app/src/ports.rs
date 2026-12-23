@@ -1,5 +1,5 @@
 //! The port traits. An adapter crate implements them; the composition root wires them
-//! (ARC-composition-roots-only-wire §4, §5).
+//! (ARC-protocol-crates-beside-the-core §4, §5).
 
 use std::io;
 
@@ -732,7 +732,7 @@ pub struct CentralRow {
 }
 
 /// The RRD files of one metric store, read by the comparison of the shadow operation
-/// ([`crate::compare`]). An adapter runs rrdtool for it (ARC-composition-roots-only-wire §9).
+/// ([`crate::compare`]). An adapter runs rrdtool for it (ARC-protocol-crates-beside-the-core §9).
 pub trait RrdFiles {
     /// Has the store's rrdcached write the values it holds of the file `path`, so that a read
     /// after it sees them; nothing where the reader speaks to no rrdcached.
@@ -787,7 +787,8 @@ pub enum ServiceAction<'a> {
     GiveStore(&'a Path),
 }
 
-/// The control of the services of the hub's host (ARC-composition-roots-only-wire §9): an adapter
+/// The control of the services of the hub's host (ARC-protocol-crates-beside-the-core §9): an
+/// adapter
 /// starts the processes, such as `systemctl`, or the commands the operator names.
 pub trait ServiceControl {
     /// Takes `action` and waits until it is done.
@@ -938,7 +939,7 @@ pub trait SwitchFiles {
 
 /// The edge's program, which writes the edge's part of a PHP node of the role all-in-one
 /// (ARC-roles-by-composition §3): an adapter runs it, so that the hub's crate does not depend on
-/// the edge's (ARC-roles-by-composition §5, ARC-composition-roots-only-wire §9).
+/// the edge's (ARC-roles-by-composition §5, ARC-protocol-crates-beside-the-core §9).
 pub trait EdgeProgram {
     /// The configuration of the edge node of the PHP node under `home`, beside the hub, read with
     /// the environment files `env_files` of the PHP node's unit.

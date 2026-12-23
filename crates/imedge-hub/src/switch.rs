@@ -1,7 +1,8 @@
 //! The switch of the PHP hub to the Rust hub (`imedge-hub switch`, the README's runbook *Switching
 //! the hub*), in the hub's MySQL mode and in its SQLite mode: the wiring of the use case
 //! [`imedge_app::switch`], which holds the order of the steps, the undo of each, and the refusals,
-//! and lists what each failure leaves (ARC-composition-roots-only-wire §8). This module reads the
+//! and lists what each failure leaves (ARC-protocol-crates-beside-the-core §8). This module reads
+//! the
 //! configuration and the PHP hub's files into the use case's plan, refusing, changing nothing,
 //! where it cannot, and implements the use case's ports of the hub's files ([`HubFiles`]) and of
 //! the PHP hub's table of instances and listeners ([`PhpHubRecords`]). The control of the

@@ -975,7 +975,7 @@ fn switch(args: &SwitchArgs) -> Result<(), String> {
         php_listeners: args.php_listeners.clone(),
         stopped_within: std::time::Duration::from_secs(args.stopped_within),
     };
-    // systemd's commands, or those the operator names (ARC-composition-roots-only-wire §9).
+    // systemd's commands, or those the operator names (ARC-protocol-crates-beside-the-core §9).
     let services = imedge_adapter_systemd::OperatorCommands {
         stop_php: args.stop_php.clone(),
         start_php: args.start_php.clone(),

@@ -1,7 +1,7 @@
 # OPS-pki-stays-until-mesh-ends: imedge-adapter-pki stays, and hivevm-pki and hivevm-tls are weighed again when the mixed operation has ended
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-12-22
+- **Status:** 🟢 accepted
+- **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** `crates/imedge-adapter-pki/` and its dependencies
 

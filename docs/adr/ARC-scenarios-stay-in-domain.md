@@ -1,7 +1,7 @@
 # ARC-scenarios-stay-in-domain: The scenario engine and the recorded walks stay in the domain until a second consumer needs them
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-12-22
+- **Status:** 🟢 accepted
+- **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** `crates/imedge-domain/src/scenario.rs`, `crates/imedge-domain/src/scenario/`, `crates/imedge-domain/src/profile.rs`, `crates/imedge-domain/src/profile/`, `crates/imedge-domain/src/recorded_walk.rs`, `scenarios/`, `profiles/`, and the walks under `crates/imedge-domain/tests/`
 
