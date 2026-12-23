@@ -51,6 +51,9 @@
 //!   `license = "MIT"`, `LICENSE`, `README.md`, and a `NOTICE.md` that names the repository of
 //!   each of its markers of im-edge, and stays unpublished while async-snmp is patched
 //!   (OPS-protocol-crates-start-here §2, §3, OPS-protocol-crates-carry-their-notices §1 to §3);
+//!   the `NOTICE.md` and the `README.md` of `proto-snmp` name, in backquotes, the function of each
+//!   local change of async-snmp that `vendor/NOTICE.md` lists, and that list names each file of
+//!   the copy under `vendor/async-snmp` that holds a comment `Local patch of imedge-rs`;
 //!   none names an SNMP set request (ARC-protocol-crates-beside-the-core §14) or holds a scenario,
 //!   a device profile, a reader of recorded walks, or a recorded walk
 //!   (ARC-scenarios-stay-in-domain §1, §2). Neither they nor the `src/` of the domain crate name
@@ -2213,6 +2216,275 @@ fn a_protocol_crate_without_its_licence_or_notices_is_found() {
     assert!(!async_snmp_patched(
         "[patch.crates-io]\nother = \"1\"\n[dependencies]\nasync-snmp = \"0.18\"\n"
     ));
+}
+
+/// The comment that marks each local change in the copy of async-snmp under `vendor/async-snmp`.
+const PATCH_MARK: &str = "Local patch of imedge-rs";
+
+/// A local change of async-snmp as `vendor/NOTICE.md` lists it: the function it names first, and
+/// the text of its item, its sub-items among it.
+struct LocalChange {
+    function: String,
+    text: String,
+}
+
+/// What the check of the local changes of async-snmp finds: the data of a finding, not its wording.
+#[derive(Debug, PartialEq)]
+enum PatchFinding {
+    /// `vendor/NOTICE.md` has no line that ends in "`Local patch of imedge-rs`:" followed by a
+    /// list, so no change could be read.
+    NoList,
+    /// A line of the list that is neither an item "- `<function>` in `<file>`" nor indented under
+    /// one.
+    Unread(String),
+    /// A file of `proto-snmp` that does not name, in backquotes, the function of a listed change.
+    Unnamed { file: String, function: String },
+    /// A file of the copy that holds the comment of a local change, and that no listed change
+    /// names.
+    Unlisted(String),
+}
+
+/// The files of `proto-snmp` that must name each local change it depends on.
+const PATCH_NAMERS: [&str; 2] = ["NOTICE.md", "README.md"];
+
+/// The local changes of async-snmp that `vendor/NOTICE.md` lists, with what its list holds that
+/// is no change.
+///
+/// The list follows the line that ends in "`Local patch of imedge-rs`:" and runs to the first
+/// blank line after it. An item at its top level opens with "- `<function>` in `<file>`", and an
+/// indented line belongs to the item above it, its sub-items among them; the reader refuses any
+/// other line, and a list it does not find or that holds no item.
+fn listed_changes(notice: &str) -> (Vec<LocalChange>, Vec<PatchFinding>) {
+    let opening = format!("`{PATCH_MARK}`:");
+    let mut after = notice
+        .lines()
+        .skip_while(|line| !line.trim_end().ends_with(&opening));
+    if after.next().is_none() {
+        return (Vec::new(), vec![PatchFinding::NoList]);
+    }
+    let lines = after
+        .skip_while(|line| line.trim().is_empty())
+        .take_while(|line| !line.trim().is_empty());
+    let (mut changes, mut unread) = (Vec::<LocalChange>::new(), Vec::new());
+    for line in lines {
+        if line.starts_with(char::is_whitespace) {
+            match changes.last_mut() {
+                Some(change) => {
+                    change.text.push('\n');
+                    change.text.push_str(line);
+                }
+                None => unread.push(PatchFinding::Unread(line.to_owned())),
+            }
+            continue;
+        }
+        let function = line
+            .strip_prefix("- `")
+            .and_then(|rest| rest.split_once('`'))
+            .filter(|(function, rest)| {
+                !function.is_empty() && !function.contains(' ') && rest.starts_with(" in `")
+            })
+            .map(|(function, _)| function.to_owned());
+        match function {
+            Some(function) => changes.push(LocalChange {
+                function,
+                text: line.to_owned(),
+            }),
+            None => unread.push(PatchFinding::Unread(line.to_owned())),
+        }
+    }
+    if changes.is_empty() && unread.is_empty() {
+        unread.push(PatchFinding::NoList);
+    }
+    (changes, unread)
+}
+
+/// The check of the local changes of async-snmp against `proto-snmp`: what `vendor/NOTICE.md`
+/// lists, `files` of the crate by path, and the paths of the copy's files that hold
+/// [`PATCH_MARK`].
+fn patch_findings(
+    vendor_notice: &str,
+    files: &[(String, String)],
+    marked: &[String],
+) -> Vec<PatchFinding> {
+    let (changes, mut found) = listed_changes(vendor_notice);
+    if found.contains(&PatchFinding::NoList) {
+        return found;
+    }
+    for file in PATCH_NAMERS {
+        let text = files
+            .iter()
+            .find(|(path, _)| path == file)
+            .map_or("", |(_, text)| text.as_str());
+        for change in &changes {
+            if !text.contains(&format!("`{}`", change.function)) {
+                found.push(PatchFinding::Unnamed {
+                    file: file.to_owned(),
+                    function: change.function.clone(),
+                });
+            }
+        }
+    }
+    for path in marked {
+        if !changes
+            .iter()
+            .any(|c| c.text.contains(&format!("`{path}`")))
+        {
+            found.push(PatchFinding::Unlisted(path.clone()));
+        }
+    }
+    found
+}
+
+/// The texts the check reads in the tree: `vendor/NOTICE.md`, the files of `proto-snmp`, and the
+/// paths of the copy's files that hold [`PATCH_MARK`].
+fn patch_inputs() -> (String, Vec<(String, String)>, Vec<String>) {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let notice = std::fs::read_to_string(format!("{root}/vendor/NOTICE.md")).unwrap();
+    let snmp = protocol_packages()
+        .into_iter()
+        .find(|p| p.name == "proto-snmp")
+        .expect("the workspace has the protocol crate proto-snmp");
+    let marked = files_under(std::path::Path::new(&format!("{root}/vendor/async-snmp")))
+        .into_iter()
+        .filter(|(_, text)| text.contains(PATCH_MARK))
+        .map(|(path, _)| path)
+        .collect();
+    (notice, snmp.files, marked)
+}
+
+/// The `NOTICE.md` and the `README.md` of `proto-snmp` name the function of each local change of
+/// async-snmp that `vendor/NOTICE.md` lists, and the list names each file of the copy that holds
+/// a comment `Local patch of imedge-rs`.
+#[test]
+fn proto_snmp_names_each_local_change_of_async_snmp() {
+    let (notice, files, marked) = patch_inputs();
+    assert_eq!(patch_findings(&notice, &files, &marked), []);
+}
+
+/// How a case of the check of the local changes changes the texts of the tree.
+#[derive(Debug)]
+enum PatchFixture {
+    /// The tree as it is.
+    Tree,
+    /// `proto-snmp/NOTICE.md` without the function named in backquotes, every time.
+    Unnamed(&'static str),
+    /// `vendor/NOTICE.md` with the line first in its list of changes.
+    Listed(&'static str),
+    /// A file of the copy at the path that holds the comment of a local change.
+    Marked(&'static str),
+    /// `vendor/NOTICE.md` with "begin `Local patch of imedge-rs`:" reworded.
+    Unlisting,
+}
+
+/// The cases of the check of the local changes of async-snmp: the fixture, and what the check
+/// finds on it, by reason and datum. `notice` is a finding of `NOTICE.md` of `proto-snmp`,
+/// `readme` one of its `README.md`, `unlisted` a file of the copy, `unread` a line of the list,
+/// and `nolist` a `vendor/NOTICE.md` without its list.
+const PATCH_CASES: &[(PatchFixture, &[(&str, &str)])] = &[
+    (PatchFixture::Tree, &[]),
+    (
+        PatchFixture::Unnamed("UdpTransportBuilder::build"),
+        &[("notice", "UdpTransportBuilder::build")],
+    ),
+    (
+        PatchFixture::Unnamed("decode_scoped_pdu"),
+        &[("notice", "decode_scoped_pdu")],
+    ),
+    (
+        PatchFixture::Listed("- `Agent::fourth` in `src/agent/mod.rs` does a fourth thing;"),
+        &[("notice", "Agent::fourth"), ("readme", "Agent::fourth")],
+    ),
+    (
+        PatchFixture::Marked("src/lib.rs"),
+        &[("unlisted", "src/lib.rs")],
+    ),
+    (
+        PatchFixture::Listed("- a change in `src/lib.rs` named by no function;"),
+        &[("unread", "- a change in `src/lib.rs` named by no function;")],
+    ),
+    (PatchFixture::Unlisting, &[("nolist", "")]),
+];
+
+/// The texts of the tree as `fixture` changes them. Each change asserts that it changed what it
+/// names, so that a case never runs on the tree unseen.
+fn patch_fixture(
+    fixture: &PatchFixture,
+    (notice, files, marked): &(String, Vec<(String, String)>, Vec<String>),
+) -> (String, Vec<(String, String)>, Vec<String>) {
+    let (mut notice, mut files, mut marked) = (notice.clone(), files.clone(), marked.clone());
+    let intro = format!("`{PATCH_MARK}`:\n\n");
+    match fixture {
+        PatchFixture::Tree => {}
+        PatchFixture::Unnamed(function) => {
+            let crate_notice = files.iter_mut().find(|(p, _)| p == "NOTICE.md").unwrap();
+            let named = format!("`{function}`");
+            assert!(crate_notice.1.contains(&named), "NOTICE.md names {named}");
+            crate_notice.1 = crate_notice.1.replace(&named, "a change");
+        }
+        PatchFixture::Listed(line) => {
+            assert!(notice.contains(&intro), "vendor/NOTICE.md opens its list");
+            notice = notice.replacen(&intro, &format!("{intro}{line}\n"), 1);
+        }
+        PatchFixture::Marked(path) => {
+            assert!(
+                !marked.iter().any(|m| m == path),
+                "{path} is no marked file"
+            );
+            marked.push((*path).to_owned());
+        }
+        PatchFixture::Unlisting => {
+            assert!(notice.contains(&intro), "vendor/NOTICE.md opens its list");
+            notice = notice.replace(&intro, "`Local changes`:\n\n");
+        }
+    }
+    (notice, files, marked)
+}
+
+/// A finding of the check by reason and datum, as [`PATCH_CASES`] writes it.
+fn patch_case_key(finding: &PatchFinding) -> (&'static str, String) {
+    match finding {
+        PatchFinding::NoList => ("nolist", String::new()),
+        PatchFinding::Unread(line) => ("unread", line.clone()),
+        PatchFinding::Unnamed { file, function } if file == "NOTICE.md" => {
+            ("notice", function.clone())
+        }
+        PatchFinding::Unnamed { file, function } => {
+            assert_eq!(file, "README.md");
+            ("readme", function.clone())
+        }
+        PatchFinding::Unlisted(path) => ("unlisted", path.clone()),
+    }
+}
+
+/// Each case of [`PATCH_CASES`] changes the texts of the tree and finds what the case names.
+#[test]
+fn a_local_change_of_async_snmp_that_proto_snmp_does_not_name_is_found() {
+    let tree = patch_inputs();
+    let (changes, unread) = listed_changes(&tree.0);
+    assert_eq!(unread, []);
+    assert!(
+        !changes.is_empty(),
+        "vendor/NOTICE.md lists the local changes"
+    );
+    assert!(!tree.2.is_empty(), "files of the copy hold {PATCH_MARK}");
+    let mut wrong = Vec::new();
+    for (fixture, expected) in PATCH_CASES {
+        let (notice, files, marked) = patch_fixture(fixture, &tree);
+        let found: Vec<(&str, String)> = patch_findings(&notice, &files, &marked)
+            .iter()
+            .map(patch_case_key)
+            .collect();
+        let expected: Vec<(&str, String)> = expected
+            .iter()
+            .map(|(r, d)| (*r, (*d).to_owned()))
+            .collect();
+        if found != expected {
+            wrong.push(format!(
+                "{fixture:?}: found {found:?}, expected {expected:?}"
+            ));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
 }
 
 /// The files of a protocol crate that ARC-scenarios-stay-in-domain §1 and §2 keep in the domain:
