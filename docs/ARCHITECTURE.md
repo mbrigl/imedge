@@ -31,10 +31,11 @@ node that this project replaces, and the interfaces it keeps, are described in
 [`reference/README.md`](reference/README.md). The structure follows
 [ARC-protocol-crates-beside-the-core](adr/ARC-protocol-crates-beside-the-core.md) and
 [ARC-roles-by-composition](adr/ARC-roles-by-composition.md), with protocol crates beside the core
-that this node and the discovery solution share;
-the way on is the plan under
-[`plan/rust-migration/`](plan/rust-migration/spec.md). The hub's plan closed with the design
-revision of 2026-12-07 (`docs/plan/hub/spec.md` in the history).
+that this node and the discovery solution share.
+The migration plan closed with the design revision of 2026-12-23
+(`docs/plan/rust-migration/spec.md` in the history), the hub's with that of 2026-12-07
+(`docs/plan/hub/spec.md` in the history). What step 1 left open, walks of real devices, waits in
+[`backlog/real-device-walks-wait-for-captures.md`](backlog/real-device-walks-wait-for-captures.md).
 
 Outside the system, once built: monitored devices (SNMP and further protocols), PHP nodes of the
 same mesh during the mixed operation, the central MySQL database, rrdcached and rrdtool, Icinga 2

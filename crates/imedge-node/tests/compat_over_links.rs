@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_adapter_php_hub::link::{
@@ -277,10 +276,10 @@ fn serving(rpc: &Arc<CompatRpc>, name: &str, test: impl FnOnce(&PathBuf)) {
     let socket = dir.join("node.sock");
     let stop = AtomicBool::new(false);
     thread::scope(|s| {
-        let server = s.spawn(|| rpc.clone().serve(&socket, &stop));
-        while !socket.exists() {
-            thread::sleep(Duration::from_millis(10));
-        }
+        // The file of a socket exists from bind(2) on, but a connect is refused until listen(2);
+        // `bind` returns after both, so each connect of the test finds the socket listening.
+        let listener = imedge_adapter_compat::bind(&socket).unwrap();
+        let server = s.spawn(|| rpc.clone().serve_on(listener, &socket, &stop));
         let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&socket)));
         stop.store(true, Ordering::Release);
         server.join().unwrap().unwrap();

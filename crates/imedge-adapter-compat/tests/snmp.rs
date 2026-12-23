@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
 
 use imedge_adapter_compat::CompatRpc;
 use imedge_app::Identities;
@@ -369,10 +368,10 @@ fn serving(rpc: CompatRpc, name: &str, test: impl FnOnce(&PathBuf)) {
     let rpc = Arc::new(rpc);
     let stop = AtomicBool::new(false);
     thread::scope(|s| {
-        let server = s.spawn(|| rpc.clone().serve(&socket, &stop));
-        while !socket.exists() {
-            thread::sleep(Duration::from_millis(10));
-        }
+        // The file of a socket exists from bind(2) on, but a connect is refused until listen(2);
+        // `bind` returns after both, so each connect of the test finds the socket listening.
+        let listener = imedge_adapter_compat::bind(&socket).unwrap();
+        let server = s.spawn(|| rpc.clone().serve_on(listener, &socket, &stop));
         // A test that fails stops the server too, so that it fails instead of waiting for it, and
         // with its own panic, not one of the server's.
         let tested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&socket)));

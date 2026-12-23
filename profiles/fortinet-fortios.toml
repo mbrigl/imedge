@@ -3,7 +3,8 @@
 # 12356 is IANA's number of Fortinet. A v2c community names a VDOM as community-vdom, as a
 # Fortinet knowledge base article on SNMP in VDOMs shows (https://community.fortinet.com/t5/
 # FortiGate/Technical-Tip-SNMP-monitoring-of-BGP-and-OSPF-neighbors-in/ta-p/192879).
-# Ticket 34, on public sources only until ticket 27: over SNMPv3 FortiOS takes the VDOM from a
+# Ticket 34, on public sources only until a real walk
+# (docs/backlog/real-device-walks-wait-for-captures.md): over SNMPv3 FortiOS takes the VDOM from a
 # suffix of the user name, user-VDOM, in the default context, as Fortinet's technical tip shows
 # (https://community.fortinet.com/fortigate-3/
 # technical-tip-snmpv3-monitoring-of-bgp-ospf-in-multiple-vdoms-103643), not from the context name
@@ -30,7 +31,7 @@ device_checks = [
   "FortiOS answers fgSysCpuUsage, fgSysMemUsage, and fgSysSesCount of FORTINET-FORTIGATE-MIB; the object identifiers come from Datadog's profile.",
   "FortiOS 7.2 and later append an index extension to some tables of the standard MIBs; whether one the profile reads is among them is not known.",
   "A FortiGate with several VDOMs answers without random noSuchInstance.",
-  "fgVdTable lists each VDOM by fgVdEntName, the object identifier of Fortinet's MIB file; that a VDOM's name is its SNMPv3 context name and the suffix of community-vdom is the Fortinet KB's word alone (ticket 27).",
+  "fgVdTable lists each VDOM by fgVdEntName, the object identifier of Fortinet's MIB file; that a VDOM's name is its SNMPv3 context name and the suffix of community-vdom is the Fortinet KB's word alone (a real walk, docs/backlog/real-device-walks-wait-for-captures.md).",
 ]
 
 [[match]]

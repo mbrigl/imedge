@@ -8,8 +8,9 @@ A rewrite of the [IMEdge](https://github.com/im-edge) node in Rust: one statical
 program per host that collects measurements, inventory, status, and discovery results from network
 devices and runs side by side with the PHP nodes it replaces. The work is driven by a written
 **specification** ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)), **Architecture Decision
-Records** ([`docs/adr/`](docs/adr/)), and a **migration plan** of tickets for coding agents
-([`docs/plan/rust-migration/`](docs/plan/rust-migration/spec.md)).
+Records** ([`docs/adr/`](docs/adr/)), and **plans** of tickets for coding agents under `docs/plan/`
+while work is open; the migration plan `docs/plan/rust-migration/` closed on 2026-12-23 and stands
+in the history.
 
 > For agent instructions, see [`AGENTS.md`](AGENTS.md), the single source of truth for all coding
 > agents.

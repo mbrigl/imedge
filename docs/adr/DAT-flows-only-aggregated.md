@@ -1,6 +1,6 @@
 # DAT-flows-only-aggregated: Flows are kept only as aggregated measurements
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-18
 - **Deciders:** Project maintainer
 - **Applies to:** flow collectors and flow data
@@ -42,4 +42,6 @@ None.
 
 ## Enforcement
 
-A test asserts that a flow receiver writes measurements and persists no record.
+A structural test asserts that no crate of the workspace depends on a crate of flow records, a pin
+while no flow receiver exists. The work that builds the flow receiver adds a test that it writes
+measurements and persists no record, and that test cites this ADR.

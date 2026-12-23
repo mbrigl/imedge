@@ -19,8 +19,9 @@
 # role wires, which fails the gate that keeps them apart. One makes the hub depend on the MySQL
 # adapter outside its feature mysql, which fails the gate that keeps the MySQL client out of the
 # default hub. One makes the feature mysql of the hub bring the feature testing of the SQLite
-# adapter, which fails the gate that keeps the hooks for tests out of the release builds. A third
-# cargo passes every step up to the static release and builds the comparison of the shadow
+# adapter, and one makes the TCP adapter depend on the protocol crate proto-tcp with its feature
+# testing, which each fail the gate that keeps the hooks for tests out of the release builds. A
+# third cargo passes every step up to the static release and builds the comparison of the shadow
 # operation as a dynamically linked program, which fails that step. The same cargo, on a copy that
 # is a git repository, holds that a run without --static-release builds the release binaries only
 # after a change to a file they depend on, or to a line of the copy's build script that the step
@@ -234,6 +235,19 @@ grep -q '^mysql = \["imedge-adapter-sqlite/testing"' "$manifest" \
   || { echo "self-test: no feature mysql in the hub's manifest to extend" >&2; exit 2; }
 expect "a release build with a feature testing fails" "$dir" \
   "the release build of imedge-hub --features=mysql turns on the feature testing of imedge-adapter-sqlite" \
+  "[build/testing:release]" "No release build with the hooks for tests failed"
+
+# The gate holds every member of the workspace, not the crates named imedge-* alone: the TCP
+# adapter, which the edge's release build holds, on the protocol crate proto-tcp with its feature
+# testing fails it too.
+dir="$(workspace proto-tcp-testing)"
+manifest="$dir/crates/imedge-adapter-tcp/Cargo.toml"
+sed 's|^proto-tcp.workspace = true$|proto-tcp = { workspace = true, features = ["testing"] }|' \
+  "$manifest" > "$manifest.tmp" && cat "$manifest.tmp" > "$manifest" && rm "$manifest.tmp"
+[[ "$(grep -c '^proto-tcp = { workspace = true, features = \["testing"\] }$' "$manifest")" == 2 ]] \
+  || { echo "self-test: no proto-tcp among the TCP adapter's dependencies to extend" >&2; exit 2; }
+expect "a release build with the feature testing of a protocol crate fails" "$dir" \
+  "the release build of imedge-node turns on the feature testing of proto-tcp" \
   "[build/testing:release]" "No release build with the hooks for tests failed"
 
 # A cargo that writes a notice on stderr for cargo tree, as a wait for the lock of the package
