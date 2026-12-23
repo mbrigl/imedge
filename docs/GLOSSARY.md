@@ -215,8 +215,10 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   MIB as a synthetic device, in the snmprec format of snmpsim; replayed by a simulator and by the
   golden tests.
   _Avoid:_ snmprec, fixture walk.
-- **Golden file** — The output of the PHP node on a recorded walk, which the replay through the
-  mapping, and for inventory records through the PHP-hub adapter, must equal.
+- **Golden file** — The expected output on a recorded walk, which the replay through the mapping,
+  and for inventory records through the PHP-hub adapter, must equal: the PHP node's output for a
+  scenario the PHP node runs, otherwise the Rust node's output as reviewed when the scenario was
+  added.
 - **Baseline** — The measured performance of the PHP node that Q-1 compares against.
 - **Shadow operation** — PHP and Rust nodes querying the same targets into separate stores, for
   comparison. For the hubs: the Rust hub reads the same edge nodes' change streams beside the PHP
