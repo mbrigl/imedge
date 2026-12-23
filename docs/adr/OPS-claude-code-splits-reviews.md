@@ -83,8 +83,9 @@ therefore restates OPS-claude-code-human-merges with its clause numbers. It chan
 
 It leaves every other clause, the *Out of scope*, and the *Latitude* as they stand. The context
 of the old ADR keeps its weight and is repeated here: the migration is planned as tickets for
-coding agents ([`rust-migration`](../plan/rust-migration/spec.md)). The Dev Container ships the
-Claude Code extension. One maintainer starts the project and has no time to merge each ticket.
+coding agents (`docs/plan/rust-migration/spec.md`, closed by the design revision of 2026-12-23
+and kept in the history). The Dev Container ships the Claude Code extension. One maintainer
+starts the project and has no time to merge each ticket.
 
 ## Decision
 
