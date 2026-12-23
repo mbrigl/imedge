@@ -6,8 +6,10 @@
 # 9000 on 17.12.1 names its image CAT9K_IOSXE, and only 3.x images say IOS-XE Software
 # (provisional answers 1 and 2). A device of another image whose sysDescr matches none falls to
 # cisco-ios, which offers the same scenarios and variants, though not the limit of 25 rows
-# (ticket 34; the image names of ARM platforms such as the ISR 1000 wait for ticket 27).
-# Ticket 34, on a public source only until ticket 27: Cisco's support lists of IOS-XE name
+# (ticket 34; the image names of ARM platforms such as the ISR 1000 wait for a real walk,
+# docs/backlog/real-device-walks-wait-for-captures.md).
+# Ticket 34, on a public source only until a real walk
+# (docs/backlog/real-device-walks-wait-for-captures.md): Cisco's support lists of IOS-XE name
 # CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer 14), so cisco-bfd-sessions runs where
 # bfd-sessions finds nothing.
 name = "cisco-ios-xe"

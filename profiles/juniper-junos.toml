@@ -4,10 +4,12 @@
 # instance@community, as Juniper's documentation of SNMP for routing instances says
 # (https://networkingdocs.hpe.com/documentation/us/en/software/junos/network-mgmt/topics/
 # topic-map/configuring-snmp-for-routing-instances.html).
-# Ticket 34, on a public source only until ticket 27: Junos serves draft-ietf-bfd-mib-02 under
+# Ticket 34, on a public source only until a real walk
+# (docs/backlog/real-device-walks-wait-for-captures.md): Junos serves draft-ietf-bfd-mib-02 under
 # jnxBfdExperiment (1.3.6.1.4.1.2636.5.3.1), not RFC 7331 (provisional answer 10), so
 # juniper-bfd-sessions runs where bfd-sessions finds nothing.
-# Ticket 34, on a public source only until ticket 27: Juniper's SNMP FAQ says Junos does not
+# Ticket 34, on a public source only until a real walk
+# (docs/backlog/real-device-walks-wait-for-captures.md): Juniper's SNMP FAQ says Junos does not
 # serve ENTITY-MIB, while a report of an MX on 23.4 says it does (provisional answer 2), so the
 # entity scenarios run where their probe answers, and juniper-operating reads the components of
 # the Chassis MIB the FAQ points to.
@@ -49,7 +51,7 @@ device_checks = [
   "Junos answers ospfNbrTable and ospfIfTable of OSPF-MIB for the default routing instance.",
   "Junos answers bfdSessTable and bfdSessPerfTable of BFD-STD-MIB rather than only a BFD MIB of Juniper's.",
   "Junos serves ospfNbrTable and ospfIfTable of the OSPF instance of a VRF in the SNMP context of that VRF.",
-  "The names of mplsL3VpnVrfTable are the names of the routing instances, which Junos takes as SNMPv3 context names and in instance@community; a walk of a real device has to confirm it (ticket 27).",
+  "The names of mplsL3VpnVrfTable are the names of the routing instances, which Junos takes as SNMPv3 context names and in instance@community; a walk of a real device has to confirm it (docs/backlog/real-device-walks-wait-for-captures.md).",
 ]
 
 [[match]]
@@ -118,5 +120,5 @@ source = "https://networkingdocs.hpe.com/documentation/us/en/software/junos/netw
 
 [[provisional_answer]]
 check = 12
-answer = "Provisional: plausible, unconfirmed. mplsL3VpnVrfName indexes mplsL3VpnVrfTable (RFC 4382) and Juniper takes routing-instance names as v3 contexts and in RI@community, so the names should coincide; no Juniper text says so. LibreNMS PR 21329 notes MPLS-L3VPN-STD-MIB is indexed by VRF name and lacks virtual-router instances. Possible draft-arc implementation (see check 7) adds doubt. Walk needed (ticket 27)."
+answer = "Provisional: plausible, unconfirmed. mplsL3VpnVrfName indexes mplsL3VpnVrfTable (RFC 4382) and Juniper takes routing-instance names as v3 contexts and in RI@community, so the names should coincide; no Juniper text says so. LibreNMS PR 21329 notes MPLS-L3VPN-STD-MIB is indexed by VRF name and lacks virtual-router instances. Possible draft-arc implementation (see check 7) adds doubt. Walk needed (docs/backlog/real-device-walks-wait-for-captures.md)."
 source = "RFC 4382 MPLS-L3VPN-STD-MIB, mplsL3VpnVrfTable INDEX mplsL3VpnVrfName (document name only, not opened in this research); https://github.com/librenms/librenms/pull/21329 (opened); configuring-snmp-for-routing-instances.html (opened)"

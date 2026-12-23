@@ -8,7 +8,8 @@
 # Ticket 34: an IOS-XE 17 device whose sysDescr matches none of the patterns of cisco-ios-xe
 # lands here, so the list of BGP variants starts with cisco-bgp-vrf-peers as that profile's does,
 # and every scenario of cisco-ios-xe runs where its probe answers.
-# Ticket 34, on a public source only until ticket 27: Cisco's support lists and its BFD MIB
+# Ticket 34, on a public source only until a real walk
+# (docs/backlog/real-device-walks-wait-for-captures.md): Cisco's support lists and its BFD MIB
 # feature name CISCO-IETF-BFD-MIB, not BFD-STD-MIB (provisional answer 10), so cisco-bfd-sessions
 # runs where bfd-sessions finds nothing.
 name = "cisco-ios"

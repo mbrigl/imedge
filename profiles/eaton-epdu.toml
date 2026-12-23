@@ -5,7 +5,7 @@
 # serves MIB-II, UPS-MIB (RFC 1628), and Eaton's xUPS MIB, not EATON-EPDU-MIB (provisional answer
 # 2). Nothing changes: the profile matches 534.6.6.7 alone, so a device with that card does not
 # land here; which sysObjectID it reports, and whether a G4 ePDU keeps the tables of a G3, waits
-# for ticket 27.
+# for a real walk (docs/backlog/real-device-walks-wait-for-captures.md).
 # The profile reads no power yet: inputPowerTable of EATON-EPDU-MIB holds up to four rows per
 # input (each phase and the total), and inputTotalPowerTable (1.3.6.1.4.1.534.6.6.7.3.5.1) is
 # indexed by the strapping index and the input, while a measured instance takes one field; and
