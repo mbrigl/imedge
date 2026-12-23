@@ -1924,7 +1924,9 @@ golden path and the test pattern an agent copies from are named here.
   (dev-dependency `socket2`) is only built. Without the patch entry
   `proto-snmp` does not build, which the script reports as expected
   ([OPS-consumers-name-async-snmp-patch](adr/OPS-consumers-name-async-snmp-patch.md), G-13).
-  It runs on instruction; its self-test runs in `scripts/check-all.sh`.
+  It runs on instruction, as a check that needs a crate no build of the workspace fetches
+  ([OPS-outside-consumer-check-on-instruction](adr/OPS-outside-consumer-check-on-instruction.md));
+  its self-test runs in `scripts/check-all.sh`.
 - **Repeated messages** — [`scripts/check-repeats.sh`](../scripts/check-repeats.sh) fails on a
   commit of a branch whose subject and body equal those of an earlier commit of it, as a retry that
   reuses the message file of the commit before it does. It names the later commit and the earlier
