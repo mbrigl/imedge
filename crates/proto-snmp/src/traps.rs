@@ -214,7 +214,7 @@ impl TrapReceiver {
         report: Arc<dyn Fn(&str) + Send + Sync>,
     ) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
-            .thread_name("imedge-traps")
+            .thread_name("proto-snmp-trap")
             .enable_io()
             .enable_time()
             .build()?;
@@ -235,7 +235,7 @@ impl TrapReceiver {
         let (local, current) = runtime.block_on(receiver.build())?;
         let (stop, stopped) = watch::channel(false);
         let thread = std::thread::Builder::new()
-            .name("imedge-traps".into())
+            .name("proto-snmp-trap".into())
             .spawn(move || runtime.block_on(receiver.run(current, stopped)))?;
         Ok(TrapReceiver {
             local,

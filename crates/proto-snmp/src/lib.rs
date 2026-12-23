@@ -126,7 +126,7 @@ impl Client {
     pub fn open(settings: Settings) -> io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(settings.sockets.max(1))
-            .thread_name("imedge-snmp")
+            .thread_name("proto-snmp")
             .enable_io()
             .enable_time()
             .build()?;

@@ -67,7 +67,7 @@ impl Pinger {
                     return Err(io::Error::new(
                         datagram.kind(),
                         format!(
-                            "cannot open an ICMP socket ({datagram}): admit the group of the node \
+                            "cannot open an ICMP socket ({datagram}): admit the group of the process \
                              in net.ipv4.ping_group_range, or grant it CAP_NET_RAW"
                         ),
                     ));

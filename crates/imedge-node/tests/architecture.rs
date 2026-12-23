@@ -57,8 +57,10 @@
 //!   the copy under `vendor/async-snmp` that holds a comment `Local patch of imedge-rs`;
 //!   none names an SNMP set request (ARC-protocol-crates-beside-the-core §14) or holds a scenario,
 //!   a device profile, a reader of recorded walks, or a recorded walk
-//!   (ARC-scenarios-stay-in-domain §1, §2). Neither they nor the `src/` of the domain crate name
-//!   Icinga, and only an adapter or a composition crate depends on `imedge-adapter-icinga`,
+//!   (ARC-scenarios-stay-in-domain §1, §2), and no string of the `src/` of one names `imedge` or
+//!   `the node`, ignoring case (ARC-protocol-crates-beside-the-core §10, §11, §13). Neither they
+//!   nor the `src/` of the domain crate name Icinga, and only an adapter or a composition crate
+//!   depends on `imedge-adapter-icinga`,
 //!   `imedge-adapter-compat`, or a crate of Icinga (ARC-icinga-stays-at-the-edge §1 to §3). These
 //!   checks read the dev-dependencies too. No crate depends on `hivevm-pki` or
 //!   `hivevm-tls` (OPS-pki-stays-until-mesh-ends §2).
@@ -2611,5 +2613,57 @@ fn no_protocol_crate_names_a_set_request() {
     assert_eq!(
         set_requests_in(source),
         ["set_many", "SetRequest", "build_set_request"]
+    );
+}
+
+/// The words of this node that a protocol crate leaves out of its strings, since it serves any
+/// caller in its own words (ARC-protocol-crates-beside-the-core §10, §11, §13): `imedge`, the
+/// name of this node and of its threads and log lines, and `the node`.
+const NODE_WORDS: [&str; 2] = ["imedge", "the node"];
+
+/// The string literals of a Rust source that name a word of [`NODE_WORDS`], ignoring case, each
+/// with its runs of white space read as one space, so that a string continued over a line break
+/// is read as one. A comment or an identifier is no string.
+fn node_words_in(source: &str) -> Vec<String> {
+    string_literals(source)
+        .into_iter()
+        .map(|literal| {
+            literal
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        })
+        .filter(|literal| NODE_WORDS.iter().any(|word| literal.contains(word)))
+        .collect()
+}
+
+// Verifies: ARC-protocol-crates-beside-the-core
+#[test]
+fn no_protocol_crate_names_this_node_in_a_string() {
+    let mut read = 0;
+    let found: Vec<String> = protocol_packages()
+        .iter()
+        .flat_map(|p| {
+            p.files
+                .iter()
+                .filter(|(path, _)| path.starts_with("src/") && path.ends_with(".rs"))
+                .inspect(|_| read += 1)
+                .flat_map(move |(path, text)| {
+                    node_words_in(text)
+                        .into_iter()
+                        .map(move |literal| format!("{}/{path}: \"{literal}\"", p.name))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(read > 3, "read {read} sources");
+    assert_eq!(found, Vec::<String>::new());
+    let source = "// the thread imedge-snmp, as the node names it\nfn imedge() {\n    \
+                  builder.thread_name(\"IMEdge-snmp\");\n    eprintln!(\"admit the group of the \
+                  \\\n        node\");\n    let s = r#\"the node\"#;\n}";
+    assert_eq!(
+        node_words_in(source),
+        ["imedge-snmp", "admit the group of the node", "the node"]
     );
 }

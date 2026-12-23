@@ -123,13 +123,13 @@ impl Sweep {
         let listener = socket.try_clone()?;
         let heard = Arc::clone(&shared);
         thread::Builder::new()
-            .name("imedge-discovery-receiver".into())
+            .name("snmp-sweep-recv".into())
             .spawn(move || receive(&listener, &heard, &answered))?;
         let sending = Arc::clone(&shared);
         let community = community.expose().as_bytes().to_vec();
         let oids: Vec<async_snmp::Oid> = oids.iter().map(convert::oid).collect();
         thread::Builder::new()
-            .name("imedge-discovery-sender".into())
+            .name("snmp-sweep-send".into())
             .spawn(move || send(&socket, &sending, &community, &oids, addresses, pacing))?;
         Ok(Sweep { shared })
     }
@@ -299,7 +299,7 @@ fn send(
         if address.is_ipv6() {
             if !skipped_ipv6 {
                 eprintln!(
-                    "<4>imedge: discovery job {}: skips IPv6 addresses such as {address}",
+                    "proto-snmp: sweep {}: skips IPv6 addresses such as {address}",
                     shared.id
                 );
                 skipped_ipv6 = true;
@@ -325,7 +325,7 @@ fn send(
             Err(e) => {
                 if failed_in_a_row == 0 && !told {
                     eprintln!(
-                        "<4>imedge: discovery job {}: cannot send to {address}: {e}",
+                        "proto-snmp: sweep {}: cannot send to {address}: {e}",
                         shared.id
                     );
                     told = true;

@@ -442,6 +442,10 @@ golden path and the test pattern an agent copies from are named here.
     number is the socket's port. While it skips addresses it also pauses once it has spent a tenth
     of its pause since the last (`SKIPPING_PER_PAUSE`), so a skipping sweep keeps at most about
     9 % of a core, whatever one skip costs. `Sweep::progress` and `Sweep::stop` serve its caller.
+    The crate names its threads and its lines on standard error in its own words, `proto-snmp`,
+    `proto-snmp-trap`, and `snmp-sweep-send` and `snmp-sweep-recv`, without a priority prefix of
+    the journal; the structural test fails on `imedge` or `the node` in a string of the `src/` of
+    a protocol crate.
     `TrapReceiver::start` receives traps and informs of v1, v2c, and v3 on one UDP socket its
     caller bound or was passed, on the notification receiver of async-snmp, and keeps that socket
     for its whole life. It asks the caller's `Judgement` for each trap from within the acceptance
