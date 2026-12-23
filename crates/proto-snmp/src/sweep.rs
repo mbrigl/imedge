@@ -448,3 +448,55 @@ fn receive(socket: &UdpSocket, shared: &Shared, answered: &Answered) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The third review of ticket 05 of mesh-hardening: a sweep pauses after each burst of
+    // addresses it asks, and, while it skips, once a tenth of its pause has passed since its last
+    // pause, whatever one skip costs; the clock is the test's, so nothing sleeps.
+    #[test]
+    fn a_sweep_pauses_per_burst_asked_and_per_tenth_of_its_pause_spent_skipping() {
+        let pacing = Pacing {
+            burst: 250,
+            pause: Duration::from_millis(50),
+            tail: Duration::ZERO,
+            port: 161,
+        };
+        let start = Instant::now();
+        let mut pace = Pace::new(pacing, start);
+        let at = |ms: u64| move || start + Duration::from_millis(ms);
+        // Within 5 ms of the start, no skip pauses; the clock is read once per 64 skips.
+        let early = (0..SKIPPED_PER_LOOK * 10)
+            .filter(|_| pace.skipped(at(4)))
+            .count();
+        assert_eq!(early, 0);
+        let mut looked = 0;
+        let late: Vec<usize> = (1..=SKIPPED_PER_LOOK)
+            .filter(|_| {
+                pace.skipped(|| {
+                    looked += 1;
+                    start + Duration::from_millis(5)
+                })
+            })
+            .collect();
+        assert_eq!((late, looked), (vec![SKIPPED_PER_LOOK], 1));
+        pace.paused(start + Duration::from_millis(55));
+        assert_eq!(
+            (0..SKIPPED_PER_LOOK)
+                .filter(|_| pace.skipped(at(59)))
+                .count(),
+            0,
+            "a pause starts the tenth anew"
+        );
+        assert_eq!(
+            (0..SKIPPED_PER_LOOK)
+                .filter(|_| pace.skipped(at(60)))
+                .count(),
+            1
+        );
+        let asked: Vec<usize> = (1..=500).filter(|_| pace.asked()).collect();
+        assert_eq!(asked, [250, 500]);
+    }
+}

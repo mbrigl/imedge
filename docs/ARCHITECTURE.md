@@ -409,13 +409,15 @@ golden path and the test pattern an agent copies from are named here.
     `Reach`, connected with the time the attempt took or unreachable, and `None` for an address
     left when it stops. It closes each connection without sending a byte. `Checker::each` runs a
     caller's own check under the same limit, which the TCP adapter uses to translate each answer.
+    The feature `testing` brings `Checker::running` for the TCP adapter's test of the limit across
+    polls.
   - **`proto-icmp`** — `Pinger` holds one ICMP socket, unprivileged or raw as the host allows,
     and its receiver thread. `Pinger::echo` sends one echo request to each IPv4 address at the
     `Echo`'s rate, which holds across all callers, and answers per address the round-trip time of
     its first reply within the timeout, or `None`. Each echo is a round of its own, told apart by
     a nonce of the pinger and the round in the payload, so echoes of several callers run at once.
-    The feature `testing` opens the packets and the queue of a round to the unit tests of the ICMP
-    adapter.
+    Its own unit tests hold the packets and the queue of a round, so a workspace that builds it
+    runs them.
   - **`proto-snmp`** — `Client` queries many targets with get, getNext, getBulk, and walk, for
     v1, v2c, and SNMPv3 with every authentication and privacy protocol of G-2, and offers no set.
     It owns a tokio runtime and shares one UDP socket per core across all targets; a client-wide
@@ -451,11 +453,11 @@ golden path and the test pattern an agent copies from are named here.
     its key cache. The engine ID and boots of SNMPv3 informs live in the file the caller names, and
     the boots rise with every start and every new build; a build that keeps failing raises them
     once. It hands the count of SNMPv3 messages async-snmp refused before the policy to
-    `Judgement::refused`, and no line it reports names a community, a user, or a key (Q-4). The
-    feature `testing` forwards the counts of clients kept and built, and opens the client cache,
-    the DES boots epoch, the key cache, the translation from async-snmp and its reading of errors,
-    the pace of a sweep, and the engine of the trap receiver to the unit tests of the SNMP
-    adapter.
+    `Judgement::refused`, and no line it reports names a community, a user, or a key (Q-4). Its
+    own unit tests hold the client cache, the DES boots epoch, the key cache with the vectors of
+    the key extension under `tests/vectors/`, the translation from async-snmp and its reading of
+    errors, the pace of a sweep, and the engine of the trap receiver, so a workspace that builds it
+    runs them. The feature `testing` brings only the counts of clients kept and built.
 - **`imedge-adapter-snmp`** — `SnmpPort`, `DiscoveryPort`, and the trap receiver on the protocol
   crate `proto-snmp` (above), which builds on async-snmp with its RustCrypto backend, for v1,
   v2c, and SNMPv3 with every authentication and privacy protocol of G-2
@@ -471,10 +473,7 @@ golden path and the test pattern an agent copies from are named here.
   the words of `proto-snmp` and its answers back, one to one (`translate.rs`); `Settings` is the
   crate's. The application crate applies the context and user rules of a device profile before a
   credential reaches the port. The hooks for tests `cached_clients` and `built_clients` forward to
-  the crate's. The unit tests of the client cache, the DES boots epoch, the key cache, and the
-  translation from async-snmp with its reading of errors stay in `clients.rs`, `des.rs`,
-  `keys.rs`, and `convert.rs`, which only the tests build, and run against the crate's through
-  its feature `testing`. Its tests run against snmpsim, which
+  the crate's. Its tests run against snmpsim, which
   needs the Python package `cryptography` for privacy, and against the agent of async-snmp in
   process; `tests/routing.rs` has that agent serve the routing walks per community and reads BGP
   peers and the VRFs of SNMP contexts through the adapter and `SnmpPollCollector`.

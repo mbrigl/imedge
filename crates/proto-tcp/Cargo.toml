@@ -10,7 +10,8 @@ license = "MIT"
 publish = false
 
 [features]
-# The hooks for tests of a caller: how many addresses are being checked now.
+# The hook for tests of a caller: how many addresses are being checked now, which the TCP
+# adapter's test of the limit across polls reads.
 testing = []
 
 [dev-dependencies]

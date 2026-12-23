@@ -5,7 +5,6 @@
 //! megabyte per step. A cached client does that once per target, not once per request.
 
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,16 +15,16 @@ use async_snmp::{Client, UdpHandle};
 use tokio::sync::OnceCell;
 
 use crate::lock;
+use crate::words::Credential;
 
 /// How many timeouts in a row make a client suspect: the device may have been replaced.
 pub const TIMEOUTS_BEFORE_REBUILD: u32 = 3;
 
-/// What a client is built for. The crate builds its clients for its own `Credential`; the type
-/// is open so that a caller's tests may key the cache by a credential of their own.
+/// What a client is built for.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct ClientKey<C> {
+pub struct ClientKey {
     pub address: SocketAddr,
-    pub credential: Arc<C>,
+    pub credential: Arc<Credential>,
     pub timeout: Duration,
     pub retries: u32,
 }
@@ -49,13 +48,13 @@ impl Entry {
     }
 }
 
-pub struct ClientCache<C> {
+pub struct ClientCache {
     capacity: usize,
     /// The lock is held only to find or drop an entry, never while a client is built or used.
-    entries: Mutex<HashMap<ClientKey<C>, Arc<Entry>>>,
+    entries: Mutex<HashMap<ClientKey, Arc<Entry>>>,
 }
 
-impl<C: Clone + Eq + Hash> ClientCache<C> {
+impl ClientCache {
     pub fn new(capacity: usize) -> Self {
         ClientCache {
             capacity: capacity.max(1),
@@ -64,7 +63,7 @@ impl<C: Clone + Eq + Hash> ClientCache<C> {
     }
 
     /// The entry of the key, new when there is none. A full cache drops one other entry first.
-    pub fn entry(&self, key: &ClientKey<C>) -> Arc<Entry> {
+    pub fn entry(&self, key: &ClientKey) -> Arc<Entry> {
         let mut entries = lock(&self.entries);
         if let Some(entry) = entries.get(key) {
             return Arc::clone(entry);
@@ -78,7 +77,7 @@ impl<C: Clone + Eq + Hash> ClientCache<C> {
     }
 
     /// Drops the entry, unless another request has replaced it already.
-    pub fn remove(&self, key: &ClientKey<C>, entry: &Arc<Entry>) {
+    pub fn remove(&self, key: &ClientKey, entry: &Arc<Entry>) {
         let mut entries = lock(&self.entries);
         if entries.get(key).is_some_and(|e| Arc::ptr_eq(e, entry)) {
             entries.remove(key);
@@ -86,12 +85,60 @@ impl<C: Clone + Eq + Hash> ClientCache<C> {
     }
 
     /// How many clients the cache keeps; for the tests alone, as `Client::cached_clients`.
-    #[cfg(feature = "testing")]
+    #[cfg(any(test, feature = "testing"))]
     #[allow(
         clippy::len_without_is_empty,
         reason = "a hook for tests, which ask for the count alone"
     )]
     pub fn len(&self) -> usize {
         lock(&self.entries).len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::words::Secret;
+
+    fn key(port: u16) -> ClientKey {
+        ClientKey {
+            address: ([127, 0, 0, 1], port).into(),
+            credential: Arc::new(Credential::V2c {
+                community: Secret::new("c"),
+            }),
+            timeout: Duration::from_secs(1),
+            retries: 0,
+        }
+    }
+
+    #[test]
+    fn the_cache_keeps_its_capacity() {
+        let cache = ClientCache::new(2);
+        let first = cache.entry(&key(1));
+        assert!(Arc::ptr_eq(&first, &cache.entry(&key(1))));
+        cache.entry(&key(2));
+        cache.entry(&key(3));
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn a_replaced_entry_stays() {
+        let cache = ClientCache::new(10);
+        let old = cache.entry(&key(1));
+        cache.remove(&key(1), &old);
+        let new = cache.entry(&key(1));
+        cache.remove(&key(1), &old);
+        assert!(Arc::ptr_eq(&new, &cache.entry(&key(1))));
+    }
+
+    #[test]
+    fn three_timeouts_in_a_row_make_a_client_suspect() {
+        let entry = Entry::default();
+        assert!(!entry.timed_out());
+        assert!(!entry.timed_out());
+        entry.answered();
+        assert!(!entry.timed_out());
+        assert!(!entry.timed_out());
+        assert!(entry.timed_out());
     }
 }

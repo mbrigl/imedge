@@ -12,15 +12,7 @@
 //! crate's trap receiver.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-#[cfg(test)]
-mod clients;
-#[cfg(test)]
-mod convert;
-#[cfg(test)]
-mod des;
 pub mod discovery;
-#[cfg(test)]
-mod keys;
 mod translate;
 pub mod traps;
 

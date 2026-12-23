@@ -14,7 +14,6 @@ proto-icmp.workspace = true
 
 [dev-dependencies]
 imedge-app = { workspace = true, features = ["testing"] }
-proto-icmp = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
