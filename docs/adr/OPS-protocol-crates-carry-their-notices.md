@@ -1,7 +1,7 @@
 # OPS-protocol-crates-carry-their-notices: Each protocol crate is MIT-licensed and carries the notices of what it rests on
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-12-22
+- **Status:** 🟢 accepted
+- **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** the `LICENSE`, `NOTICE.md`, and `license` field of each protocol crate, and `THIRD-PARTY-NOTICES.md` where it names them
 

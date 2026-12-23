@@ -1,7 +1,7 @@
 # ARC-icinga-stays-at-the-edge: Icinga is reached through adapters at the edge alone, and the protocol crates and the domain name no Icinga
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-12-22
+- **Status:** 🟢 accepted
+- **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** the protocol crates, `crates/imedge-domain/`, and the SNMP, ICMP, TCP, trap, and discovery parts of `crates/imedge-app/`: `snmp.rs`, `snmp_collect.rs`, `snmp_targets.rs`, `snmp_management.rs`, `traps.rs`, `discovery.rs`, and the port traits `PollCollector`, `SnmpPort`, `DiscoveryPort`, `TrapStore`, and `TrapEvents` of `ports.rs`
 

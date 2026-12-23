@@ -69,7 +69,7 @@ database moves in step 2 was planned in `docs/plan/hub/spec.md`.
 ## Implementation decisions
 
 - The structure follows
-  [ARC-composition-roots-only-wire](../../adr/ARC-composition-roots-only-wire.md)
+  [ARC-protocol-crates-beside-the-core](../../adr/ARC-protocol-crates-beside-the-core.md)
   and [ARC-roles-by-composition](../../adr/ARC-roles-by-composition.md).
 - The workspace has a domain crate, an application crate with use cases and port traits, one crate
   per adapter, and the composition root `imedge-node`.

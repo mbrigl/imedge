@@ -1,7 +1,7 @@
 # OPS-protocol-crates-start-here: The protocol crates start as members of this workspace and move to a repository of their own once a second consumer builds on them
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-12-22
+- **Status:** 🟢 accepted
+- **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** the protocol crates, their entries in `Cargo.toml` and `deny.toml`, and their release
 

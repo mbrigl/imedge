@@ -81,7 +81,7 @@ scripts/host/github/  # the GitHub adapter's scripts: check-all.sh runs each sel
                       # check-github.sh reads the files of .github/, its cases in fixtures/
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
-Cargo.toml            # the Rust workspace (ARC-composition-roots-only-wire); Cargo.lock pins it
+Cargo.toml            # the Rust workspace (ARC-protocol-crates-beside-the-core); Cargo.lock pins it
 Cargo.lock            # the resolved versions of every crate, built with --locked
 rust-toolchain.toml   # the pinned Rust toolchain and its musl targets
                       # (OPS-cargo-tests-name-all-failures)

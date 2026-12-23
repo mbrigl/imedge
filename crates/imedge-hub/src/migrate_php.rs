@@ -11,7 +11,7 @@
 //! that database and gives it the PHP node's metric store of Icinga performance data, which the
 //! edge's part leaves out. The hub crate does not depend on the edge's
 //! (ARC-roles-by-composition §5), so the edge's program writes the edge's part, behind the port
-//! [`EdgeProgram`] that an adapter implements (ARC-composition-roots-only-wire §9).
+//! [`EdgeProgram`] that an adapter implements (ARC-protocol-crates-beside-the-core §9).
 
 use std::path::PathBuf;
 
