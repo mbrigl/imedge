@@ -2,9 +2,8 @@
 
 > Input material from the analysis that started this project. It holds no rule and decides
 > nothing: the working rules are in [`AGENTS.md`](../../AGENTS.md), the intent in
-> [`SPECIFICATION.md`](../SPECIFICATION.md), the decisions in [`adr/`](../adr/), and the work in
-> [`plan/`](../plan/rust-migration/spec.md). Where this material and those documents disagree,
-> those documents are right.
+> [`SPECIFICATION.md`](../SPECIFICATION.md), the decisions in [`adr/`](../adr/), and the open work
+> in `docs/plan/`. Where this material and those documents disagree, those documents are right.
 
 The three documents below are written in German, the language of the analysis. They are kept as
 they were handed over, so that the reasoning behind the specification and the ADRs can be traced.
@@ -12,8 +11,8 @@ they were handed over, so that the reasoning behind the specification and the AD
 | Document | Content | Became |
 | --- | --- | --- |
 | [`de/analyse.md`](de/analyse.md) | Analysis of the PHP node: structure, function matrix, standard crates, mTLS findings, Redis usage, architecture assessment | [Problem](../SPECIFICATION.md#problem) of the specification; the ADRs of the categories SEC and DAT |
-| [`de/zielarchitektur.md`](de/zielarchitektur.md) | Hexagonal target architecture, ports, adapters, performance, crate evaluation, extensibility, compatibility analysis, migration plan | The ADRs; the feature spec [`rust-migration`](../plan/rust-migration/spec.md) |
-| [`de/agent-prompts.md`](de/agent-prompts.md) | The migration plan as prompts for coding agents | The tickets of [`rust-migration`](../plan/rust-migration/spec.md) |
+| [`de/zielarchitektur.md`](de/zielarchitektur.md) | Hexagonal target architecture, ports, adapters, performance, crate evaluation, extensibility, compatibility analysis, migration plan | The ADRs; the feature spec `docs/plan/rust-migration/spec.md`, closed on 2026-12-23 and kept in the history |
+| [`de/agent-prompts.md`](de/agent-prompts.md) | The migration plan as prompts for coding agents | The tickets of `rust-migration`, all closed, kept in the history; ticket 27 waits as [`real-device-walks-wait-for-captures`](../backlog/real-device-walks-wait-for-captures.md) |
 
 ## Analysed state of the PHP project
 

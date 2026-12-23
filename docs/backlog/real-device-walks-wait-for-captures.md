@@ -24,8 +24,8 @@ answers. What is left needs real devices:
 
 **Where.** `tools/walks/` (`walks.py`, `checklist.toml`, `lab.sh`), README.md *Capturing the
 walk of a device*, `crates/imedge-domain/tests/captured.rs` and `captured/`, `profiles/` (their
-`device_checks`, and the comments that say "until ticket 27", which mean this entry), and
-`scenarios/`. A test of this work cites the successors of the ADRs the hub plan superseded:
+`device_checks`, and the comments that name this entry), and `scenarios/`. A test of this work
+cites the successors of the ADRs the hub plan superseded:
 [ARC-php-schema-in-shared-crate](../adr/ARC-php-schema-in-shared-crate.md) and
 [DAT-metrics-local-sensor-value-travels](../adr/DAT-metrics-local-sensor-value-travels.md).
 
