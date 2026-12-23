@@ -64,6 +64,9 @@
 //!   `imedge-adapter-compat`, or a crate of Icinga (ARC-icinga-stays-at-the-edge §1 to §3). These
 //!   checks read the dev-dependencies too. No crate depends on `hivevm-pki` or
 //!   `hivevm-tls` (OPS-pki-stays-until-mesh-ends §2).
+//! - No workspace crate depends, directly or transitively, on a crate of flow records, one whose
+//!   name holds netflow, ipfix, sflow, or flow-record (DAT-flows-only-aggregated §4): a pin while
+//!   no flow receiver exists. A crate of flow records under another name escapes it.
 //!
 //! The pure utility crates are those docs/CONVENTIONS.md lists; the test reads them from there.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
@@ -355,6 +358,83 @@ fn an_adapter_without_the_application_crate_fails() {
     assert_eq!(
         violations(&graph),
         ["the adapter imedge-adapter-lonely does not depend on imedge-app"]
+    );
+}
+
+/// What the name of a crate of flow records holds, in lower case: the parsers and stores of
+/// NetFlow, IPFIX, and sFlow records (netflow_parser, ipfix, sflow-parser, and the like). No flow
+/// receiver exists yet, so this pins that no crate of the workspace reaches one
+/// (DAT-flows-only-aggregated §4).
+const FLOW_RECORD_WORDS: &[&str] = &[
+    "netflow",
+    "ipfix",
+    "sflow",
+    "flow-record",
+    "flow_record",
+    "flowrecord",
+];
+
+fn is_flow_record_crate(name: &str) -> bool {
+    let name = name.to_lowercase();
+    FLOW_RECORD_WORDS.iter().any(|word| name.contains(word))
+}
+
+/// Every workspace member named as a crate of flow records, and every such crate a member reaches,
+/// as a sentence.
+fn flow_record_violations(graph: &Graph) -> Vec<String> {
+    let mut found = Vec::new();
+    for member in &graph.members {
+        if is_flow_record_crate(member) {
+            found.push(format!("{member} is a crate of flow records"));
+        }
+        for dep in closure(graph, member) {
+            if is_flow_record_crate(dep) {
+                found.push(format!("{member} reaches the crate of flow records {dep}"));
+            }
+        }
+    }
+    found
+}
+
+// Verifies: DAT-flows-only-aggregated
+#[test]
+fn no_crate_of_the_workspace_depends_on_a_crate_of_flow_records() {
+    let graph = graph(&metadata());
+    assert_eq!(
+        flow_record_violations(&graph),
+        Vec::<String>::new(),
+        "a flow receiver trips this pin by design: it replaces the pin with the test that it writes \
+         measurements and persists no record, as the Enforcement of DAT-flows-only-aggregated says"
+    );
+}
+
+// Verifies: DAT-flows-only-aggregated
+#[test]
+fn a_crate_of_flow_records_reached_through_another_fails() {
+    let mut graph = with_dependency("imedge-adapter-systemd", "flowkit");
+    graph
+        .deps
+        .entry("flowkit".into())
+        .or_default()
+        .insert("netflow_parser".into());
+    let found = flow_record_violations(&graph);
+    assert!(
+        found.contains(
+            &"imedge-adapter-systemd reaches the crate of flow records netflow_parser".to_owned()
+        ),
+        "{found:?}"
+    );
+    assert!(!found.iter().any(|v| v.ends_with(" flowkit")), "{found:?}");
+}
+
+// Verifies: DAT-flows-only-aggregated
+#[test]
+fn a_member_named_as_a_crate_of_flow_records_fails() {
+    let mut graph = with_dependency("imedge-adapter-systemd", "flowkit");
+    graph.members.insert("proto-netflow".into());
+    assert_eq!(
+        flow_record_violations(&graph),
+        ["proto-netflow is a crate of flow records"]
     );
 }
 
