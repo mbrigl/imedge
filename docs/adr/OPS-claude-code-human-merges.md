@@ -1,6 +1,6 @@
 # OPS-claude-code-human-merges: Claude Code works the plan in one run, a fresh session reviews each ticket, a human merges at the end
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [OPS-claude-code-splits-reviews](OPS-claude-code-splits-reviews.md)
 - **Date:** 2026-11-27
 - **Deciders:** Project maintainer
 - **Applies to:** every change and every session in this repository

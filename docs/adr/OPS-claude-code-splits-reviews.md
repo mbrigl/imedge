@@ -1,6 +1,6 @@
 # OPS-claude-code-splits-reviews: Claude Code works the plan in one run, a ticket of a protected part gets a review of its own, the others share the review of the branch, a human merges at the end
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-11
 - **Deciders:** Project maintainer
 - **Applies to:** every change and every session in this repository
