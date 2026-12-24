@@ -48,8 +48,8 @@ The anonymisation:
     of one table hold the same index;
   - then searches the result for every original it replaced and refuses to write anything when
     one remains, naming where; in an OID whose index part it cannot place, it searches everything
-    after the shortest column, so that it may refuse an address the column's own arcs spell, and
-    the report names the table whose index the checklist then declares.
+    after the shortest column; it may then refuse an address the column's own arcs spell, and the
+    report names the table, whose index the checklist then declares.
 
 Curation, before the anonymisation, for a walk that is to enter the repository (each named in
 the report): --keep-processes NAME,... keeps only those rows of hrSWRunTable and hrSWRunPerfTable;
@@ -533,17 +533,18 @@ def _contains(arcs: Oid, data: bytes) -> bool:
     return any(arcs[i : i + n] == target for i in range(len(arcs) - n + 1))
 
 
-V6_DOC_ARCS = (32, 1, 13, 184)
-
-
-def _without_v6_doc(arcs: Oid) -> tuple:
-    """The arcs with each IPv6 address of the documentation range blanked: such an address is a
-    replacement or was kept, and an original IPv4 address that its octets happen to hold, as
-    1.0.0.0 is held by 2001:db8:0:1::4, leaks nothing."""
+def _without(arcs: Oid, replacements: set[tuple]) -> tuple:
+    """The arcs with each IPv6 replacement the tool wrote blanked: an original IPv4 address that
+    its octets happen to hold, as 1.0.0.0 is held by 2001:db8:0:1::4, leaks nothing. A kept
+    address is not blanked, since it may hold an original, as 2001:db8::c0a8:102 does."""
     out = list(arcs)
-    for i in range(len(out) - 15):
-        if tuple(out[i : i + 4]) == V6_DOC_ARCS and all(0 <= a <= 255 for a in out[i : i + 16]):
+    i = 0
+    while i <= len(out) - 16:
+        if tuple(out[i : i + 16]) in replacements:
             out[i : i + 16] = [-1] * 16
+            i += 16
+        else:
+            i += 1
     return tuple(out)
 
 
@@ -1047,6 +1048,30 @@ class Anonymiser:
                     self.report.count(entry["category"] + " inside text")
         return new
 
+    def _macs_in_text(self, text: str) -> str:
+        """Text with each MAC address replaced, spelled with separators or, where the map knows
+        it, as twelve hex digits without them in either case; of the same length."""
+        for (start, end), packed in reversed(text_macs(text)):
+            replacement = self.mac(packed)
+            if replacement != packed:
+                sep = ":" if ":" in text[start:end] else "-" if "-" in text[start:end] else None
+                spelled = (sep.join(f"{b:02x}" for b in replacement) if sep else
+                           ".".join(replacement.hex()[i:i + 4] for i in (0, 4, 8)))
+                text = text[:start] + spelled + text[end:]
+                self.report.count("mac inside text")
+        known = {o: r for o, r in self.map["mac"].items() if o != r}
+        if not known:
+            return text
+
+        def bare(match: re.Match) -> str:
+            # One pass, so that a replacement that is another MAC's original stays as written.
+            self.report.count("mac as hex in text")
+            new = known[match.group(0).lower()]
+            return new.upper() if match.group(0).isupper() else new
+
+        pattern = "|".join(sorted(known, key=len, reverse=True))
+        return re.sub(pattern, bare, text, flags=re.IGNORECASE)
+
     def _octets(self, value: bytes) -> bytes:
         known = self._texts().get(value.hex())
         if known and known["category"] != "description":
@@ -1069,20 +1094,7 @@ class Anonymiser:
             if replacement != packed:
                 text = text[:start] + str(ipaddress.ip_address(replacement)) + text[end:]
                 self.report.count("address inside text")
-        for (start, end), packed in reversed(text_macs(text)):
-            replacement = self.mac(packed)
-            if replacement != packed:
-                sep = ":" if ":" in text[start:end] else "-" if "-" in text[start:end] else None
-                spelled = (sep.join(f"{b:02x}" for b in replacement) if sep else
-                           ".".join(replacement.hex()[i:i + 4] for i in (0, 4, 8)))
-                text = text[:start] + spelled + text[end:]
-                self.report.count("mac inside text")
-        for original, replacement in self.map["mac"].items():
-            # A MAC address spelled as twelve hex digits without separators, in either case.
-            for spell in (str.lower, str.upper):
-                if spell(original) in text:
-                    text = text.replace(spell(original), spell(replacement))
-                    self.report.count("mac as hex in text")
+        text = self._macs_in_text(text)
 
         def asn(match: re.Match) -> str:
             known = self.map["as"].get(match.group(2))
@@ -1127,7 +1139,7 @@ class Anonymiser:
             length = arcs[i]
             run = arcs[i + 1 : i + 1 + length]
             if 0 < length == len(run) and all(a < 256 for a in run) and printable(bytes(run)):
-                new = self._inside(bytes(run))
+                new = self._macs_in_text(self._inside(bytes(run)).decode()).encode()
                 known = self._texts().get(bytes(run).hex())
                 if known and known["category"] != "description":
                     new = bytes.fromhex(known["new"])
@@ -1183,21 +1195,22 @@ class Anonymiser:
         }
         addresses, macs = originals["address"], originals["mac"]
         engines = {e for e in originals["engine"] if len(e) >= INSIDE}
+        replaced_v6 = {tuple(bytes.fromhex(v)) for v in self.map["address"].values() if len(v) == 32}
         for file, lines in out.items():
             for line in lines:
                 where = f"{file}: {dotted(line.oid)}"
                 value = line.value
                 for arcs in [line.oid] + ([value] if line.tag == OID else []):
                     start = self.columns[file].start(arcs)
-                    if start is None:
-                        # The index part is unknown: everything after the shortest column. An
-                        # IPv4 original the column's own arcs happen to spell is refused too; the
-                        # report then names the table, whose index the checklist declares.
-                        index, found = arcs[COLUMN_START + 1:], addresses
-                    else:
-                        index, found = arcs[start:], addresses
-                    if any(_contains(_without_v6_doc(index), a) for a in found):
+                    # Where the index part is unknown: everything after the shortest column. An
+                    # IPv4 original the column's own arcs happen to spell is refused too; the
+                    # report then names the table, whose index the checklist declares.
+                    index = arcs[COLUMN_START + 1:] if start is None else arcs[start:]
+                    if any(_contains(_without(index, replaced_v6), a) for a in addresses):
                         leaks.append(f"{where}: an address in an OID")
+                    for _, string in _strings(index, 0):
+                        if self._text_leaks(string.decode(), addresses, macs):
+                            leaks.append(f"{where}: an address or a MAC address in a string of an OID")
                     if any(_contains(index, m) for m in macs):
                         leaks.append(f"{where}: a MAC address in an OID")
                     if any(_contains(index, t) for t in inside):
@@ -1223,16 +1236,22 @@ class Anonymiser:
                     leaks.append(f"{where}: a name, serial, or secret")
                 if printable(value):
                     text = value.decode()
-                    if any(packed in addresses for _, packed in text_addresses(text)):
-                        leaks.append(f"{where}: an address in text")
-                    if any(packed in macs for _, packed in text_macs(text)):
-                        leaks.append(f"{where}: a MAC address in text")
-                    if any(m.hex() in text.lower() for m in macs):
-                        leaks.append(f"{where}: a MAC address as hex in text")
+                    leaks += [f"{where}: {kind}" for kind in self._text_leaks(text, addresses, macs)]
                     for n in originals["as"]:
                         if any(m.group(2) == str(n) for m in AS_TEXT.finditer(text)):
                             leaks.append(f"{where}: an AS number in text")
         return leaks
+
+    @staticmethod
+    def _text_leaks(text: str, addresses: set, macs: set) -> list[str]:
+        kinds = []
+        if any(packed in addresses for _, packed in text_addresses(text)):
+            kinds.append("an address in text")
+        if any(packed in macs for _, packed in text_macs(text)):
+            kinds.append("a MAC address in text")
+        if any(m.hex() in text.lower() for m in macs):
+            kinds.append("a MAC address as hex in text")
+        return kinds
 
 
 def _strings(oid: Oid, start: int) -> list[tuple[int, bytes]]:
