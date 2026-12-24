@@ -36,7 +36,8 @@ The anonymisation:
     (RFC 5398); a MAC address keeps its vendor's prefix where it is globally administered and
     becomes one of 00:00:5e:00:53:xx (RFC 7042) where it is locally administered, whose first
     octets are random; the same original always gets the same replacement, in a value, in text,
-    and in an OID index;
+    and in an OID index; a MAC address found elsewhere is replaced in text also where it is
+    spelled as twelve hex digits without separators;
   - keeps what identifies nothing: 0.0.0.0, 127.0.0.0/8, broadcast, netmasks, multicast, ::, ::1;
   - replaces names, serial numbers, and the user names and path components below a home
     directory (/home/NAME/..., /Users/NAME/..., /root/...) with text of the same length, so that
@@ -46,7 +47,9 @@ The anonymisation:
     scenarios or the checklist declare, or else after the column the walk shows, where two columns
     of one table hold the same index;
   - then searches the result for every original it replaced and refuses to write anything when
-    one remains, naming where.
+    one remains, naming where; in an OID whose index part it cannot place, it searches everything
+    after the shortest column, so that it may refuse an address the column's own arcs spell, and
+    the report names the table whose index the checklist then declares.
 
 Curation, before the anonymisation, for a walk that is to enter the repository (each named in
 the report): --keep-processes NAME,... keeps only those rows of hrSWRunTable and hrSWRunPerfTable;
@@ -530,6 +533,20 @@ def _contains(arcs: Oid, data: bytes) -> bool:
     return any(arcs[i : i + n] == target for i in range(len(arcs) - n + 1))
 
 
+V6_DOC_ARCS = (32, 1, 13, 184)
+
+
+def _without_v6_doc(arcs: Oid) -> tuple:
+    """The arcs with each IPv6 address of the documentation range blanked: such an address is a
+    replacement or was kept, and an original IPv4 address that its octets happen to hold, as
+    1.0.0.0 is held by 2001:db8:0:1::4, leaks nothing."""
+    out = list(arcs)
+    for i in range(len(out) - 15):
+        if tuple(out[i : i + 4]) == V6_DOC_ARCS and all(0 <= a <= 255 for a in out[i : i + 16]):
+            out[i : i + 16] = [-1] * 16
+    return tuple(out)
+
+
 # ---------------------------------------------------------------------------------------------
 # Curation of a walk that is to enter the repository
 
@@ -805,6 +822,11 @@ class Anonymiser:
         if not original:
             return original
         known = self._texts().get(original.hex())
+        if known and category == "secret" and known["category"] != "secret":
+            # A --secret that the map knows from a column, such as a description, is replaced
+            # wherever it stands from now on, by the replacement it already has.
+            self.secret_map[original.hex()] = {"category": category, "new": known["new"]}
+            return bytes.fromhex(known["new"])
         if known:
             return bytes.fromhex(known["new"])
         if category == "secret":
@@ -1055,6 +1077,12 @@ class Anonymiser:
                            ".".join(replacement.hex()[i:i + 4] for i in (0, 4, 8)))
                 text = text[:start] + spelled + text[end:]
                 self.report.count("mac inside text")
+        for original, replacement in self.map["mac"].items():
+            # A MAC address spelled as twelve hex digits without separators, in either case.
+            for spell in (str.lower, str.upper):
+                if spell(original) in text:
+                    text = text.replace(spell(original), spell(replacement))
+                    self.report.count("mac as hex in text")
 
         def asn(match: re.Match) -> str:
             known = self.map["as"].get(match.group(2))
@@ -1155,7 +1183,6 @@ class Anonymiser:
         }
         addresses, macs = originals["address"], originals["mac"]
         engines = {e for e in originals["engine"] if len(e) >= INSIDE}
-        long_addresses = {a for a in addresses if len(a) == 16}
         for file, lines in out.items():
             for line in lines:
                 where = f"{file}: {dotted(line.oid)}"
@@ -1163,11 +1190,13 @@ class Anonymiser:
                 for arcs in [line.oid] + ([value] if line.tag == OID else []):
                     start = self.columns[file].start(arcs)
                     if start is None:
-                        # Only what cannot be a column's arcs: long text, MACs, IPv6.
-                        index, found = arcs[COLUMN_START + 1:], long_addresses
+                        # The index part is unknown: everything after the shortest column. An
+                        # IPv4 original the column's own arcs happen to spell is refused too; the
+                        # report then names the table, whose index the checklist declares.
+                        index, found = arcs[COLUMN_START + 1:], addresses
                     else:
                         index, found = arcs[start:], addresses
-                    if any(_contains(index, a) for a in found):
+                    if any(_contains(_without_v6_doc(index), a) for a in found):
                         leaks.append(f"{where}: an address in an OID")
                     if any(_contains(index, m) for m in macs):
                         leaks.append(f"{where}: a MAC address in an OID")
@@ -1198,6 +1227,8 @@ class Anonymiser:
                         leaks.append(f"{where}: an address in text")
                     if any(packed in macs for _, packed in text_macs(text)):
                         leaks.append(f"{where}: a MAC address in text")
+                    if any(m.hex() in text.lower() for m in macs):
+                        leaks.append(f"{where}: a MAC address as hex in text")
                     for n in originals["as"]:
                         if any(m.group(2) == str(n) for m in AS_TEXT.finditer(text)):
                             leaks.append(f"{where}: an AS number in text")

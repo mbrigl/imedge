@@ -372,6 +372,62 @@ class MacAddresses(unittest.TestCase):
         self.assertTrue(any("a MAC address in an OID" in l for l in leaks), leaks)
         self.assertTrue(any(l.endswith(": a MAC address") for l in leaks), leaks)
 
+    def test_an_ipv4_original_inside_a_replaced_ipv6_index_is_no_leak(self):
+        # 2001:db8:0:1::4, a replacement, holds the octets 1.0.0.0; the walk has 1.0.0.0 as well.
+        anonymiser = walks.Anonymiser(CHECKLIST)
+        anonymiser._file = "host.snmprec"
+        found = {"address": {bytes([1, 0, 0, 0]), bytes([192, 168, 1, 2])}, "text": set(),
+                 "description": set(), "as": set(), "mac": set(), "engine": set()}
+        v6 = ".".join(map(str, ipaddress.IPv6Address("2001:db8:0:1::4").packed))
+        v4 = "192.168.1.2"
+        oids = [f"1.3.6.1.2.1.4.34.1.3.2.16.{v6}", f"1.3.6.1.2.1.4.34.1.3.1.4.{v4}"]
+        anonymiser.columns = {"host.snmprec": walks.Columns(CHECKLIST, [parse_oid(o) for o in oids])}
+        leaks = anonymiser._leaks(found, {"host.snmprec": [number(o, 1) for o in oids]})
+        self.assertEqual([l for l in leaks if "2.16.32.1" in l], [], leaks)
+        self.assertTrue(any("1.4.192.168.1.2: an address in an OID" in l for l in leaks), leaks)
+
+    def test_a_secret_the_map_knows_as_a_description_is_replaced_in_every_column(self):
+        anonymiser = walks.Anonymiser(CHECKLIST)
+        alias = "1.3.6.1.2.1.31.1.1.1.18.1"
+        vendor = "1.3.6.1.4.1.99999.1.1.3.1"
+        first = anonymiser.run({"a.snmprec": [octets(alias, "Camera at the gate")]})["a.snmprec"]
+        anonymiser = walks.Anonymiser(CHECKLIST, anonymiser.map)
+        anonymiser.secrets = [b"Camera at the gate"]
+        out = anonymiser.run({"a.snmprec": [octets(alias, "Camera at the gate"),
+                                            octets(vendor, "Camera at the gate")]})["a.snmprec"]
+        self.assertEqual(out[0].value, first[0].value)
+        self.assertEqual(out[1].value, first[0].value)
+
+    def test_a_mac_spelled_as_bare_hex_in_text_is_replaced_and_searched(self):
+        anonymiser = walks.Anonymiser(CHECKLIST)
+        phys = "1.3.6.1.2.1.2.2.1.6.1"
+        vendor = "1.3.6.1.4.1.99999.1.1.4.0"
+        out = anonymiser.run({"a.snmprec": [
+            Line(parse_oid(phys), walks.OCTETS, MAC),
+            octets(vendor, MAC.hex()),
+            octets(vendor + ".1", MAC.hex().upper()),
+        ]})["a.snmprec"]
+        new = out[0].value.hex()
+        self.assertNotEqual(new, MAC.hex())
+        self.assertEqual(out[1].value, new.encode())
+        self.assertEqual(out[2].value, new.upper().encode())
+        found = {"address": set(), "text": set(), "description": set(), "as": set(), "mac": {MAC},
+                 "engine": set()}
+        anonymiser.columns = {"a.snmprec": walks.Columns(CHECKLIST, [parse_oid(vendor)])}
+        leaks = anonymiser._leaks(found, {"a.snmprec": [octets(vendor, "id " + MAC.hex())]})
+        self.assertTrue(any("a MAC address as hex in text" in l for l in leaks), leaks)
+
+    def test_an_ipv4_original_in_an_index_the_tool_cannot_place_is_a_leak(self):
+        anonymiser = walks.Anonymiser(CHECKLIST)
+        anonymiser._file = "host.snmprec"
+        found = {"address": {bytes([192, 168, 1, 2])}, "text": set(), "description": set(),
+                 "as": set(), "mac": set(), "engine": set()}
+        oid = "1.3.6.1.4.1.99999.1.1.7.1.1.1.4.192.168.1.2"
+        anonymiser.columns = {"host.snmprec": walks.Columns(CHECKLIST, [parse_oid(oid)])}
+        self.assertIsNone(anonymiser.columns["host.snmprec"].start(parse_oid(oid)))
+        leaks = anonymiser._leaks(found, {"host.snmprec": [number(oid, 1)]})
+        self.assertTrue(any("an address in an OID" in l for l in leaks), leaks)
+
 
 class EngineIds(unittest.TestCase):
     def run_walk(self, walk):
