@@ -30,6 +30,8 @@
 #   checkout <name>               the branch of the name checked out
 #   merge <name>                  a merge of the branch of the name, with the message 'merge'
 #   drop <name>                   the branch of the name deleted
+#   remote                        origin/main at the commit checked out, as a fetch sets it
+#   detach                        the commit checked out, detached from its branch
 
 # --- a repeated message ---------------------------------------------------------------------------
 fail | history/repeats:repeated @ {later} @ work @ {earlier} | two commits with the same subject and body: the later is named | base HEAD | base; branch fix/x; commit work / why; tag earlier; commit work / why; tag later
@@ -38,6 +40,7 @@ fail | history/repeats:repeated @ {later} @ work @ {earlier} | a commit between 
 fail | history/repeats:repeated @ {third} @ work @ {first} | each repeat is named, the third too | base HEAD | base; branch fix/x; commit work; tag first; commit work; commit work; tag third
 fail | history/repeats:repeated @ {second} @ work @ {first} | each repeat is named, the second too | base HEAD | base; branch fix/x; commit work; tag first; commit work; tag second; commit work
 fail | history/repeats:repeated @ {later} @ work @ {earlier} | a local run reads the branch above its merge base with main | - | commit before; branch fix/x; commit work / why; tag earlier; commit work / why; tag later
+fail | history/repeats:repeated @ {later} @ work @ {earlier} | CI's checkout, a detached merge of the branch into origin/main without a local main, reads the branch | - | branch fix/x; commit work / why; tag earlier; commit work / why; tag later; checkout main; commit other; remote; detach; merge fix/x; drop main; drop fix/x
 
 # --- no repeat ------------------------------------------------------------------------------------
 pass | history/check:passed @ 2 | two commits with other messages | base HEAD | base; branch fix/x; commit work; commit more work
@@ -52,4 +55,5 @@ pass | history/check:passed | a commit that repeats one before the base is not j
 pass | history/check:passed | a commit after the head is not judged | base head | base; branch fix/x; commit work / why; head; commit work / why
 pass | history/check:passed | two merges with the same message are not judged | base HEAD | base; branch fix/x; branch a; commit one; checkout fix/x; merge a; branch b; commit two; checkout fix/x; merge b
 pass | history/check:passed @ 0 | a local run on main reads no commit | - | commit work; commit work
+pass | history/check:passed @ 2 | CI's checkout of a branch that repeats nothing reads its two commits | - | branch fix/x; commit work; commit more work; checkout main; commit other; remote; detach; merge fix/x; drop main; drop fix/x
 pass | history/check:none | a local run without main has nothing to compare | - | branch fix/x; commit work; commit work; drop main

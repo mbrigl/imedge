@@ -235,7 +235,7 @@ done <<< "$skill_fields"
 # A project on another host deletes the adapter by the setup file's word (NUC-host-is-an-adapter
 # §6), so the file names each path the adapter tracks, whole and in backticks: a file added to the
 # adapter fails here until the setup file says what it is. The paths are those of .github/, new
-# ones git does not ignore included, and of .github/scripts/ where a tree still has
+# ones git does not ignore included, and of scripts/host/github/ where a tree still has
 # it. Once the core's close has removed the setup file there is nothing to name.
 if [[ -f "$ROOT/TEMPLATE-SETUP.md" ]]; then
   while IFS= read -r -d '' f; do

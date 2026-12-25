@@ -124,6 +124,7 @@ pass | - | an indented shellcheck directive passes | lab/x.sh f() {; lab/x.sh   
 fail | width/shell:wide @ lab/x.sh:1 | a comment that names shellcheck after a word fails | lab/x.sh # See shellcheck{words to 101}
 fail | width/toml:wide @ crates/x/Cargo.toml:1 | a shellcheck directive in a TOML file is a comment and fails | crates/x/Cargo.toml # shellcheck disable=SC2317{words to 101}
 pass | - | the Inputs line of a self-test passes, which nuc gate reads as one line | scripts/test-x.sh # Inputs: scripts/x.sh{words to 120}
+pass | - | the Inputs line of a self-test of the adapter passes, which nuc gate reads as one line | .github/scripts/test-x.sh # Inputs: .github/scripts/x.sh{words to 120}
 fail | width/shell:wide @ lab/x.sh:1 | an Inputs line outside a self-test fails | lab/x.sh # Inputs: lab/y.sh{words to 101}
 fail | width/toml:wide @ crates/x/Cargo.toml:2 | a TOML comment of 101 columns fails | crates/x/Cargo.toml [package]; crates/x/Cargo.toml # A{words to 101}
 fail | width/toml:wide @ profiles/x.toml:1 | an indented TOML comment of 101 columns fails | profiles/x.toml     # A{words to 101}

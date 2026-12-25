@@ -28,7 +28,7 @@ Authority runs **specification → accepted ADRs → task**
    ([§5](AGENTS.md#5-quality-bar--definition-of-done)). It runs the same checks CI runs on every
    pull request, and where `nuc` is installed, the repository's git hooks run its list for you
    ([Git hooks](#git-hooks)). They need bash 4.4 or later and coreutils, already in the Dev
-   Container. The checks `ShellCheck` and `Setup ShellCheck` of
+   Container. The checks `ShellCheck`, `Setup ShellCheck`, and `Project ShellCheck` of
    [`nuc.toml`](nuc.toml) additionally need [ShellCheck](https://www.shellcheck.net), which the
    Dev Container installs and CI's runner ships; elsewhere they fail until it is installed.
    On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows they run
@@ -137,8 +137,9 @@ names the adapter's directory.
 A script `scripts/*.sh` of the project, other than its self-tests, takes its root as the
 template's do ([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)): it reads its own
 repository, or another one only as `--root <dir>`, through `enter_root` of `scripts/lib/root.sh`,
-and `rest_args` refuses an argument it does not read. The rule `shell/root` of
-`scripts/check-shell.sh` fails on one that does not. The rule `shell/mode` fails on a tracked
+and `rest_args` refuses an argument it does not read. Up to template release v0.15.0 the rule
+`shell/root` of `scripts/check-shell.sh` failed on one that does not; nuc carries no port of it,
+so the review holds it. The rule `shell/mode` fails on a tracked
 script `scripts/*.sh` or `.agents/skills/<name>/*.sh` whose mode in the index is not 100755
 ([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)).
 

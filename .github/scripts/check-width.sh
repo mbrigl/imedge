@@ -34,7 +34,8 @@
 #   - a shebang, the first line of a file when it starts with '#!';
 #   - a directive of ShellCheck, a comment of a .sh file that starts with 'shellcheck' and a
 #     blank, which ShellCheck reads on one line (the maintainer, 2026-12-09);
-#   - the line '# Inputs:' of a self-test scripts/test-*.sh, which nuc gate reads as one line.
+#   - the line '# Inputs:' of a self-test scripts/test-*.sh or .github/scripts/test-*.sh, which
+#     nuc gate reads as one line.
 #
 # A comment after code on the same line is not read: it is the code's line, which rustfmt and the
 # review hold. A line of a raw string of Rust, a here-document of shell, or a multi-line string of
@@ -198,7 +199,8 @@ if ((${#files[@]})); then
     ((COLUMNS_OF > 100)) || continue
     [[ "$ln" == 1 && "$text" == '#!'* ]] && continue
     [[ "$key" == shell && "$text" =~ ^[[:blank:]]*#[[:blank:]]*shellcheck[[:blank:]] ]] && continue
-    [[ "$key" == shell && "$rel" == scripts/test-*.sh && "$text" == '# Inputs:'* ]] && continue
+    [[ "$key" == shell && "$rel" == @(scripts|.github/scripts)/test-*.sh && "$text" == '# Inputs:'* ]] \
+      && continue
     body "$key" "$text"
     [[ "$BODY" == *[[:blank:]]* ]] || continue
     add_error "$rel:$ln: $COLUMNS_OF columns — wrap it at 100 (.github/scripts/check-width.sh); only a line that cannot break may pass [width/$key:wide]"
