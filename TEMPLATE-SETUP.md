@@ -161,18 +161,18 @@ The steps still open follow.
    fails on a script that does not. [`scripts/check-all.sh`](scripts/check-all.sh) invokes it
    with a `run` line,
    beside the other checks at once, so it must write nowhere they read. The one job of
-   `.github/workflows/checks.yml` sets the toolchain up as steps before it calls
-   the runner, and adds no job of its own
+   `.github/workflows/checks.yml` sets the toolchain up as steps before its gate step,
+   `nuc gate --ci` or the runner, and adds no job of its own
    ([NUC-host-is-an-adapter §4](docs/adr/NUC-host-is-an-adapter.md)); where the toolchain needs a
    matrix, the job becomes one, and the required checks of `CONTRIBUTING.md` and the ruleset on
    `main` name its entries. A matrix runs every template check once per entry, so its entries stay
    on Linux runners, where bash and ShellCheck are at hand, or the project accepts the cost.
    That is what makes the pre-push hook and CI refuse a red change
    ([`AGENTS.md` §5](AGENTS.md#5-quality-bar--definition-of-done)). The rule `github/check-lists`
-   of `scripts/host/github/check-github.sh` fails on a job
-   that runs a script itself or does not call the runner, and on required checks that do not name
-   the job. What is too slow to gate a push, such as a nightly suite or a long benchmark, is a
-   workflow of its own on a schedule, not a step here.
+   of `scripts/host/github/check-github.sh` fails on a job that runs a script itself or runs
+   neither the runner nor `nuc gate --ci`, and on required checks that do not name the job. What
+   is too slow to gate a push, such as a nightly suite or a long benchmark, is a workflow of its
+   own on a schedule, not a step here.
    The sensors the toolchain ADR names run the same way; their output is what the reviewer of
    [`AGENTS.md` §5](AGENTS.md#5-quality-bar--definition-of-done) is handed, and a sensor that
    runs only in someone's head is a rule in prose.
@@ -290,8 +290,8 @@ reads and the scripts that call it. The template's is GitHub's, `.github/` and
 
 A project on another host deletes both directories, with every path in them:
 
-- `.github/workflows/checks.yml`, the CI: one job that installs `nuc` and calls
-  `scripts/check-all.sh`;
+- `.github/workflows/checks.yml`, the CI: one job that installs `nuc` and runs the list of
+  `scripts/check-all.sh` by `nuc gate --ci`;
 - `.github/CODEOWNERS`, the code owners of step 1;
 - `.github/PULL_REQUEST_TEMPLATE.md`, the form of a pull request's description;
 - `.github/ISSUE_TEMPLATE/bug_report.md` and `.github/ISSUE_TEMPLATE/template-finding.md`, the
@@ -316,10 +316,10 @@ A project on another host deletes both directories, with every path in them:
 
 Then it sets up what its host needs in their place:
 
-1. One CI file, in the place its host reads, with one job that installs `nuc` and calls
-   `scripts/check-all.sh`. On a pull request it passes `--ci <target> <base> <head>`, the range
-   the runner hands to the scripts that read one. The toolchain of step 6 is set up as steps of
-   that job.
+1. One CI file, in the place its host reads, with one job that installs `nuc` and runs
+   `nuc gate --ci <target> <base> <head>`, or calls `scripts/check-all.sh` with that option. On a
+   pull request the three values are its range, which the scripts that read one get; elsewhere
+   the target is empty. The toolchain of step 6 is set up as steps of that job.
 2. The protection of `main` on its host, as
    [Repository settings](CONTRIBUTING.md#repository-settings) lists it for GitHub: pull requests
    only, merged as merge commits, that job required, and no force push. The project rewrites that

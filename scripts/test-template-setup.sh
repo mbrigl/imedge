@@ -151,10 +151,10 @@ open_steps() {
   open_golden_path "$ROOT"
 }
 
-# open_toolchain <dir> — step 6: no job of checks.yml that calls scripts/check-all.sh has a step
-# beside the checkout, the install of nuc, and the runner, while the README names a command to
-# run. A step is a list item under a job's 'steps:', and a job of the project's own that does not
-# call the runner sets nothing up for it (NUC-host-is-an-adapter §4).
+# open_toolchain <dir> — step 6: no job of checks.yml that runs the list of scripts/check-all.sh
+# has a step beside the checkout, the install of nuc, and its gate step, while the README names a
+# command to run. A step is a list item under a job's 'steps:', and a job of the project's own
+# that runs no gate step sets nothing up for it (NUC-host-is-an-adapter §4).
 open_toolchain() {
   local wf="$1/.github/workflows/checks.yml" none
   [[ -f "$wf" ]] || return 0
@@ -162,7 +162,7 @@ open_toolchain() {
   ((none == 4)) && return 0
   awk 'function step_done() {
          if (step != "") {
-           if (step ~ /run:[[:space:]]+bash[[:space:]]+scripts\/check-all\.sh/) runner = 1
+           if (step ~ /run:[[:space:]]+(bash[[:space:]]+scripts\/check-all\.sh|nuc[[:space:]]+gate[[:space:]])/) runner = 1
            else if (step !~ /uses:[[:space:]]+(actions\/checkout|hivevm\/nuc-tools)@/) other = 1
          }
          step = ""
@@ -177,7 +177,7 @@ open_toolchain() {
        in_steps && /^(    |      )- / { step_done(); step = $0; next }
        in_steps { step = step "\n" $0 }
        END { job_done(); exit !found }' "$wf" \
-    || echo "  - step 6: the job of .github/workflows/checks.yml sets no toolchain up before scripts/check-all.sh"
+    || echo "  - step 6: the job of .github/workflows/checks.yml sets no toolchain up before its gate step"
 }
 
 # open_golden_path <dir> — step 7: no entry of the Building blocks of the overview names a golden
