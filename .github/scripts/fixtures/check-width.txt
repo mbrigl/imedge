@@ -18,7 +18,7 @@ exclude | vendor/** | the patched copy of async-snmp, upstream's code
 # of their comments would conflict with the take-up of a release. The list is the files of the
 # kinds the check reads at the tag refs/template/v0.15.0, and the copies of the template's
 # libraries of v0.14.5 under scripts/lib/ that the project's own scripts source; a take-up that
-# adds one adds its line here. Two of them carry lines of the project's own as well, which their
+# adds one adds its line here. Three of them carry lines of the project's own as well, which their
 # reasons name; a take-up merges those.
 exclude | .agents/lib/bash.sh | the template's, carried unchanged
 exclude | .agents/lib/pin.sh | the template's, carried unchanged
@@ -34,7 +34,7 @@ exclude | .agents/skills/work-tickets/test-claim.sh | the template's, carried un
 exclude | .github/scripts/sensor-repo-settings.sh | the template's, carried unchanged
 exclude | .github/scripts/setup.sh | the template's, carried unchanged
 exclude | .github/scripts/test-sensor-repo-settings.sh | the template's, carried unchanged
-exclude | .github/scripts/test-setup.sh | the template's, carried unchanged
+exclude | .github/scripts/test-setup.sh | the template's, with two cases read on this project's workflow and README, and the title
 exclude | nuc.toml | the template's, with the project's own rules and check tables
 exclude | scripts/lib/adr.sh | the template's of v0.14.5, carried unchanged
 exclude | scripts/lib/bash.sh | the template's of v0.14.5, carried unchanged

@@ -123,10 +123,17 @@ for gate in 'nuc gate --verbose' 'bash scripts/check-all.sh --verbose'; do
   else fail "--open lists step 6 beside a toolchain set up in the one job ($gate)"; fi
 done
 d="$(copy step-6)"
+# This project's workflow sets its toolchain up, so the copy gets the scaffold's one job.
+printf '%s\n' 'jobs:' '  checks:' '    runs-on: ubuntu-latest' '    steps:' \
+  '      - uses: actions/checkout@v7' '      - name: Install nuc' \
+  '        uses: hivevm/nuc-tools@v0' \
+  '      - name: Run the checks, the sensors, and the self-tests' \
+  '        run: nuc gate --verbose' > "$d/.github/workflows/checks.yml"
 if [[ "$(run_copy "$d" --open)" == *"$STEP6"* ]]; then pass
 else fail "--open does not list step 6 on the template's workflow"; fi
+# This project's README names its commands, not TODO, so every value of the four fields goes.
 for field in Build Test Lint Run; do
-  edit "$d" README.md "s/^- \*\*$field:\*\* TODO.*/- **$field:** none/"
+  edit "$d" README.md "s/^- \*\*$field:\*\* .*/- **$field:** none/"
 done
 if [[ "$(run_copy "$d" --open)" != *"$STEP6"* ]]; then pass
 else fail "--open lists step 6 where the README runs nothing"; fi
@@ -155,9 +162,10 @@ else fail "--open without the setup file exits $rc or lists: $out"; fi
 # --- case 3: --close --------------------------------------------------------------------------
 
 # On the template's tree it refuses and removes nothing. A derived project has replaced the title
-# at step 1, which also removed the template's badges, so its copy is given the title back.
+# at step 1, so its copy is given the title back; this project's README still carries the
+# template's badges, so the copy is read by its title.
 d="$(copy close-refused)"
-grep -q '^\[!\[.*hivevm/nuc/' "$d/README.md" \
+grep -q '^# NUC — an Agentic' "$d/README.md" \
   || edit "$d" README.md '1i\
 # NUC — an Agentic, Specification-Oriented Starter Template'
 run_copy "$d" --close >/dev/null
