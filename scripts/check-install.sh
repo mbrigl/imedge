@@ -91,7 +91,7 @@
 #                    image with docker, net.ipv4.ping_group_range '1 0', and runs this script there
 #                    with --in-container, the repository and the release binaries mounted read-only
 #   --in-container   inside such a container: runs the steps above against /
-# Without either it skips itself with a notice, as scripts/check-all.sh runs it;
+# Without either it skips itself with a notice, as nuc gate runs it;
 # scripts/check-build.sh --install decides it in CI. scripts/test-check-install.sh runs it with
 # --dest and stand-ins for the package manager and systemd's programs.
 #

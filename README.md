@@ -19,7 +19,7 @@ in the history.
 > **This project still carries its template setup.** The one-time steps that turn the scaffold
 > into your own project are in [`TEMPLATE-SETUP.md`](TEMPLATE-SETUP.md); ask your agent to run the
 > `setup-project` skill to be walked through them, one question at a time. Once you are through
-> them, `scripts/test-template-setup.sh --close` removes that file and this note.
+> them, `.agents/skills/setup-project/setup.sh --close` removes that file and this note.
 
 ## Overview
 
@@ -67,7 +67,7 @@ The commands of [OPS-cargo-tests-name-all-failures](docs/adr/OPS-cargo-tests-nam
 with the toolchain that [`rust-toolchain.toml`](rust-toolchain.toml) pins through rustup.
 [`scripts/check-build.sh`](scripts/check-build.sh) runs all of them, the dependency gates of
 [SEC-no-system-libraries](docs/adr/SEC-no-system-libraries.md) and the static release builds
-included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
+included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml`](nuc.toml).
 
 - **Build:** `cargo build --workspace --locked`
 - **Test:** `cargo test --workspace --locked --no-fail-fast`, which runs past a failing test
@@ -84,7 +84,7 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   `CC_aarch64_unknown_linux_musl=clang` for aarch64. No package carries the binaries:
   [Installing the node](#installing-the-node) puts them in place. CI builds both targets on every
   run, by `CHECK_BUILD_CI` of `scripts/check-build.sh`. A local run of the script, as
-  `scripts/check-all.sh` makes it, builds them only when a `Cargo.toml`, `Cargo.lock`, a
+  `nuc gate` makes it, builds them only when a `Cargo.toml`, `Cargo.lock`, a
   `build.rs`, a file under `.cargo/`, `rust-toolchain.toml`, or the script changed since they last
   passed in the same target directory; otherwise it names the step it skipped
 - **Roles extension:** a node certificate carries its roles in an extension whose object
@@ -102,7 +102,7 @@ included, and [`scripts/check-all.sh`](scripts/check-all.sh) runs that script.
   `--node hub` it measures the Rust hub's changes per second and its scale of 100 edge nodes
   instead, against a run of the PHP node's ingest alone (`--only ingest`), in about 10 minutes a
   run: about 20 minutes for the default two runs, about 10 with `--runs 1`. It runs on
-  instruction only, not in `scripts/check-all.sh`
+  instruction only: no `[[check]]` table of `nuc.toml` declares it
 - **Outside consumer:** `scripts/check-outside-consumer.sh` builds `proto-tcp`, `proto-icmp`, and
   `proto-snmp` in a workspace outside this repository, by a git dependency on this clone at
   `HEAD` and with the patch entry of [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md),
@@ -1260,7 +1260,7 @@ each, in a BGP session, inside the Dev Container, with its credentials in
 
 ## Template
 
-- **Template release:** v0.14.5 — the release of [NUC](https://github.com/hivevm/nuc) this
+- **Template release:** v0.15.0 — the release of [NUC](https://github.com/hivevm/nuc) this
   repository carries; a project moves the line when it takes up a later one
   ([NUC-releases-are-semver-tags §5](docs/adr/NUC-releases-are-semver-tags.md)).
 

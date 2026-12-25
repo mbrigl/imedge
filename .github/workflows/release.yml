@@ -6,7 +6,7 @@ name: Release
 # builds and packs the archives of a target and refuses a tag whose version is not the crate's;
 # scripts/test-release.sh is its self-test, which checks.yml runs.
 #
-# It publishes rather than checks: scripts/check-all.sh names it on a '# Not a gate:' line, and no
+# It publishes rather than checks: nuc.toml names it under not_gates, and no
 # required check of CONTRIBUTING.md waits for it. The tag must name a commit of main, which the
 # required checks passed before it merged; the verify job refuses any other.
 #

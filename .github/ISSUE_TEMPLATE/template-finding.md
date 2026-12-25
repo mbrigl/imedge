@@ -17,7 +17,7 @@ title: "[Finding] "
 ## Concerns
 
 <!-- The rule, file, or skill of the template the finding concerns: a section of AGENTS.md, a
-     clause of a NUC ADR, a script such as scripts/check-docs.sh, or a skill such as review. -->
+     clause of a NUC ADR, a rule such as docs/links, or a skill such as review. -->
 
 ## Finding
 
@@ -26,7 +26,7 @@ title: "[Finding] "
 
 ## Measures
 
-<!-- The measures that show it, such as the times of scripts/check-all.sh, the review rounds
+<!-- The measures that show it, such as the times of nuc gate, the review rounds
      and repeats of the Measures lines, or the commits red alone; "none" where nothing measured
      it. -->
 

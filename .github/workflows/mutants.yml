@@ -2,7 +2,7 @@ name: Mutants
 
 # Mutation testing with cargo-mutants (OPS-cargo-tests-name-all-failures §12).
 # It reports and gates nothing:
-# scripts/check-all.sh names it on a '# Not a gate:' line, and no required check of
+# nuc.toml names it under not_gates, and no required check of
 # CONTRIBUTING.md waits for it. A mutant the tests do not catch, or whose tests run past their time
 # limit, does not fail the run; the report names it (decision 45 of 2026-12-01).
 #
@@ -60,7 +60,7 @@ permissions:
   contents: read
 
 # Every run step runs as bash -eo pipefail, so that a command failing inside a pipe fails it
-# (scripts/host/github/check-workflow-shell.sh).
+# (.github/scripts/check-workflow-shell.sh).
 defaults:
   run:
     shell: bash

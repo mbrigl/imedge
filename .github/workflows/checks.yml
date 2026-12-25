@@ -1,29 +1,32 @@
 name: Checks
 
-# Enforces the repository's rules as CI, in one job that calls scripts/check-all.sh, the runner
-# whose list the git hooks run locally by 'nuc gate' (NUC-host-is-an-adapter §4). The
-# runner holds the one list of checks, sensors, and self-tests; the rule github/check-lists of
-# scripts/host/github/check-github.sh holds that each job of a workflow calls it and runs no script
-# itself, and that the required checks named in CONTRIBUTING.md name this job. On a pull request
-# that changes a path under scripts/, .agents/skills/, or .githooks/, and on main, the runner
-# runs every self-test; on any other pull request it runs a self-test by its inputs. A
-# self-test that repeats the others runs by its inputs on every pull request (NUC-checks-are-bash
-# §6). The runner shows all each check and sensor printed, with --verbose, for the reviewer. Each
-# script's header says what it checks and which ADR it holds.
+# Enforces the repository's rules as CI, in one job that runs the checks by 'nuc gate --ci', as the
+# git hooks run them locally by 'nuc gate' (NUC-host-is-an-adapter §4, NUC-checks-are-bash §5).
+# nuc gate runs the list nuc carries for the template release, the rules nuc.toml turns on, and the
+# checks its [[check]] tables declare, the project's own build, test, and lint among them. The rule
+# github/check-lists holds that each job of a workflow runs the gate and runs no check itself, but
+# for the workflows nuc.toml names under not_gates, and that the required checks named in
+# CONTRIBUTING.md name this job. On main, every self-test runs; on a pull request, a self-test may
+# run by its inputs (NUC-checks-are-bash §6). With --verbose, nuc gate shows all each check and
+# sensor printed, for the reviewer. Each check's header or rule says what it checks and which ADR
+# it holds.
 #
 # The job sets up the Rust toolchain that rust-toolchain.toml pins, cargo-deny
 # (OPS-cargo-tests-name-all-failures), and the packages the tests of the workspace need. By
 # CHECK_BUILD_CI, scripts/check-build.sh builds the static release binaries and installs them
-# in throwaway containers of each distribution, with the docker of the runner image. ShellCheck
-# ships preinstalled on that image. The git hooks hand their work to nuc, and the runner runs the
-# self-test of the hooks, so the job installs nuc first by the Action of hivevm/nuc-tools, which
-# verifies it against the checksums of its release (NUC-hooks-run-nuc §4).
+# in throwaway containers of each distribution, with the docker of the runner image. ShellCheck,
+# which a check of nuc.toml needs, ships preinstalled on that image. The git hooks hand their work
+# to nuc, and nuc gate runs the checks, so the job installs nuc first by the Action of
+# hivevm/nuc-tools, which verifies it against the checksums of its release and puts it on the
+# PATH (NUC-hooks-run-nuc §4).
 #
-# On a pull request the runner gets its range with --ci: the branch it goes into, its base, and
-# its head. The tests-kept, binding ADRs, plain rules, and review binding sensors read it, and the
+# On a pull request nuc gate gets its range with --ci: the branch it goes into, its base, and its
+# head. The tests-kept, binding ADRs, plain rules, and review binding sensors read it, and the
 # fixups check fails a pull request into main that carries a fixup commit. The review binding
 # sensor reads the hand-off commit at the head (AGENTS.md, section 5) and reports for the reviewer.
-# A push to main, the weekly run, and a run started by hand name no pull request, and the runner
+# The project's own checks take no range: the repeats check reads the commits of the checkout above
+# its merge base with origin/main.
+# A push to main, the weekly run, and a run started by hand name no pull request, and nuc gate
 # reads as it does locally. The scripts that run on a human's instruction run here only as their
 # self-tests (NUC-checks-are-bash §7).
 #
@@ -50,7 +53,7 @@ permissions:
   contents: read
 
 # Every run step runs as bash -eo pipefail, so that a command failing inside a pipe fails it
-# (scripts/host/github/check-workflow-shell.sh).
+# (.github/scripts/check-workflow-shell.sh).
 defaults:
   run:
     shell: bash
@@ -70,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     # One check after another takes about an hour on the hosted runner, by the times of the jobs
     # this one replaced: about 51 minutes, and 7 for the installations in six images. The checks
-    # run one at a time (CHECK_ALL_JOBS): side by side, the self-tests would load the runner while
+    # run one at a time (NUC_GATE_JOBS): side by side, the self-tests would load the runner while
     # the tests of the workspace run.
     timeout-minutes: 100
     # clang compiles the C code of ring and SQLite for the aarch64 musl release binary
@@ -81,14 +84,14 @@ jobs:
     # with full debug information. Line tables keep the file and line of a panic's backtrace;
     # incremental builds help no single run.
     env:
-      CHECK_ALL_JOBS: 1
+      NUC_GATE_JOBS: 1
       CC_aarch64_unknown_linux_musl: clang
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       # Submodules are checked out because the link check resolves relative targets against the
       # working tree: a documentation link into a submodule would otherwise break in CI while
-      # working locally. Their *contents* are never read — check-docs.sh enumerates via
+      # working locally. Their *contents* are never read — the docs rules enumerate via
       # `git ls-files`, which lists a submodule as one gitlink entry, not as its files. The whole
       # history is fetched: the sensors and the fixups check read the commits of the range, the
       # rule docs/adr-identifiers the identifiers of deleted ADRs, and the rule
@@ -98,7 +101,7 @@ jobs:
           persist-credentials: false
           submodules: recursive
           fetch-depth: 0
-      - name: Install nuc, which the git hooks hand their work to
+      - name: Install nuc, which runs the checks and which the git hooks hand their work to
         uses: hivevm/nuc-tools@v0
         with:
           args: --version
@@ -187,7 +190,7 @@ jobs:
       # sensors read as their head; the review binding sensor and the fixups check read the
       # pull request's own head.
       - name: Run the checks, the sensors, and the self-tests
-        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        run: nuc gate --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
         env:
           CHECK_BUILD_CI: 1
           INTO: ${{ github.base_ref }}

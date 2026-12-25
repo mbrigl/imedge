@@ -1,8 +1,38 @@
 # The nuc the git hooks hand their work to (NUC-hooks-run-nuc §3): the minimum release, at least
-# the one the shims under .githooks/ come from, and every hook/ rule of it, none of which a
-# project removes.
-minimum = "0.11.0"
+# the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of it, none
+# of which a project removes, and each rule of the list nuc carries for the template release.
+minimum = "0.13.0"
 rules = [
+  "boundary/core",
+  "budget/list",
+  "budget/size",
+  "devcontainer/definition",
+  "devcontainer/git-settings",
+  "devcontainer/lock",
+  "devcontainer/mount-path",
+  "devcontainer/nuc",
+  "devcontainer/settings",
+  "devcontainer/socket",
+  "docs/adr-header",
+  "docs/adr-identifiers",
+  "docs/adr-index",
+  "docs/adr-link-targets",
+  "docs/adr-refs",
+  "docs/adr-supersessions",
+  "docs/base-blobs",
+  "docs/check-lists",
+  "docs/check-tables",
+  "docs/links",
+  "docs/opens-no-issue",
+  "docs/project-layout",
+  "docs/prose-width",
+  "docs/section-refs",
+  "docs/skill-pointers",
+  "docs/template-identity",
+  "docs/template-release",
+  "github/check-lists",
+  "github/opens-no-issue",
+  "github/template-identity",
   "hook/commit-docs",
   "hook/commit-on-main",
   "hook/concluded-merge-on-feat",
@@ -14,4 +44,231 @@ rules = [
   "hook/push-checks",
   "hook/push-fixups",
   "hook/push-to-main",
+  "hooks/pin",
+  "hooks/toml",
+  "shell/mode",
+  "traceability/citations",
+  "traceability/coverage",
+  "traceability/criteria",
+  "traceability/sensor-tests",
 ]
+
+# The workflows that are no gate (nuc 0.13.0): mutants.yml reports what cargo-mutants finds on the
+# past week's changes, and release.yml builds and drafts the release archives of a tag. Neither
+# runs nuc gate; the gate stays the one job of checks.yml.
+not_gates = [".github/workflows/mutants.yml", ".github/workflows/release.yml"]
+
+# The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
+# under .agents/ and .github/scripts/, and ShellCheck on those scripts. Each table whose label
+# starts with "Setup " goes with the setup-project skill, and the close of the setup removes it.
+
+[[check]]
+label = "Claim self-test"
+run = ["bash", ".agents/skills/work-tickets/test-claim.sh"]
+
+[[check]]
+label = "Normalize map self-test (skill)"
+run = ["bash", ".agents/skills/normalize/test-remap.sh"]
+
+[[check]]
+label = "Repository settings sensor self-test (adapter)"
+run = ["bash", ".github/scripts/test-sensor-repo-settings.sh"]
+
+[[check]]
+label = "ShellCheck"
+run = [
+  "shellcheck", "-x",
+  ".agents/lib/bash.sh", ".agents/lib/pin.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
+  ".agents/lib/ticket.sh",
+  ".agents/skills/normalize/remap.sh", ".agents/skills/normalize/test-remap.sh",
+  ".agents/skills/work-tickets/claim.sh", ".agents/skills/work-tickets/test-claim.sh",
+  ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
+]
+
+[[check]]
+label = "Setup self-test"
+run = ["bash", ".agents/skills/setup-project/test-setup.sh"]
+
+[[check]]
+label = "Setup adapter self-test"
+run = ["bash", ".github/scripts/test-setup.sh"]
+
+[[check]]
+label = "Setup ShellCheck"
+run = [
+  "shellcheck", "-x",
+  ".agents/skills/setup-project/setup.sh", ".agents/skills/setup-project/test-setup.sh",
+  ".github/scripts/setup.sh", ".github/scripts/test-setup.sh",
+]
+
+# The project's own checks, which nuc gate runs beside the list it carries, each a script of the
+# project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
+# own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
+# on a human's instruction only, as an '# On instruction:' line of the runner had it:
+# scripts/check-outside-consumer.sh (OPS-outside-consumer-check-on-instruction),
+# scripts/bench-baseline.sh, and scripts/sensor-mutants.sh, whose self-tests run here.
+
+# The description of the PHP hub's central schema, held to itself; given the clones of the PHP
+# repositories, the same script compares it with them.
+[[check]]
+label = "PHP hub schema self-test"
+run = ["bash", "scripts/test-check-php-hub-schema.sh"]
+
+[[check]]
+label = "PHP hub schema"
+run = ["bash", "scripts/check-php-hub-schema.sh"]
+
+# The tracked test data holds no value of the host it was made on: no path of the Dev Container,
+# no host name, kernel, processor, or MAC address of the machine the check runs on.
+[[check]]
+label = "Host values self-test"
+run = ["bash", "scripts/test-check-host-values.sh"]
+
+[[check]]
+label = "Host values"
+run = ["bash", "scripts/check-host-values.sh"]
+
+[[check]]
+label = "Cited commits self-test"
+run = ["bash", "scripts/test-check-cited-commits.sh"]
+
+[[check]]
+label = "Cited commits"
+run = ["bash", "scripts/check-cited-commits.sh"]
+
+[[check]]
+label = "ADR Applies to paths self-test"
+run = ["bash", "scripts/test-check-adr-applies-paths.sh"]
+
+[[check]]
+label = "ADR Applies to paths"
+run = ["bash", "scripts/check-adr-applies-paths.sh"]
+
+# No commit of the branch carries the message of another of its commits, as a retry with the
+# message file of the commit before it does. Without a range it reads the branch above its merge
+# base with origin/main, which in CI's checkout is the commits of the pull request.
+[[check]]
+label = "Repeats check self-test"
+run = ["bash", "scripts/test-check-repeats.sh"]
+
+[[check]]
+label = "Repeats check"
+run = ["bash", "scripts/check-repeats.sh"]
+
+[[check]]
+label = "Test hooks sensor self-test"
+run = ["bash", "scripts/test-sensor-test-hooks.sh"]
+
+[[check]]
+label = "Test hooks sensor"
+run = ["bash", "scripts/sensor-test-hooks.sh"]
+
+# The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
+# run of a package's tests per mutant, on a human's instruction or where a ticket asks for it
+# (NUC-checks-are-bash §7); its self-test runs here, and skips its mutating cases without
+# cargo-mutants. mutants.yml runs it on the commits of the past week, on the maintainer's
+# instruction, and reports and gates nothing; not_gates names it.
+[[check]]
+label = "Mutants sensor self-test"
+run = ["bash", "scripts/test-sensor-mutants.sh"]
+
+[[check]]
+label = "Build script self-test"
+run = ["bash", "scripts/test-check-build.sh"]
+
+[[check]]
+label = "Install check self-test"
+run = ["bash", "scripts/test-check-install.sh"]
+
+# The installation changes the system it runs on: here it skips itself with a notice, and the
+# build script runs it in CI, in a container of each distribution the specification names.
+[[check]]
+label = "Install check"
+run = ["bash", "scripts/check-install.sh"]
+
+# The release archives of a tag: release.yml builds them and drafts the release on GitHub; it
+# publishes rather than checks (OPS-node-and-hub-released-apart), and not_gates names it.
+[[check]]
+label = "Release self-test"
+run = ["bash", "scripts/test-release.sh"]
+
+# A workspace outside this repository builds the protocol crates at HEAD, offline from Cargo's
+# cache, which must hold the release of async-snmp that this workspace patches away (G-13). CI's
+# cache lacks it, so the check runs on a human's instruction
+# (OPS-outside-consumer-check-on-instruction). Its self-test runs here.
+[[check]]
+label = "Outside consumer self-test"
+run = ["bash", "scripts/test-check-outside-consumer.sh"]
+
+# The baseline benchmark runs for minutes against the PHP node, on a human's instruction only.
+[[check]]
+label = "Benchmark self-test"
+run = ["bash", "scripts/test-bench-baseline.sh"]
+
+[[check]]
+label = "Walks self-test"
+run = ["bash", "scripts/test-walks.sh"]
+
+# The project's copy of the template's self-test library of v0.14.5, which its own self-tests
+# source, with the outcome usage of table_case.
+[[check]]
+label = "Library self-test"
+run = ["bash", "scripts/test-lib-selftest.sh"]
+
+# The GitHub adapter's checks of the project: the width of comments and workflows, and pipefail on
+# every step of a workflow (NUC-host-is-an-adapter §3).
+[[check]]
+label = "Width self-test"
+run = ["bash", ".github/scripts/test-check-width.sh"]
+
+[[check]]
+label = "Width check"
+run = ["bash", ".github/scripts/check-width.sh"]
+
+[[check]]
+label = "Workflow shell self-test"
+run = ["bash", ".github/scripts/test-check-workflow-shell.sh"]
+
+[[check]]
+label = "Workflow shell check"
+run = ["bash", ".github/scripts/check-workflow-shell.sh"]
+
+# The workflows reference every action by its major tag, which Dependabot keeps current
+# (OPS-actions-by-major-tag). nuc's port of the action references sensor decides it.
+[[check]]
+label = "Action references self-test"
+run = ["bash", ".github/scripts/test-action-refs.sh"]
+
+[[check]]
+label = "Action references"
+run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
+
+# ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
+# v0.14.5; the template's table above covers the template's.
+[[check]]
+label = "Project ShellCheck"
+run = [
+  "shellcheck", "-x",
+  ".github/scripts/check-width.sh", ".github/scripts/check-workflow-shell.sh",
+  ".github/scripts/test-check-width.sh", ".github/scripts/test-check-workflow-shell.sh",
+  "bench/icingaweb2.sh", "bench/setup.sh", "lab/db/init.sh", "lab/icingaweb2/entrypoint.sh",
+  "lab/imedge/entrypoint.sh", "packaging/imedge-hub-rollback.sh",
+  "packaging/imedge-rollback-php.sh", "packaging/install.sh", "packaging/release.sh",
+  "scripts/bench-baseline.sh", "scripts/check-adr-applies-paths.sh", "scripts/check-build.sh",
+  "scripts/check-cited-commits.sh", "scripts/check-host-values.sh", "scripts/check-install.sh",
+  "scripts/check-outside-consumer.sh", "scripts/check-php-hub-schema.sh",
+  "scripts/check-repeats.sh", "scripts/lib/adr.sh", "scripts/lib/bash.sh", "scripts/lib/check.sh",
+  "scripts/lib/git.sh", "scripts/lib/root.sh", "scripts/lib/selftest.sh",
+  "scripts/sensor-mutants.sh", "scripts/sensor-test-hooks.sh", "scripts/test-bench-baseline.sh",
+  "scripts/test-check-adr-applies-paths.sh", "scripts/test-check-build.sh",
+  "scripts/test-check-cited-commits.sh", "scripts/test-check-host-values.sh",
+  "scripts/test-check-install.sh", "scripts/test-check-outside-consumer.sh",
+  "scripts/test-check-php-hub-schema.sh", "scripts/test-check-repeats.sh",
+  "scripts/test-lib-selftest.sh", "scripts/test-release.sh", "scripts/test-sensor-mutants.sh",
+  "scripts/test-sensor-test-hooks.sh", "scripts/test-walks.sh", "tools/walks/lab.sh",
+  ".github/scripts/test-action-refs.sh",
+]
+
+[[check]]
+label = "Build, test, and lint"
+run = ["bash", "scripts/check-build.sh"]

@@ -42,8 +42,8 @@ same mesh during the mixed operation, the central MySQL database, rrdcached and 
 and its API, Icinga Web 2, ClickHouse, and further clients of the REST interface, such as Grafana.
 
 The host crosses the boundary through its adapter alone: what the host reads and the scripts
-that call it, on GitHub `.github/` and `scripts/host/github/`. The core of the template, its
-scripts and their library, the git hooks, and the scripts of the skills, needs git and bash alone
+that call it, on GitHub under `.github/`. The core of the template, its checks, the git hooks, and
+the scripts of the skills with their library, needs git and bash alone
 ([NUC-host-is-an-adapter](adr/NUC-host-is-an-adapter.md)). Its hooks hand their work to `nuc`
 where it is installed ([NUC-hooks-run-nuc](adr/NUC-hooks-run-nuc.md)).
 
@@ -1927,21 +1927,21 @@ golden path and the test pattern an agent copies from are named here.
   ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md), G-13).
   It runs on instruction, as a check that needs a crate no build of the workspace fetches
   ([OPS-outside-consumer-check-on-instruction](adr/OPS-outside-consumer-check-on-instruction.md));
-  its self-test runs in `scripts/check-all.sh`.
+  its self-test runs in `nuc gate`, by its `[[check]]` table in `nuc.toml`.
 - **Repeated messages** — [`scripts/check-repeats.sh`](../scripts/check-repeats.sh) fails on a
   commit of a branch whose subject and body equal those of an earlier commit of it, as a retry that
   reuses the message file of the commit before it does. It names the later commit and the earlier
   one. It reads no merge and no fixup, a commit whose subject starts with `fixup!`, `squash!`, or
-  `amend!`. On a pull request it reads the range CI hands `scripts/check-all.sh`; a local run reads
-  the branch above its merge base with `origin/main`, else `main`. Its cases stand in
-  `scripts/fixtures/check-repeats.txt`.
+  `amend!`. It reads the branch above its merge base with `origin/main`, else `main`, in CI's
+  checkout of a pull request too, where that range holds the commits of the pull request. Its
+  cases stand in `scripts/fixtures/check-repeats.txt`.
 - **Mutation testing** — [`scripts/sensor-mutants.sh`](../scripts/sensor-mutants.sh) runs
   cargo-mutants on the functions a range of commits changed and lists the mutants the tests did
   not catch; it reports and never fails. `.github/workflows/mutants.yml` runs it weekly on the past
   week's commits on `main`, split over jobs by `--shard`; started by hand, it can mutate the whole
   workspace instead
   ([OPS-cargo-tests-name-all-failures §12](adr/OPS-cargo-tests-name-all-failures.md)). Neither
-  `scripts/check-all.sh` nor `checks.yml` runs it.
+  `nuc gate` nor `checks.yml` runs it.
 - **Baseline benchmark** — `bench/` with
   [`scripts/bench-baseline.sh`](../scripts/bench-baseline.sh): it runs the PHP node at the
   commits of `bench/php-node.json`, MariaDB, and snmpsim as processes in the Dev Container

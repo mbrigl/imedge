@@ -64,7 +64,7 @@ commit message, echoed by a workflow step, pasted into an ADR) is caught by revi
 [secret scanning with push protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning),
 which is a repository setting (see [**Repository settings**](CONTRIBUTING.md#repository-settings))
 and does nothing until a maintainer enables it. No check in this repository looks for a secret: a
-regex scan in [`scripts/`](scripts/) would be false confidence rather than enforcement, and a
+regex scan written by hand would be false confidence rather than enforcement, and a
 scanning toolchain is a dependency a project adds through an ADR of its own once it has credentials
 the built-in patterns miss.
 
@@ -74,9 +74,11 @@ The workflows run first-party actions referenced by major version tag, and
 [`.github/dependabot.yml`](.github/dependabot.yml) raises a pull request when one publishes a new
 major. A tag is mutable: whoever controls the action's repository can repoint it. Whether to pin
 by commit SHA instead is the project's decision; the sensor
-[`scripts/host/github/sensor-action-refs.sh`](scripts/host/github/sensor-action-refs.sh)
+`nuc sense action-refs`
 reports the forms in use and a mix of them to the reviewer. Once the project has decided, the same
-script run with `--require` fails on every reference outside the decided form.
+sensor run with `--require` fails on every reference outside the decided form. This project keeps
+the major tags ([OPS-actions-by-major-tag](docs/adr/OPS-actions-by-major-tag.md)), and a
+`[[check]]` table of [`nuc.toml`](nuc.toml) runs `nuc sense action-refs --require major-tag`.
 
 ## Supported versions
 

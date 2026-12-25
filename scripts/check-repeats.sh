@@ -11,12 +11,12 @@
 # It reads the commits that are no merge, and leaves out each fixup, a commit whose subject starts
 # with 'fixup!', 'squash!', or 'amend!': a fixup's subject repeats that of the commit it fixes
 # after its prefix, and two fixups of one commit may carry the same message. Their rework folds
-# them before the pull request into main merges (scripts/check-fixups.sh).
+# them before the pull request into main merges (the rule hook/push-fixups of nuc).
 #
-# Its range is <base>..<head>. CI hands it the base and the head of the pull request, the range
-# scripts/check-fixups.sh reads. Without them, as the git hooks and scripts/check-all.sh run it,
-# it reads the branch checked out above its merge base with origin/main, else with main; where
-# neither exists, it names nothing to compare and passes.
+# Its range is <base>..<head>, given as arguments. Without them, as nuc gate runs it locally and
+# in CI, it reads the branch checked out above its merge base with origin/main, else with main;
+# where neither exists, it names nothing to compare and passes. In CI the checkout is the merge
+# of the pull request into its target, so that range holds the commits of the pull request.
 #
 # Pure bash + git/coreutils. Usage:
 #     scripts/check-repeats.sh [--root <dir>] [<base> [<head>]]
