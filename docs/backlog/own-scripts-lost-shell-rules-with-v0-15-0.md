@@ -17,7 +17,7 @@ holds any more, on the project's own scripts:
 `shell/mode` holds `scripts/*.sh`, not `.github/scripts/*.sh`. The rule `docs/check-lists`
 reports nothing on a tree without the runner, so a new own script that no `[[check]]` table
 declares runs on instruction only, unseen. The notes of v0.15.0 do not list these rules among
-what leaves without a successor. `CONTRIBUTING.md` says that the review holds `shell/root` now.
+what leaves without a successor. `CONTRIBUTING.md` points here for `shell/root`.
 
 **Where.** `scripts/lib/root.sh`, `scripts/lib/bash.sh`, the scripts under `scripts/` and
 `.github/scripts/`, `nuc.toml`, and the section on scripts of `CONTRIBUTING.md`.
