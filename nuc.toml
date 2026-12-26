@@ -106,7 +106,7 @@ run = [
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
 # on a human's instruction only, as an '# On instruction:' line of the runner had it:
-# scripts/check-outside-consumer.sh (OPS-outside-consumer-check-on-instruction),
+# scripts/check-outside-consumer.sh (OPS-uncached-crate-check-on-instruction),
 # scripts/bench-baseline.sh, and scripts/sensor-mutants.sh, whose self-tests run here.
 
 # The description of the PHP hub's central schema, held to itself; given the clones of the PHP
@@ -197,7 +197,7 @@ run = ["bash", "scripts/test-release.sh"]
 # A workspace outside this repository builds the protocol crates at HEAD, offline from Cargo's
 # cache, which must hold the release of async-snmp that this workspace patches away (G-13). CI's
 # cache lacks it, so the check runs on a human's instruction
-# (OPS-outside-consumer-check-on-instruction). Its self-test runs here.
+# (OPS-uncached-crate-check-on-instruction). Its self-test runs here.
 [[check]]
 label = "Outside consumer self-test"
 run = ["bash", "scripts/test-check-outside-consumer.sh"]

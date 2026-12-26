@@ -1926,7 +1926,7 @@ golden path and the test pattern an agent copies from are named here.
   `proto-snmp` does not build, which the script reports as expected
   ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md), G-13).
   It runs on instruction, as a check that needs a crate no build of the workspace fetches
-  ([OPS-outside-consumer-check-on-instruction](adr/OPS-outside-consumer-check-on-instruction.md));
+  ([OPS-uncached-crate-check-on-instruction](adr/OPS-uncached-crate-check-on-instruction.md));
   its self-test runs in `nuc gate`, by its `[[check]]` table in `nuc.toml`.
 - **Repeated messages** — [`scripts/check-repeats.sh`](../scripts/check-repeats.sh) fails on a
   commit of a branch whose subject and body equal those of an earlier commit of it, as a retry that
