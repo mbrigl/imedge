@@ -28,9 +28,10 @@ Authority runs **specification → accepted ADRs → task**
    ([§5](AGENTS.md#5-quality-bar--definition-of-done)). It runs the same checks CI runs on every
    pull request, and where `nuc` is installed, the repository's git hooks run its list for you
    ([Git hooks](#git-hooks)). They need bash 4.4 or later and coreutils, already in the Dev
-   Container. The checks `ShellCheck`, `Setup ShellCheck`, and `Project ShellCheck` of
-   [`nuc.toml`](nuc.toml) additionally need [ShellCheck](https://www.shellcheck.net), which the
-   Dev Container installs and CI's runner ships; elsewhere they fail until it is installed.
+   Container. The checks `ShellCheck`, `Setup ShellCheck`, `Project ShellCheck self-test`, and
+   `Project ShellCheck` of [`nuc.toml`](nuc.toml) additionally need
+   [ShellCheck](https://www.shellcheck.net), which the Dev Container installs and CI's runner
+   ships; elsewhere they fail until it is installed.
    On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows they run
    under Git Bash in a clone made with `git clone -c core.symlinks=true`, so that
    `.claude/skills/` holds links and not copies; links need the Developer Mode of Windows.

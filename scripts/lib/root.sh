@@ -14,7 +14,7 @@
 #
 # The usage string is the one place that says which of a script's options take a value: each
 # written '--<name> <value>' in it, the value in angle brackets, does. The rule shell/root of
-# scripts/check-shell.sh fails on an option whose branch in the script reads a value, '$2', that
+# scripts/check-shell-rules.sh fails on an option whose branch in the script reads a value, '$2', that
 # the usage does not write so.
 
 # usage_valued <usage> — sets USAGE_VALUED to the options the usage writes with a value,

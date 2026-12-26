@@ -51,7 +51,11 @@ if ((rc != 0)); then
     echo "$line [shell/shellcheck:finding]"
     n=$((n + 1))
   done <<< "$out"
-  echo "ShellCheck failed on $n finding(s) of the project's own scripts, exit $rc; fix each, or disable it on its line with its reason. [shell/shellcheck:failed]" >&2
+  if ((n == 0)); then
+    echo "ShellCheck failed with exit $rc and printed nothing; run it by hand on the project's own scripts. [shell/shellcheck:failed]" >&2
+  else
+    echo "ShellCheck failed on $n finding(s) of the project's own scripts, exit $rc; fix each, or disable it on its line with its reason. [shell/shellcheck:failed]" >&2
+  fi
   exit 1
 fi
 n="${#OWN_SCRIPTS[@]}"

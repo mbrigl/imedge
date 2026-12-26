@@ -10,8 +10,8 @@
 #     and the version found; from 4.4 on it runs. BASH_GUARD_VERSION stands in for the version.
 #   - The clearing: a script started with GIT_DIR, GIT_WORK_TREE, and GIT_INDEX_FILE of one
 #     repository, as a git hook in a linked worktree hands them on, reads with 'git -C <dir>' the
-#     repository of <dir>, not that one. A control case without the library shows that the
-#     variables bind git otherwise.
+#     git directory, the work tree, and the index of <dir>, not those of that one. A control case
+#     without the library shows that the variables bind git otherwise.
 #
 # Verifies: NUC-checks-are-bash
 # Inputs: scripts/lib/bash.sh
@@ -26,17 +26,31 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 LIB="$ROOT/scripts/lib/bash.sh"
 
-# A script that sources the floor and then names the git directory of the repository it is given.
+# where <dir> — what git reads for the repository <dir>: its git directory, its work tree, and its
+# index, each of which one of the variables of a hook binds.
+where() { git -C "$1" rev-parse --absolute-git-dir --show-toplevel --git-path index; }
+# The same question, as a line of a script.
+# shellcheck disable=SC2016 # the script's "$1" is its own
+asks='git -C "$1" rev-parse --absolute-git-dir --show-toplevel --git-path index'
+
+# A script that sources the floor and then names what git reads for the repository it is given.
 sourcing="$work/sourcing.sh"
 # shellcheck disable=SC2016 # the fixture's expansions are its own
-printf '#!/usr/bin/env bash\nsource "%s"\ngit -C "$1" rev-parse --absolute-git-dir\n' "$LIB" > "$sourcing"
+printf '#!/usr/bin/env bash\nsource "%s"\n%s\n' "$LIB" "$asks" > "$sourcing"
 # The same script without the floor.
 bare="$work/bare.sh"
 # shellcheck disable=SC2016 # the fixture's expansions are its own
-printf '#!/usr/bin/env bash\ngit -C "$1" rev-parse --absolute-git-dir\n' > "$bare"
+printf '#!/usr/bin/env bash\n%s\n' "$asks" > "$bare"
 
-# floor <version> — run the sourcing script as if under that bash; sets out and rc.
-floor() { out="$(BASH_GUARD_VERSION="$1" bash "$sourcing" "$work" 2>&1)"; rc=$?; }
+hook="$work/hook" asked="$work/asked"
+for d in "$hook" "$asked"; do
+  mkdir -p "$d"
+  git -C "$d" init -q -b main
+  fixture "$d"
+done
+
+# floor <version> — run the sourcing script on a repository as if under that bash; sets out and rc.
+floor() { out="$(BASH_GUARD_VERSION="$1" bash "$sourcing" "$asked" 2>&1)"; rc=$?; }
 
 floor 3.2
 check "bash 3.2 stops with exit 2" test "$rc" -eq 2
@@ -45,18 +59,11 @@ check "the stop names the script, the version it needs, and the version found" \
 floor 4.3
 check "bash 4.3 stops with exit 2" test "$rc" -eq 2
 floor 4.4
-check "bash 4.4 runs on" test "$rc" -ne 2
+check "bash 4.4 runs on" test "$rc" -eq 0
 floor 5.2
-check "bash 5.2 runs on" test "$rc" -ne 2
+check "bash 5.2 runs on" test "$rc" -eq 0
 
-hook="$work/hook" asked="$work/asked"
-for d in "$hook" "$asked"; do
-  mkdir -p "$d"
-  git -C "$d" init -q -b main
-  fixture "$d"
-done
 hook_git="$(git -C "$hook" rev-parse --absolute-git-dir)"
-asked_git="$(git -C "$asked" rev-parse --absolute-git-dir)"
 
 # bound <script> — run the script on the asked repository with the variables of the hook's.
 bound() {
@@ -64,8 +71,8 @@ bound() {
 }
 
 check "without the floor, the hook's variables bind 'git -C' to the hook's repository" \
-  test "$(bound "$bare")" = "$hook_git"
-check "a script that sources the floor reads the repository 'git -C' names" \
-  test "$(bound "$sourcing")" = "$asked_git"
+  test "$(bound "$bare")" = "$hook_git"$'\n'"$hook"$'\n'"$hook_git/index"
+check "a script that sources the floor reads the git directory, work tree, and index 'git -C' names" \
+  test "$(bound "$sourcing")" = "$(where "$asked")"
 
 summary "Bash floor self-test"
