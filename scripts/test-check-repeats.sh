@@ -59,6 +59,8 @@ step() {
     checkout) g "$dir" checkout -q "$arg" ;;
     merge) g "$dir" merge -q --no-ff -m merge "$arg" ;;
     drop) g "$dir" branch -q -D "$arg" ;;
+    remote) g "$dir" update-ref refs/remotes/origin/main HEAD ;;
+    detach) g "$dir" checkout -q --detach ;;
     *) echo "fixture table: unknown step '$op'" >&2; exit 2 ;;
   esac
 }

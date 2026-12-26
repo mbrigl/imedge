@@ -1,17 +1,18 @@
 # Template setup
 
 This repository is a scaffold. Work through this file to turn it into your own project. Then
-close the setup with `scripts/test-template-setup.sh --close`, and run
-[`scripts/check-all.sh`](scripts/check-all.sh). The close removes this file and what exists only
-for it: the notes of [`README.md`](README.md), the layout row of
-[`CONTRIBUTING.md`](CONTRIBUTING.md), the
-[`setup-project`](.agents/skills/setup-project/SKILL.md) skill, and the setup's own self-test.
-It also deletes the issue template
-`.github/ISSUE_TEMPLATE/template-finding.md`: a finding about the template
+close the setup with `.agents/skills/setup-project/setup.sh --close`, then, where the
+host adapter is kept, with its `.github/scripts/setup.sh --close`, and run `nuc gate`. The
+close removes this file and what exists only for it: the notes of [`README.md`](README.md), the
+layout row of [`CONTRIBUTING.md`](CONTRIBUTING.md), the
+[`setup-project`](.agents/skills/setup-project/SKILL.md) skill with its script and self-test,
+and their checks in [`nuc.toml`](nuc.toml).
+The adapter's close deletes the issue template
+`.github/ISSUE_TEMPLATE/template-finding.md` and its own script. A finding about the template
 goes to the template's repository, not to the project's
 ([NUC-template-learns-from-projects §6](docs/adr/NUC-template-learns-from-projects.md)).
 Documents that mention the setup in passing, such as the ADRs, keep their sentence.
-Its function `close_setup` in [`scripts/test-template-setup.sh`](scripts/test-template-setup.sh)
+Its function `close_setup` in `.agents/skills/setup-project/setup.sh`
 lists them. The close also removes the template's own open work, so the project starts with an
 empty plan and an empty backlog. That work is the files under `docs/plan/` and `docs/backlog/`
 that the committed copy of the template brought. A file the project wrote there itself stays. The
@@ -45,8 +46,7 @@ The steps still open follow.
      the template's name, and delete its **Why NUC** section, which presents the template. Keep
      `NUC maintainer` in the `Deciders` lines of the ADRs: it names who decided. Leave the `NUC-`
      files of [`docs/adr/`](docs/adr/) and [`AGENTS.md`](AGENTS.md) as they are: the rule
-     `docs/base-blobs` of [`scripts/check-docs.sh`](scripts/check-docs.sh) holds them against
-     their blob list.
+     `docs/base-blobs` holds them against their blob list.
    - **Repository.** The badges of checks, release, and license in [`README.md`](README.md)
      point at the template's repository, `hivevm/nuc`. Repoint them to this project's
      `owner/name` (`git remote get-url origin` says it where a remote exists), or delete a badge
@@ -58,9 +58,7 @@ The steps still open follow.
      [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
    - **License.** MIT ships in [`LICENSE`](LICENSE) and in the **License** section of the README.
      For another license, replace the text of both.
-   The rules `docs/template-identity` of [`scripts/check-docs.sh`](scripts/check-docs.sh) and
-   `github/template-identity` of
-   `scripts/host/github/check-github.sh`, for the code
+   The rules `docs/template-identity` and `github/template-identity`, for the code
    owners, fail on any of these placeholders still present once this file is gone.
 
    Then work through [**Repository settings**](CONTRIBUTING.md#repository-settings), before the
@@ -69,7 +67,7 @@ The steps still open follow.
    its checks. The job they name as the required check exists from the start. Without a second
    maintainer, the Code Owners review stays off until one joins, as
    [A small project](#a-small-project) says. Then run
-   `scripts/host/github/sensor-repo-settings.sh`:
+   `.github/scripts/sensor-repo-settings.sh`:
    it reports what still differs from the list.
 2. Read the `NUC-` ADRs in [`docs/adr/`](docs/adr/), the base this project inherits: the
    document set, the record, how decisions are verified, the checks, and the skills first,
@@ -133,11 +131,11 @@ The steps still open follow.
    The ones the golden path of step 7 proves wrong are rewritten before they bind. Each flips to
    accepted with what decides it:
    - **The shape and the toolchain** flip with the golden path of step 7 and its tests.
-   - **The environment** flips with `scripts/check-devcontainer.sh` and what its ADR adds. A
+   - **The environment** flips with the rules `devcontainer/` and what its ADR adds. A
      project without a Dev Container removes it in a commit after the reviewed ADRs, as
      [A small project](#a-small-project) says, and supersedes nothing.
    - **The supply chain** flips with the sensor
-     `scripts/host/github/sensor-action-refs.sh`
+     `nuc sense action-refs`
      run as its check, wired as its
      [catalogue entry](.agents/skills/propose-adr/concepts/action-references.md) says.
    - **The harness and a kept default** usually flip with a `**Not mechanically decidable:**`
@@ -149,30 +147,23 @@ The steps still open follow.
    sentence, the Usage `TODO`, and a Build, Test, Lint, or Run command still `TODO` once this
    file is gone; write "none" where there is nothing to run.
 6. Add the toolchain of step 4 to the environment (the base image ships none). The build, test,
-   and lint commands of the README run through **one script under [`scripts/`](scripts/)**, say
-   `check-build.sh`. Like every `scripts/*.sh` but the self-tests and `check-all.sh`, it reads
-   another root only as `--root <dir>`
-   ([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)): a line of its own at the start of
-   the script calls
-   `enter_root "${BASH_SOURCE[0]}" "$usage" "$@"` of [`scripts/lib/root.sh`](scripts/lib/root.sh),
-   and `rest_args` refuses an argument it does not read, `--verbose` included, before anything
-   that needs the toolchain runs. The rule `shell/root` of
-   [`scripts/check-shell.sh`](scripts/check-shell.sh)
-   fails on a script that does not. [`scripts/check-all.sh`](scripts/check-all.sh) invokes it
-   with a `run` line,
-   beside the other checks at once, so it must write nowhere they read. The one job of
-   `.github/workflows/checks.yml` sets the toolchain up as steps before it calls
-   the runner, and adds no job of its own
+   and lint commands of the README run as **`[[check]]` tables of [`nuc.toml`](nuc.toml)**, one
+   per command: a `label`, and a `run` array of the program and its arguments. `nuc` runs no
+   shell and refuses a path as the program, so a script of the repository runs as an argument,
+   such as `run = ["bash", "tools/check-build.sh"]`. `nuc gate` runs the tables beside the other
+   checks at once, so each must write nowhere they read. The one job of
+   `.github/workflows/checks.yml` sets the toolchain up as steps before its gate step,
+   `nuc gate --ci`, and adds no job of its own
    ([NUC-host-is-an-adapter §4](docs/adr/NUC-host-is-an-adapter.md)); where the toolchain needs a
    matrix, the job becomes one, and the required checks of `CONTRIBUTING.md` and the ruleset on
    `main` name its entries. A matrix runs every template check once per entry, so its entries stay
    on Linux runners, where bash and ShellCheck are at hand, or the project accepts the cost.
    That is what makes the pre-push hook and CI refuse a red change
    ([`AGENTS.md` §5](AGENTS.md#5-quality-bar--definition-of-done)). The rule `github/check-lists`
-   of `scripts/host/github/check-github.sh` fails on a job
-   that runs a script itself or does not call the runner, and on required checks that do not name
-   the job. What is too slow to gate a push, such as a nightly suite or a long benchmark, is a
-   workflow of its own on a schedule, not a step here.
+   fails on a job that runs a check itself or does not run the gate, and on required checks that
+   do not name the job; `nuc` refuses a declared check that no job of `checks.yml` runs.
+   What is too slow to gate a push, such as a nightly suite or a long benchmark, is a workflow of
+   its own on a schedule, not a step here.
    The sensors the toolchain ADR names run the same way; their output is what the reviewer of
    [`AGENTS.md` §5](AGENTS.md#5-quality-bar--definition-of-done) is handed, and a sensor that
    runs only in someone's head is a rule in prose.
@@ -200,8 +191,7 @@ project that ships releases of its own may run the sensor for their notes, and o
 leaves it unused. The **Project Layout** block of
 `CONTRIBUTING.md` inventories the top level, so a part you remove goes out of it, this file
 included, and a part you add goes in, such as the source tree and the toolchain's files of step 6;
-the rule `docs/project-layout` of [`scripts/check-docs.sh`](scripts/check-docs.sh) fails on one it
-does not name.
+the rule `docs/project-layout` fails on one it does not name.
 
 ## A small project
 
@@ -217,8 +207,7 @@ README. What can go, and how:
 - **No Dev Container?** Record where the work runs in the environment ADR of step 4, delete
   `.devcontainer/`, and supersede nothing: without it no clause of the Dev Container ADR binds
   ([NUC-container-hides-host-daemon §1](docs/adr/NUC-container-hides-host-daemon.md)).
-  `scripts/check-devcontainer.sh`, its self-test, and their `run` lines stay: the check
-  passes and says that nothing binds, and its self-test is the test that cites the ADR. Remove
+  The rules `devcontainer/` stay on in `nuc.toml`: they pass and say that nothing binds. Remove
   the rest of what the container brings in the change that implements the decision:
   - the `remote.extensionKind` entry of [`.vscode/settings.json`](.vscode/settings.json) and the
     lock comment of [`.gitignore`](.gitignore);
@@ -262,7 +251,7 @@ entries.
   the cap on open agent work, the parts never worked unattended, and, where several people
   dispatch from clones of their own, the remote claims are made on. Tickets are worked through
   the [`work-tickets`](.agents/skills/work-tickets/SKILL.md) skill: a dispatching session reads
-  the frontier from [`scripts/sensor-plan-frontier.sh`](scripts/sensor-plan-frontier.sh), claims
+  the frontier from `nuc sense plan-frontier`, claims
   each ticket by its branch in a worktree of its own, and starts a fresh session in each.
 - **The environment** says how parallel sessions are kept apart: worktrees in the one Dev
   Container, or a container each. The worktrees lie under the ignored `.scratch/`, so a tool of
@@ -280,18 +269,17 @@ entries.
   ADRs of which part, so that the proposed ADRs do not all wait on one person.
 
 ## Another host
-
-The core of the template is its scripts and their library, the git hooks, and the scripts of the
-skills. It needs git and bash, and no host. Its hooks hand their work to `nuc` where it is installed
+The core of the template is its checks, the git hooks, and the scripts of the skills with their
+library. It needs git and bash, and no host. Its hooks hand their work to `nuc` where it is
+installed
 ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)). The host adapter is what the host
-reads and the scripts that call it. The template's is GitHub's, `.github/` and
-`scripts/host/github/`
+reads and the scripts that call it. The template's is GitHub's, `.github/`
 ([NUC-host-is-an-adapter](docs/adr/NUC-host-is-an-adapter.md)). A project on GitHub keeps it.
 
-A project on another host deletes both directories, with every path in them:
+A project on another host deletes that directory, and on a tree that still has it
+`scripts/host/github/`, with every path in them:
 
-- `.github/workflows/checks.yml`, the CI: one job that installs `nuc` and calls
-  `scripts/check-all.sh`;
+- `.github/workflows/checks.yml`, the CI: one job that installs `nuc` and runs `nuc gate --ci`;
 - `.github/CODEOWNERS`, the code owners of step 1;
 - `.github/PULL_REQUEST_TEMPLATE.md`, the form of a pull request's description;
 - `.github/ISSUE_TEMPLATE/bug_report.md` and `.github/ISSUE_TEMPLATE/template-finding.md`, the
@@ -300,26 +288,37 @@ A project on another host deletes both directories, with every path in them:
   `.github/workflows/release.yml`, the release archives of a tag;
 - `.github/dependabot.yml`, which moves the actions and the Dev Container Features by a pull
   request;
-- `scripts/host/github/check-github.sh`, the GitHub adapter's check, with its self-test
+- `.github/scripts/sensor-repo-settings.sh`, which reads the repository settings through `gh`,
+  with its self-test `.github/scripts/test-sensor-repo-settings.sh`;
+- `.github/scripts/setup.sh`, the adapter's part of the setup, with its self-test
+  `.github/scripts/test-setup.sh`, both gone once the setup is closed;
+- `.github/scripts/check-width.sh`, which holds the width of comments and workflows, with its
+  self-test `.github/scripts/test-check-width.sh` and its table
+  `.github/scripts/fixtures/check-width.txt`;
+- `.github/scripts/check-workflow-shell.sh`, which holds that every step runs with pipefail,
+  with its self-test `.github/scripts/test-check-workflow-shell.sh` and its cases
+  `.github/scripts/fixtures/check-workflow-shell.txt`;
+- `.github/scripts/test-action-refs.sh`, the self-test of the check that every action is
+  referenced by its major tag;
+- on a tree that still has them, the adapter's checks under `scripts/host/github/`:
+  `scripts/host/github/check-github.sh` with its self-test
   `scripts/host/github/test-check-github.sh` and its cases
-  `scripts/host/github/fixtures/check-github.txt`;
-- `scripts/host/github/check-width.sh`, which holds the width of comments and workflows, with its
-  self-test `scripts/host/github/test-check-width.sh` and its table
-  `scripts/host/github/fixtures/check-width.txt`;
-- `scripts/host/github/check-workflow-shell.sh`, which holds that every step runs with pipefail,
-  with its self-test `scripts/host/github/test-check-workflow-shell.sh` and its cases
-  `scripts/host/github/fixtures/check-workflow-shell.txt`;
-- `scripts/host/github/sensor-action-refs.sh`, which reads how the workflows reference actions,
-  with its self-test `scripts/host/github/test-sensor-action-refs.sh`;
-- `scripts/host/github/sensor-repo-settings.sh`, which reads the repository settings through
-  `gh`, with its self-test `scripts/host/github/test-sensor-repo-settings.sh`.
+  `scripts/host/github/fixtures/check-github.txt`, `scripts/host/github/sensor-action-refs.sh`
+  with `scripts/host/github/test-sensor-action-refs.sh`, and
+  `scripts/host/github/sensor-repo-settings.sh` with
+  `scripts/host/github/test-sensor-repo-settings.sh`.
+
+It also removes from `nuc.toml` the rules `github/`, which read `.github/`, the `[[check]]`
+tables that run a file under `.github/scripts/`, and the paths under `.github/scripts/` in the
+`run` arrays of the ShellCheck tables. In this project that takes the table Action references
+with them, whose call reads the workflows.
 
 Then it sets up what its host needs in their place:
 
-1. One CI file, in the place its host reads, with one job that installs `nuc` and calls
-   `scripts/check-all.sh`. On a pull request it passes `--ci <target> <base> <head>`, the range
-   the runner hands to the scripts that read one. The toolchain of step 6 is set up as steps of
-   that job.
+1. One CI file, in the place its host reads, with one job that installs `nuc` and runs
+   `nuc gate --ci <target> <base> <head>`. On a
+   pull request the three values are its range, which the checks that read one get; elsewhere
+   the target is empty. The toolchain of step 6 is set up as steps of that job.
 2. The protection of `main` on its host, as
    [Repository settings](CONTRIBUTING.md#repository-settings) lists it for GitHub: pull requests
    only, merged as merge commits, that job required, and no force push. The project rewrites that

@@ -2,9 +2,9 @@
 #
 # Check that the Applies to of an ADR a change adds or changes names each path in backticks.
 #
-# scripts/sensor-binding-adrs.sh reads a path of an ADR's '**Applies to:**' line only where it
-# stands in backticks; the rest is prose that a session matches by hand, and may miss. In the
-# takeover hardening a plan missed a clause of the toolchain ADR whose Applies to named
+# The binding ADRs sensor, nuc sense binding-adrs, reads a path of an ADR's '**Applies to:**' line
+# only where it stands in backticks; the rest is prose that a session matches by hand, and may
+# miss. In the takeover hardening a plan missed a clause of the toolchain ADR whose Applies to named
 # scripts/check-build.sh bare, and the ADR that superseded it named its paths bare again (ticket
 # 05 of the revision of 2026-12-10). The rule stands here alone, as this check decides it
 # (NUC-documents-are-fixed §6): an ADR names each path of its Applies to in backticks.
@@ -112,7 +112,7 @@ while IFS= read -r rel; do
   adr_field_value "$line" "Applies to"
   while IFS=$'\t' read -r word item; do
     [[ -n "$word" ]] || continue
-    add_error "$rel: the Applies to names '$word' outside backticks, in the item \"$item\" — write it as \`$word\`, so that scripts/sensor-binding-adrs.sh reads it (scripts/check-adr-applies-paths.sh) [adrs/applies-path:bare]"
+    add_error "$rel: the Applies to names '$word' outside backticks, in the item \"$item\" — write it as \`$word\`, so that nuc sense binding-adrs reads it (scripts/check-adr-applies-paths.sh) [adrs/applies-path:bare]"
   done < <(bare_paths "$ADR_VALUE")
 done < <(LC_ALL=C sort -u <<< "${changed:-}")
 

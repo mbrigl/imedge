@@ -24,9 +24,9 @@
 # It needs no network. The registry's crates come from the local cache of Cargo, by --offline. The
 # variant without the patch needs the release async-snmp 0.18.1 there, which neither this
 # workspace's build nor a clean CI job downloads, and offline nothing fetches it. So it runs on a
-# human's instruction, not in scripts/check-all.sh, as a check of the fourth kind that
+# human's instruction, by no [[check]] table of nuc.toml, as a check of the fourth kind that
 # OPS-outside-consumer-check-on-instruction names beside the three of NUC-checks-are-bash §7; its
-# self-test, scripts/test-check-outside-consumer.sh, runs there. Cargo refuses to fetch a git
+# self-test, scripts/test-check-outside-consumer.sh, runs in nuc gate. Cargo refuses to fetch a git
 # dependency in offline mode, even from a file:// URL, unless its cache holds the commit already. So
 # one 'cargo fetch' first copies the commit from the clone into Cargo's git cache, with crates.io
 # replaced by an empty directory, and stops at the first crate of crates.io, as it must. That Cargo

@@ -69,7 +69,7 @@
 # protoc fails whether or not the runner has one: the schema of the hub link compiles through
 # protox alone (OPS-one-crate-per-port §13).
 # The cheap gates run first, so a banned crate fails before anything compiles. Each step, when
-# it ends, prints its label and the whole seconds it ran, as `check-all.sh` prints its checks'.
+# it ends, prints its label and the whole seconds it ran, as `nuc gate` prints its checks'.
 # The step that fails leaves its whole output in .scratch/check-build-failure.log, which git
 # ignores, and the run's last line names that log: the git hooks print the output of a check only
 # to a terminal, which a session may cut. The output of the run's cargo tests, with what each test
@@ -83,7 +83,7 @@
 # dependencies: the gates of steps 3 to 4c decide most of it from the dependency graph in seconds.
 # Its check that no release binary offers node.wait moves with the code; a local run that skips the
 # step leaves that to CI. CI runs the step on every run, by CHECK_BUILD_CI. A run without it and
-# without --static-release, as scripts/check-all.sh makes it locally, builds the release binaries
+# without --static-release, as nuc gate makes it locally, builds the release binaries
 # only when what they depend on differs from what it was at the step's last pass in the same target
 # directory: a Cargo.toml, Cargo.lock, a build.rs, a file under .cargo/, rust-toolchain.toml, what
 # of this script the step runs, or the variables of the build in the environment. What of this
@@ -103,8 +103,9 @@
 # a container of each image of INSTALL_IMAGES, the hub built with its feature mysql among them. It
 # needs docker, which the Dev Container has not.
 # CHECK_BUILD_CI, set to a value that is not empty, turns --static-release and --install on: the
-# workflow of CI sets it, which the self-test of the workflows' shell check holds. A 'run' line of
-# scripts/check-all.sh cannot pass the options, since 'nuc gate' reads plain words alone there.
+# workflow of CI sets it, which the self-test of the workflows' shell check holds. The [[check]]
+# table of nuc.toml runs the script with the same words locally and in CI, and the variable of the
+# step's env reaches it there.
 #
 # Verifies: Q-2, SEC-no-system-libraries, API-icinga-via-compat-adapter
 # Verifies: DAT-central-store-own-schema, OPS-devcontainer-carries-arm64-musl-headers
