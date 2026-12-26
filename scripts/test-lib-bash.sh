@@ -13,7 +13,7 @@
 #     git directory, the work tree, and the index of <dir>, not those of that one. A control case
 #     without the library shows that the variables bind git otherwise.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/lib/bash.sh
 #
 # Usage:

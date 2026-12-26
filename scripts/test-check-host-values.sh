@@ -13,7 +13,7 @@
 # processor, and the MAC address, home, and host name a case gives it. A finding names the kind of
 # value, not the value, and a failing case dumps its output with each such value masked.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/check-host-values.sh scripts/lib/ scripts/fixtures/check-host-values.txt
 #
 # Usage:

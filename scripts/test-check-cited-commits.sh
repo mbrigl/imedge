@@ -6,7 +6,7 @@
 # git repository by the steps of its tree, runs the check against it, and asserts the exit code
 # and, for a failing case, the line that names the finding.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/check-cited-commits.sh scripts/lib/ scripts/fixtures/check-cited-commits.txt
 #
 # Usage:

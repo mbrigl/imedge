@@ -269,15 +269,14 @@ entries.
   ADRs of which part, so that the proposed ADRs do not all wait on one person.
 
 ## Another host
-The core of the template is its checks, the git hooks, and the scripts of the skills with their
-library. It needs git and bash, and no host. Its hooks hand their work to `nuc` where it is
-installed
+The core of the template is the git hooks and the scripts of the skills with their library, and
+in a project its own scripts under `scripts/`. It needs git and bash, and no host. Its hooks hand
+their work to `nuc` where it is installed
 ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)). The host adapter is what the host
 reads and the scripts that call it. The template's is GitHub's, `.github/`
 ([NUC-host-is-an-adapter](docs/adr/NUC-host-is-an-adapter.md)). A project on GitHub keeps it.
 
-A project on another host deletes that directory, and on a tree that still has it
-`scripts/host/github/`, with every path in them:
+A project on another host deletes that directory, with every path in it:
 
 - `.github/workflows/checks.yml`, the CI: one job that installs `nuc` and runs `nuc gate --ci`;
 - `.github/CODEOWNERS`, the code owners of step 1;
@@ -299,19 +298,15 @@ A project on another host deletes that directory, and on a tree that still has i
   with its self-test `.github/scripts/test-check-workflow-shell.sh` and its cases
   `.github/scripts/fixtures/check-workflow-shell.txt`;
 - `.github/scripts/test-action-refs.sh`, the self-test of the check that every action is
-  referenced by its major tag;
-- on a tree that still has them, the adapter's checks under `scripts/host/github/`:
-  `scripts/host/github/check-github.sh` with its self-test
-  `scripts/host/github/test-check-github.sh` and its cases
-  `scripts/host/github/fixtures/check-github.txt`, `scripts/host/github/sensor-action-refs.sh`
-  with `scripts/host/github/test-sensor-action-refs.sh`, and
-  `scripts/host/github/sensor-repo-settings.sh` with
-  `scripts/host/github/test-sensor-repo-settings.sh`.
+  referenced by its major tag.
 
 It also removes from `nuc.toml` the rules `github/`, which read `.github/`, the `[[check]]`
 tables that run a file under `.github/scripts/`, and the paths under `.github/scripts/` in the
 `run` arrays of the ShellCheck tables. In this project that takes the table Action references
-with them, whose call reads the workflows.
+with them, whose call reads the workflows. On such a tree `checks/declared` fails every declared
+check, since it reads only `.github/workflows/checks.yml`, and the rules `github/` stay off
+against NUC-checks-run-by-nuc §1. Until `nuc` fixes this, the project writes an ADR of its own that
+turns off `checks/declared` and the rules `github/` (hivevm/nuc-tools#229, point 8).
 
 Then it sets up what its host needs in their place:
 

@@ -8,7 +8,7 @@
 # repository's own checks.yml: the step that runs nuc gate sets CHECK_BUILD_CI, without which CI
 # would install in no distribution and stay green.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: .github/scripts/ scripts/lib/ .github/workflows/checks.yml
 #
 # Usage:

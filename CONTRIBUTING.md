@@ -27,14 +27,15 @@ Authority runs **specification → accepted ADRs → task**
    `nuc gate` locally before pushing
    ([§5](AGENTS.md#5-quality-bar--definition-of-done)). It runs the same checks CI runs on every
    pull request, and where `nuc` is installed, the repository's git hooks run its list for you
-   ([Git hooks](#git-hooks)). They need bash 4.4 or later and coreutils, already in the Dev
-   Container. The checks `ShellCheck`, `Setup ShellCheck`, `Project ShellCheck self-test`, and
-   `Project ShellCheck` of [`nuc.toml`](nuc.toml) additionally need
+   ([Git hooks](#git-hooks)). Its declared self-tests need bash 4.4 or later and coreutils, already
+   in the Dev Container. The checks `ShellCheck`, `Setup ShellCheck`, `Project ShellCheck
+   self-test`, and `Project ShellCheck` of [`nuc.toml`](nuc.toml) additionally need
    [ShellCheck](https://www.shellcheck.net), which the Dev Container installs and CI's runner
    ships; elsewhere they fail until it is installed.
-   On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows they run
-   under Git Bash in a clone made with `git clone -c core.symlinks=true`, so that
-   `.claude/skills/` holds links and not copies; links need the Developer Mode of Windows.
+   On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows the
+   template's scripts and `nuc` run under Git Bash in a clone made with
+   `git clone -c core.symlinks=true`, so that `.claude/skills/` holds links and not copies; links
+   need the Developer Mode of Windows.
    `ln -s` makes a link there under `MSYS=winsymlinks:nativestrict`; without such a setting it
    copies, and the documentation check refuses the copy.
 3. **Open a pull request** against `main` and fill in the PR template.
@@ -125,8 +126,9 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
 .claude/settings.json # Claude Code permissions: deny reading .env files (see SECURITY.md)
 ```
 
-The checks, the git hooks, and the scripts of the skills with their library are the core. It
-needs git and bash, and no host or its CLI. Its hooks hand their work to `nuc` where it is installed
+The git hooks, the scripts of the skills with their library, and a project's own scripts under
+`scripts/` are the core. It needs git and bash, and no host or its CLI. Its hooks hand their work
+to `nuc` where it is installed
 ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)). The host adapter is what the host
 reads and the scripts that call the host: for GitHub, `.github/`. A
 project on another host deletes that adapter and writes one CI file of its own that installs `nuc`
@@ -135,21 +137,29 @@ and runs `nuc gate --ci`
 `boundary/core` fails on a core script that calls the host's CLI or
 names the adapter's directory.
 
-A script `scripts/*.sh` of the project, other than its self-tests, takes its root as the
-template's do ([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)): it reads its own
-repository, or another one only as `--root <dir>`, through `enter_root` of `scripts/lib/root.sh`,
-and `rest_args` refuses an argument it does not read. Of the rules the template held its scripts
-to up to release v0.14.5, nuc ports only `shell/mode`. The project's check
-`scripts/check-shell-rules.sh` holds the rest, on the project's own scripts only: a shell script
-under `.agents/` or `.githooks/`, or one that sources `.agents/lib/`, is the template's. It
-refuses `sed -i` and a pipe into `grep -q` in each of the project's own shell scripts.
-`scripts/check-shellcheck.sh` runs ShellCheck on the same scripts, which both read from git
-through `scripts/lib/own.sh`, so a new script of the project needs no list. The rules
-`shell/root` and `shell/bash-floor` of the shell rules hold `scripts/*.sh` and the own scripts of
-`.github/scripts/`. Their rule `shell/adapter-mode` holds those of `.github/scripts/` to the mode
-100755. The rule `shell/mode` of nuc fails on a tracked script `scripts/*.sh` or
-`.agents/skills/<name>/*.sh` whose mode in the index is not 100755
-([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)).
+A script of a skill, `.agents/skills/<name>/*.sh`, or of the adapter, `.github/scripts/*.sh`,
+does what [NUC-checks-run-by-nuc §6](docs/adr/NUC-checks-run-by-nuc.md) asks. It sources the
+bash floor `.agents/lib/bash.sh` first, a self-test through `.agents/lib/selftest.sh`. It reads
+its own repository, or another one only as `--root <dir>`, and a script other than a self-test
+refuses an argument it does not read; `enter_root` and `rest_args` of `.agents/lib/root.sh` do
+both for a script that takes `--root`. The declared ShellCheck lints each, and the review holds
+the rest. The rule `shell/mode` fails on a tracked script `scripts/*.sh` or
+`.agents/skills/<name>/*.sh` whose mode in the index is not 100755. A project's own scripts
+outside the paths of the clause are not bound by it, as its Latitude says; `shell/mode` and
+`boundary/core` still hold those under `scripts/`.
+
+This project holds its own scripts to the same duties by checks of its own. A script
+`scripts/*.sh` of the project, other than its self-tests, reads its own repository, or another
+one only as `--root <dir>`, through `enter_root` of `scripts/lib/root.sh`, and `rest_args`
+refuses an argument it does not read. The project's check `scripts/check-shell-rules.sh` holds
+the rules the template held its scripts to up to release v0.14.5 that nuc does not port, on the
+project's own scripts only: a shell script under `.agents/` or `.githooks/`, or one that sources
+`.agents/lib/`, is the template's. It refuses `sed -i` and a pipe into `grep -q` in each of the
+project's own shell scripts. `scripts/check-shellcheck.sh` runs ShellCheck on the same scripts,
+which both read from git through `scripts/lib/own.sh`, so a new script of the project needs no
+list. The rules `shell/root` and `shell/bash-floor` of the shell rules hold `scripts/*.sh` and the
+own scripts of `.github/scripts/`. Their rule `shell/adapter-mode` holds those of
+`.github/scripts/` to the mode 100755.
 
 ## Dev Container
 
@@ -258,9 +268,8 @@ The hooks are the reference shims of `nuc`, the binary of
 [`.githooks/nuc.blobs`](.githooks/nuc.blobs) names
 ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)). Each hands its decision to
 `nuc hook <name>` and runs the checks where `nuc` answers that they run, by `nuc gate`. It runs
-the list `nuc` carries for the template release. On a tree that still has the runner
-`scripts/check-all.sh`, it reads the runner's list and runs each check as its script or as the port
-`nuc` carries, as [NUC-checks-are-bash §3](docs/adr/NUC-checks-are-bash.md) says. The rule
+the list `nuc` carries for the template release and the checks `nuc.toml` declares, as
+[NUC-checks-run-by-nuc §3](docs/adr/NUC-checks-run-by-nuc.md) says. The rule
 `hooks/pin` fails on a hook that differs from its blob.
 Where `nuc` is installed, a hook needs one no older than the `minimum` of [`nuc.toml`](nuc.toml).
 Its `rules` turn on every `hook/` rule, none of which a project removes. They also turn on each
@@ -295,15 +304,15 @@ append conflicts.
 | `pre-push` | a push to the remote's `main`, a deletion included; a push of a `fixup!`, `squash!`, or `amend!` commit `origin/main` lacks, to any branch but those under `ticket/` and `feat/`; any other push while `nuc gate --changed` is red, except one that only deletes, and one from a clean working tree whose tree the checks passed on before, as after a rework that only regroups | refuses a push to the remote's `main`, a deletion included; passes every other push with a warning, and runs no check | `--no-verify`, as the claim on a ticket does ([NUC-main-only-via-pr §6](docs/adr/NUC-main-only-via-pr.md)); a tree written by hand into `checks-green-trees` of the git directory |
 | `merge-adr-index` | nothing: it merges the rows of the ADR index from both sides, and stops on a conflict in its prose | merges the index as text, with a warning | a clone without the driver, which merges the index as text |
 
-With `--changed`, the self-tests of what the branch left untouched since `main` are skipped. `nuc
-gate` also skips the self-test of a script whose work `nuc` does itself. CI runs
-every one on a pull request that changes a path under `scripts/`, `.agents/skills/`, or
-`.githooks/`, and on `main` ([NUC-checks-are-bash §6](docs/adr/NUC-checks-are-bash.md)). A bypass
-is a deliberate act, not a default;
+`nuc gate` runs every check `nuc.toml` declares, the self-tests among them, on every run, with
+`--changed` too ([NUC-checks-run-by-nuc §2](docs/adr/NUC-checks-run-by-nuc.md)). CI runs the
+same on every pull request and on `main`
+([NUC-checks-run-by-nuc §3](docs/adr/NUC-checks-run-by-nuc.md)).
+A bypass is a deliberate act, not a default;
 [NUC-main-only-via-pr §6](docs/adr/NUC-main-only-via-pr.md) says when an agent may. Each refusal
 says what to do instead.
-On a tree that still has it, `scripts/test-git-hooks.sh` exercises every row, and asserts
-each refusal by its key.
+The tests of `nuc-tools` assert each refusal and each warning of the table by its exit code and
+its key, with `nuc` and without it ([NUC-hooks-run-nuc §6](docs/adr/NUC-hooks-run-nuc.md)).
 
 ## Integration branches
 
@@ -451,7 +460,7 @@ for the settings of its own host:
   only, since squash folds the topics of a `feat/` branch into one, and rebase writes new
   commits in place of those a review saw
   ([NUC-main-only-via-pr §4](docs/adr/NUC-main-only-via-pr.md)); requires the
-  <!-- required-checks begin — compared with the workflow's jobs by check-github.sh -->
+  <!-- required-checks begin — compared with the workflow's jobs by the rule github/check-lists -->
   `checks`
   <!-- required-checks end -->
   job of the **Checks** workflow as a required status check (rulesets list checks as they report:
@@ -471,7 +480,7 @@ for the settings of its own host:
 
 `.github/scripts/sensor-repo-settings.sh`
 reads these settings through `gh` and reports each one that differs from this list. It runs on a
-human's instruction ([NUC-checks-are-bash §7](docs/adr/NUC-checks-are-bash.md)).
+human's instruction ([NUC-checks-run-by-nuc §5](docs/adr/NUC-checks-run-by-nuc.md)).
 
 ## Reporting security issues
 

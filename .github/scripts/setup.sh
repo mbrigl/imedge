@@ -5,6 +5,9 @@
 # setup script of the setup-project skill names nowhere (NUC-host-is-an-adapter §5). A session
 # runs the core's script first and then this one, with the same option.
 #
+# On instruction: --close removes the adapter's template files, so the script changes the
+# repository instead of reporting on it (NUC-checks-run-by-nuc §5).
+#
 # --open changes nothing. It lists, one line each, step 6 while no job of
 # .github/workflows/checks.yml that runs the checks sets a toolchain up beside the checkout, the
 # install of nuc, and its gate step, and the README names a command to run. Once the setup file
@@ -30,11 +33,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/bash.sh"
 usage=".github/scripts/setup.sh --open|--close"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-# open_toolchain <dir> — step 6: no job of checks.yml that runs the checks, through nuc gate or
-# the check runner of releases before it, has a step beside the checkout, the install of nuc,
-# and its gate step, while the README names a command to run. A step is a list item under a
-# job's 'steps:', and a job of the project's own that runs no gate step sets nothing up for it
-# (NUC-host-is-an-adapter §4).
+# open_toolchain <dir> — step 6: no job of checks.yml that runs the checks through nuc gate has a
+# step beside the checkout, the install of nuc, and its gate step, while the README names a
+# command to run. A step is a list item under a job's 'steps:', and a job of the project's own
+# that runs no gate step sets nothing up for it (NUC-host-is-an-adapter §4).
 open_toolchain() {
   local wf="$1/.github/workflows/checks.yml" none
   [[ -f "$wf" ]] || return 0
@@ -42,14 +44,13 @@ open_toolchain() {
   ((none == 4)) && return 0
   awk 'function step_done() {
          if (step != "") {
-           if (step ~ /run:[[:space:]]+bash[[:space:]]+scripts\/check-all\.sh/ \
-               || step ~ /run:[[:space:]]+nuc[[:space:]]+gate[[:space:]]/) runner = 1
+           if (step ~ /run:[[:space:]]+nuc[[:space:]]+gate[[:space:]]/) gate = 1
            else if (step !~ /uses:[[:space:]]+(actions\/checkout|hivevm\/nuc-tools)@/) other = 1
          }
          step = ""
        }
        function job_done() {
-         step_done(); if (runner && other) found = 1; runner = other = in_steps = 0
+         step_done(); if (gate && other) found = 1; gate = other = in_steps = 0
        }
        /^[[:space:]]*(#|$)/ { next }
        /^jobs:/ { j = 1; next }

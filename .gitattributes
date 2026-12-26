@@ -40,3 +40,9 @@ crates/imedge-link/contract/** binary
 # NUC-adrs-are-named-by-category §6.
 crates/imedge-adapter-sqlite/src/migrations/0002_inventory_records_by_target.sql linguist-generated
 crates/imedge-adapter-sqlite/src/migrations/0008_hub_traps.sql linguist-generated
+
+# Recorded, not generated: the messages of pull request #43 as it merged them, which
+# scripts/test-check-repeats.sh replays, so their citations of the template's removed ADR on the
+# checks stay as they were written. The attribute is the exemption of
+# NUC-adrs-are-named-by-category §6.
+scripts/fixtures/check-repeats-pr-43.txt linguist-generated

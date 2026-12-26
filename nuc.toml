@@ -1,11 +1,12 @@
 # The nuc the git hooks hand their work to (NUC-hooks-run-nuc §3): the minimum release, at least
 # the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of it, none
 # of which a project removes, and each rule of the list nuc carries for the template release.
-minimum = "0.13.0"
+minimum = "0.15.0"
 rules = [
   "boundary/core",
   "budget/list",
   "budget/size",
+  "checks/declared",
   "devcontainer/definition",
   "devcontainer/git-settings",
   "devcontainer/lock",
@@ -164,10 +165,11 @@ label = "Test hooks sensor"
 run = ["bash", "scripts/sensor-test-hooks.sh"]
 
 # The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
-# run of a package's tests per mutant, on a human's instruction or where a ticket asks for it
-# (NUC-checks-are-bash §7); its self-test runs here, and skips its mutating cases without
-# cargo-mutants. mutants.yml runs it on the commits of the past week, on the maintainer's
-# instruction, and reports and gates nothing; not_gates names it.
+# run of a package's tests per mutant, on a human's instruction or where a ticket asks for it, as
+# a project's sensor that costs a full run stays undeclared (NUC-checks-run-by-nuc); its self-test
+# runs here, and skips its mutating cases without cargo-mutants. mutants.yml runs it on the
+# commits of the past week, on the maintainer's instruction, and reports and gates nothing;
+# not_gates names it.
 [[check]]
 label = "Mutants sensor self-test"
 run = ["bash", "scripts/test-sensor-mutants.sh"]
@@ -245,7 +247,7 @@ run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
 
 # The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: GNU sed's
 # in-place flag, a pipe into grep -q, the bash floor, the root of scripts/lib/root.sh, and the
-# mode of the adapter's scripts (NUC-checks-are-bash §1, §9).
+# mode of the adapter's scripts (NUC-checks-run-by-nuc §6, §9).
 [[check]]
 label = "Shell rules self-test"
 run = ["bash", "scripts/test-check-shell-rules.sh"]
