@@ -44,7 +44,8 @@
 # '[commits/ancestry:shallow]', which says it skipped the test.
 #
 # It reads the Markdown files git tracks under docs/, index included, as they stand in the working
-# tree.
+# tree. It leaves out docs/adr/NUC-*.md: a NUC- ADR is the template's, which the project does not
+# edit (NUC-base-is-fixed §1), so a commit of the template it cites is not the project's to hold.
 #
 # Pure bash + coreutils/git/awk. Usage:
 #     scripts/check-cited-commits.sh [--root <dir>]
@@ -65,7 +66,8 @@ set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 files=()
-if ! listing="$(git -C "$ROOT" ls-files -z --cached -- ':(glob)docs/**/*.md' | tr '\0' '\n')"; then
+if ! listing="$(git -C "$ROOT" ls-files -z --cached -- ':(glob)docs/**/*.md' \
+    ':(exclude,glob)docs/adr/NUC-*.md' | tr '\0' '\n')"; then
   add_error "$ROOT: git cannot list the files — the check reads none [commits/files:git]"
 fi
 while IFS= read -r rel; do
