@@ -27,7 +27,7 @@ exclude | .agents/lib/selftest.sh | the template's, carried unchanged
 exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
 exclude | .agents/skills/normalize/test-remap.sh | the template's, carried unchanged
 exclude | .agents/skills/setup-project/setup.sh | the template's, carried unchanged
-exclude | .agents/skills/setup-project/test-setup.sh | the template's, carried unchanged
+exclude | .agents/skills/setup-project/test-setup.sh | the template's, with two adaptations of case 5 to this project's backlog and workflows
 exclude | .github/scripts/sensor-repo-settings.sh | the template's, carried unchanged
 exclude | .github/scripts/setup.sh | the template's, carried unchanged
 exclude | .github/scripts/test-sensor-repo-settings.sh | the template's, carried unchanged

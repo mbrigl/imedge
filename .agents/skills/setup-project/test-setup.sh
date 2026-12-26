@@ -441,7 +441,11 @@ setup_steps() {
   # Step 1: the project's identity. The title goes first, since the close refuses before it, and
   # the copy is committed, as 'Use this template' does.
   edit "$d" README.md 's/^# NUC — .*/# Fixture/'
+  # This project's own backlog stands outside the 'template' commit, as an entry the project
+  # wrote after 'Use this template', so that the close keeps it and the links to it hold.
+  [[ -d "$d/docs/backlog" ]] && mv "$d/docs/backlog" "$d/backlog.own"
   commit_copy "$d" template
+  [[ -d "$d/backlog.own" ]] && mv "$d/backlog.own" "$d/docs/backlog"
   bash "$d/$SETUP" --close >/dev/null 2>&1 \
     || fail "the steps: the close of the setup exits $?"
   [[ ! -f "$d/.github/scripts/setup.sh" ]] \
@@ -502,6 +506,14 @@ gate_copy() {
          for (i = 1; i < n; i++) print line[i]
        }' "$1/nuc.toml" > "$1/nuc.toml.tmp" && cat "$1/nuc.toml.tmp" > "$1/nuc.toml" \
     && rm "$1/nuc.toml.tmp"
+  # This project's workflows under not_gates run self-tests by a step 'run: bash scripts/….sh'
+  # that only its [[check]] tables declare, so those steps run nothing in the copy.
+  local w
+  for w in $(sed -n 's/^not_gates = \[\(.*\)\]$/\1/p' "$1/nuc.toml" | tr -d '",'); do
+    [[ -f "$1/$w" ]] || continue
+    sed 's/^\( *\)run: bash scripts\/[^ ]*\.sh$/\1run: "true"/' "$1/$w" > "$1/$w.tmp" \
+      && cat "$1/$w.tmp" > "$1/$w" && rm "$1/$w.tmp"
+  done
   git -C "$1" add -A
   (cd "$1" && nuc gate --verbose 2>&1)
 }
