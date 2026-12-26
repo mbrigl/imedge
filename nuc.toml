@@ -160,7 +160,7 @@ run = ["bash", "scripts/sensor-test-hooks.sh"]
 
 # The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
 # run of a package's tests per mutant, on a human's instruction or where a ticket asks for it, as
-# a project's sensor that costs a full run stays undeclared (NUC-checks-run-by-nuc); its self-test
+# no clause of NUC-checks-run-by-nuc asks a project to declare a sensor of its own; its self-test
 # runs here, and skips its mutating cases without cargo-mutants. mutants.yml runs it on the
 # commits of the past week, on the maintainer's instruction, and reports and gates nothing;
 # not_gates names it.
@@ -241,7 +241,7 @@ run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
 
 # The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: GNU sed's
 # in-place flag, a pipe into grep -q, the bash floor, the root of scripts/lib/root.sh, and the
-# mode of the adapter's scripts (NUC-checks-run-by-nuc §6, §9).
+# mode of the adapter's scripts (NUC-checks-run-by-nuc §6).
 [[check]]
 label = "Shell rules self-test"
 run = ["bash", "scripts/test-check-shell-rules.sh"]
