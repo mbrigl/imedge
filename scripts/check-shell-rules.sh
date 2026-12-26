@@ -4,8 +4,8 @@
 #
 # Up to template release v0.14.5, scripts/check-shell.sh of the template held every script under
 # scripts/ to these rules. nuc, which runs the checks from v0.15.0 on, ports only its rule
-# shell/mode, so this check ports the rest for the project's own scripts; ShellCheck itself is the
-# table Project ShellCheck of nuc.toml. The rules and their wording are those of v0.14.5 but for
+# shell/mode, so this check ports the rest for the project's own scripts; ShellCheck itself is
+# scripts/check-shellcheck.sh. The rules and their wording are those of v0.14.5 but for
 # what the notes below say.
 #
 # It refuses GNU sed's in-place flag, `sed -i`, which BSD sed on macOS reads as taking a suffix:
@@ -22,11 +22,11 @@
 # limits as for sed apply: comment lines are not read, the rule reads text, and a pipe on the line
 # before is not seen, nor is pipefail set in a file the script sources.
 #
-# Both read every '*.sh' file git does not ignore that is the project's own: not one under
-# .agents/ or .githooks/, nor one outside scripts/ that sources a file of .agents/lib/, the
-# template's library, as the template's scripts of the adapter do. A template release thus fails
-# no rule on a file the project does not edit, as the width check reads the project's own files
-# only.
+# Both read the project's own scripts, as scripts/lib/own.sh selects them: every '*.sh' file git
+# does not ignore, but not one under .agents/ or .githooks/, nor one outside scripts/ that sources
+# a file of .agents/lib/, the template's library, as the template's scripts of the adapter do. A
+# template release thus fails no rule on a file the project does not edit, as the width check
+# reads the project's own files only.
 #
 # Three rules carry rule keys; their cases are the table scripts/fixtures/check-shell-rules.txt.
 # They hold the project's own scripts: each scripts/*.sh, and with --adapter <dir>, the directory
@@ -72,6 +72,8 @@ set -uo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib/bash.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
+# shellcheck source-path=SCRIPTDIR source=lib/own.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/own.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
 usage="scripts/check-shell-rules.sh [--root <dir>] [--adapter <dir>]"
@@ -89,14 +91,6 @@ if [[ "${1:-}" == "--adapter" ]]; then
 fi
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
-# template_script <path> — whether the script is the template's: one under .agents/ or
-# .githooks/, or one outside scripts/ that sources a file of .agents/lib/.
-template_script() {
-  [[ "$1" == .agents/* || "$1" == .githooks/* ]] && return 0
-  [[ "$1" != scripts/* ]] || return 1
-  grep -qE '^[[:space:]]*source .*\.agents/lib/' "$ROOT/$1" 2>/dev/null
-}
-
 # held_script <path> — whether the rules with keys hold the script: one directly under scripts/,
 # or one of the project's own directly under the adapter's directory.
 held_script() {
@@ -106,14 +100,12 @@ held_script() {
 }
 
 # A list git cannot give is an error, not an empty gate.
-if ! listed="$(git -C "$ROOT" ls-files --cached --others --exclude-standard -- '*.sh')"; then
+if ! own_scripts; then
   echo "Shell rules: $ROOT is not a git repository — git lists the files the rules read." >&2
   exit 1
 fi
 scripts=()
-while IFS= read -r f; do
-  [[ -n "$f" && -f "$ROOT/$f" ]] && ! template_script "$f" && scripts+=("$ROOT/$f")
-done < <(sort -u <<< "$listed")
+for f in "${OWN_SCRIPTS[@]}"; do scripts+=("$ROOT/$f"); done
 
 if ((${#scripts[@]} == 0)); then
   echo "No shell scripts found."

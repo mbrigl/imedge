@@ -255,32 +255,21 @@ label = "Shell rules"
 run = ["bash", "scripts/check-shell-rules.sh", "--adapter", ".github/scripts"]
 
 # ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
-# v0.14.5; the template's table above covers the template's.
+# v0.14.5; the template's table ShellCheck above covers the template's. The script reads the
+# project's own scripts from git, as the shell rules do, so a new one needs no line here.
+[[check]]
+label = "Project ShellCheck self-test"
+run = ["bash", "scripts/test-check-shellcheck.sh"]
+
 [[check]]
 label = "Project ShellCheck"
-run = [
-  "shellcheck", "-x",
-  ".github/scripts/check-width.sh", ".github/scripts/check-workflow-shell.sh",
-  ".github/scripts/test-check-width.sh", ".github/scripts/test-check-workflow-shell.sh",
-  "bench/icingaweb2.sh", "bench/setup.sh", "lab/db/init.sh", "lab/icingaweb2/entrypoint.sh",
-  "lab/imedge/entrypoint.sh", "packaging/imedge-hub-rollback.sh",
-  "packaging/imedge-rollback-php.sh", "packaging/install.sh", "packaging/release.sh",
-  "scripts/bench-baseline.sh", "scripts/check-adr-applies-paths.sh", "scripts/check-build.sh",
-  "scripts/check-cited-commits.sh", "scripts/check-host-values.sh", "scripts/check-install.sh",
-  "scripts/check-outside-consumer.sh", "scripts/check-php-hub-schema.sh",
-  "scripts/check-repeats.sh", "scripts/check-shell-rules.sh", "scripts/lib/adr.sh",
-  "scripts/lib/bash.sh", "scripts/lib/check.sh", "scripts/lib/git.sh", "scripts/lib/root.sh",
-  "scripts/lib/selftest.sh",
-  "scripts/sensor-mutants.sh", "scripts/sensor-test-hooks.sh", "scripts/test-bench-baseline.sh",
-  "scripts/test-check-adr-applies-paths.sh", "scripts/test-check-build.sh",
-  "scripts/test-check-cited-commits.sh", "scripts/test-check-host-values.sh",
-  "scripts/test-check-install.sh", "scripts/test-check-outside-consumer.sh",
-  "scripts/test-check-php-hub-schema.sh", "scripts/test-check-repeats.sh",
-  "scripts/test-check-shell-rules.sh",
-  "scripts/test-lib-selftest.sh", "scripts/test-release.sh", "scripts/test-sensor-mutants.sh",
-  "scripts/test-sensor-test-hooks.sh", "scripts/test-walks.sh", "tools/walks/lab.sh",
-  ".github/scripts/test-action-refs.sh",
-]
+run = ["bash", "scripts/check-shellcheck.sh"]
+
+# The bash floor of the project's scripts, scripts/lib/bash.sh: it stops below bash 4.4, and it
+# unsets the variables by which a git hook binds git to its repository.
+[[check]]
+label = "Bash floor self-test"
+run = ["bash", "scripts/test-lib-bash.sh"]
 
 [[check]]
 label = "Build, test, and lint"
