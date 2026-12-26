@@ -9,9 +9,9 @@
 1772 .agents/skills/normalize/
 1364 .agents/skills/plan-feature/
 8072 .agents/skills/propose-adr/
-2097 .agents/skills/review/
+2085 .agents/skills/review/
 1033 .agents/skills/setup-project/
-1305 .agents/skills/work-tickets/
+1339 .agents/skills/work-tickets/
 2005 AGENTS.md
 578 docs/adr/NUC-adrs-are-named-by-category.md
 328 docs/adr/NUC-base-is-fixed.md
@@ -25,7 +25,7 @@
 454 docs/adr/NUC-host-is-an-adapter.md
 727 docs/adr/NUC-large-work-is-planned.md
 914 docs/adr/NUC-main-only-via-pr.md
-345 docs/adr/NUC-procedures-are-skills.md
+409 docs/adr/NUC-procedures-are-skills.md
 554 docs/adr/NUC-releases-are-semver-tags.md
 277 docs/adr/NUC-rule-text-is-budgeted.md
 587 docs/adr/NUC-template-learns-from-projects.md

@@ -1262,7 +1262,7 @@ each, in a BGP session, inside the Dev Container, with its credentials in
 
 ## Template
 
-- **Template release:** v0.16.0 — the release of [NUC](https://github.com/hivevm/nuc) this
+- **Template release:** v0.17.0 — the release of [NUC](https://github.com/hivevm/nuc) this
   repository carries; a project moves the line when it takes up a later one
   ([NUC-releases-are-semver-tags §5](docs/adr/NUC-releases-are-semver-tags.md)).
 

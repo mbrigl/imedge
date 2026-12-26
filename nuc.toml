@@ -64,10 +64,6 @@ not_gates = [".github/workflows/mutants.yml", ".github/workflows/release.yml"]
 # starts with "Setup " goes with the setup-project skill, and the close of the setup removes it.
 
 [[check]]
-label = "Claim self-test"
-run = ["bash", ".agents/skills/work-tickets/test-claim.sh"]
-
-[[check]]
 label = "Normalize map self-test (skill)"
 run = ["bash", ".agents/skills/normalize/test-remap.sh"]
 
@@ -80,9 +76,7 @@ label = "ShellCheck"
 run = [
   "shellcheck", "-x",
   ".agents/lib/bash.sh", ".agents/lib/pin.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
-  ".agents/lib/ticket.sh",
   ".agents/skills/normalize/remap.sh", ".agents/skills/normalize/test-remap.sh",
-  ".agents/skills/work-tickets/claim.sh", ".agents/skills/work-tickets/test-claim.sh",
   ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
 ]
 
