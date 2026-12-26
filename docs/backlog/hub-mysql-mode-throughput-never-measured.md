@@ -26,10 +26,13 @@ folds in, run back to back:
 `bench/test_analysis.py` keeps these reports as `RECORDED_HUB`, `RECORDED_PHP`, and
 `RECORDED_LOAD`. No other tracked file records a figure of the hub.
 
-**Where.** `bench/baseline.py` (`run --node hub --hub-store mysql`), `scripts/bench-baseline.sh`,
-which passes no `--hub-store` to it, `crates/imedge-adapter-php-mysql/src/streams.rs` (the
-savepoint per entry), Q-1, Q-6.
+Since 2026-12-26, `scripts/bench-baseline.sh` hands `--hub-store` and `--hub-log-bin` to the
+harness, so the measurement needs no call of `bench/baseline.py` by hand.
+
+**Where.** `bench/baseline.py` (`run --node hub --hub-store mysql`), `scripts/bench-baseline.sh`
+(`--node hub --hub-store mysql`, with `--hub-log-bin` for the binary log),
+`crates/imedge-adapter-php-mysql/src/streams.rs` (the savepoint per entry), Q-1, Q-6.
 
 **Next.** Run the harness with `--node hub --hub-store mysql` against a run of the PHP node's
 ingest alone in one quiet window, and record both figures where the project keeps its benchmark
-results. Have `scripts/bench-baseline.sh` pass `--hub-store`.
+results. The maintainer runs and judges it.

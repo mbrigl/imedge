@@ -19,8 +19,10 @@ answers. What is left needs real devices:
   device; the `device_checks` of each profile under `profiles/` hold them all;
 - two FRR instances in the Dev Container, one with a BGP session in the default VRF and one in
   another VRF. Ticket 25 stood in for them with agents of async-snmp in process, which the
-  maintainer accepted on 2026-11-22. They need `NET_ADMIN` in the Dev Container, or podman or
-  docker inside it.
+  maintainer accepted on 2026-11-22. `tools/walks/lab.sh` now runs two bgpd in a session in the
+  default VRF. Another VRF needs `NET_ADMIN` in the Dev Container, or podman or docker inside
+  it. On 2026-12-26 the container had neither: its effective capabilities were empty, `ip link
+  add` of a VRF was refused under sudo too, and no podman or docker was installed.
 
 **Where.** `tools/walks/` (`walks.py`, `checklist.toml`, `lab.sh`), README.md *Capturing the
 walk of a device*, `crates/imedge-domain/tests/captured.rs` and `captured/`, `profiles/` (their
