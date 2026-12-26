@@ -89,7 +89,7 @@ fn sort_key(entry: &Value) -> (String, String) {
     (entry["table"].to_string(), entry["key"].to_string())
 }
 
-// Verifies: ARC-php-schema-in-shared-crate, ARC-scenarios-neutral-in-domain
+// Verifies: G-1, ARC-php-schema-in-shared-crate, ARC-scenarios-neutral-in-domain
 #[test]
 fn every_recorded_walk_yields_the_entries_of_the_php_node() {
     let mut files = 0;

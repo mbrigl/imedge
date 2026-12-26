@@ -165,7 +165,7 @@ fn golden(file: &Value) -> Vec<Value> {
     list
 }
 
-// Verifies: ARC-scenarios-neutral-in-domain
+// Verifies: G-1, ARC-scenarios-neutral-in-domain
 #[test]
 fn every_recorded_walk_yields_the_measurements_of_the_php_node() {
     let mut files = 0;

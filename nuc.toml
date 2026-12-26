@@ -243,6 +243,17 @@ run = ["bash", ".github/scripts/test-action-refs.sh"]
 label = "Action references"
 run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
 
+# The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: GNU sed's
+# in-place flag, a pipe into grep -q, the bash floor, the root of scripts/lib/root.sh, and the
+# mode of the adapter's scripts (NUC-checks-are-bash §1, §9).
+[[check]]
+label = "Shell rules self-test"
+run = ["bash", "scripts/test-check-shell-rules.sh"]
+
+[[check]]
+label = "Shell rules"
+run = ["bash", "scripts/check-shell-rules.sh", "--adapter", ".github/scripts"]
+
 # ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
 # v0.14.5; the template's table above covers the template's.
 [[check]]
@@ -257,13 +268,15 @@ run = [
   "scripts/bench-baseline.sh", "scripts/check-adr-applies-paths.sh", "scripts/check-build.sh",
   "scripts/check-cited-commits.sh", "scripts/check-host-values.sh", "scripts/check-install.sh",
   "scripts/check-outside-consumer.sh", "scripts/check-php-hub-schema.sh",
-  "scripts/check-repeats.sh", "scripts/lib/adr.sh", "scripts/lib/bash.sh", "scripts/lib/check.sh",
-  "scripts/lib/git.sh", "scripts/lib/root.sh", "scripts/lib/selftest.sh",
+  "scripts/check-repeats.sh", "scripts/check-shell-rules.sh", "scripts/lib/adr.sh",
+  "scripts/lib/bash.sh", "scripts/lib/check.sh", "scripts/lib/git.sh", "scripts/lib/root.sh",
+  "scripts/lib/selftest.sh",
   "scripts/sensor-mutants.sh", "scripts/sensor-test-hooks.sh", "scripts/test-bench-baseline.sh",
   "scripts/test-check-adr-applies-paths.sh", "scripts/test-check-build.sh",
   "scripts/test-check-cited-commits.sh", "scripts/test-check-host-values.sh",
   "scripts/test-check-install.sh", "scripts/test-check-outside-consumer.sh",
   "scripts/test-check-php-hub-schema.sh", "scripts/test-check-repeats.sh",
+  "scripts/test-check-shell-rules.sh",
   "scripts/test-lib-selftest.sh", "scripts/test-release.sh", "scripts/test-sensor-mutants.sh",
   "scripts/test-sensor-test-hooks.sh", "scripts/test-walks.sh", "tools/walks/lab.sh",
   ".github/scripts/test-action-refs.sh",

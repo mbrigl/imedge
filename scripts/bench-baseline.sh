@@ -39,7 +39,7 @@
 #                               [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>]
 #                               [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>]
 #                               [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>]
-#                               [--hub-seconds <s>]
+#                               [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]
 # --runs          measurement runs back to back, each compared with the first (default 2)
 # --steps         the fixed steps of the ramp, comma-separated (default 250,500,1000,2000)
 # --factor        the growth of each step above the fixed ones (default 1.25)
@@ -60,9 +60,10 @@
 # --walk          a recorded walk to replay instead of the sample data
 # --node          the node measured: php (default); rust, the Rust node of --rust-binary under
 #                 the same load and figures, which has no discovery and no central database yet;
-#                 or hub, the Rust hub of --hub-binary in SQLite mode: the backlog of --changes
-#                 over the hub link from one node of --load-binary (Q-1), then --hub-nodes nodes
-#                 at --hub-rate changes per second in total for --hub-seconds (Q-6)
+#                 or hub, the Rust hub of --hub-binary in the store of --hub-store: the backlog
+#                 of --changes over the hub link from one node of --load-binary (Q-1), then
+#                 --hub-nodes nodes at --hub-rate changes per second in total for --hub-seconds
+#                 (Q-6)
 # --rust-binary   an imedge built with the Cargo feature bench (default target/release/imedge)
 # --only          ingest: the PHP node measures its ingest alone, for the comparison with the hub
 # --hub-binary    the hub's program (default target/release/imedge-hub)
@@ -70,6 +71,10 @@
 # --hub-nodes     the edge nodes of the hub's load (default 100)
 # --hub-rate      changes per second over all of them (default 1000)
 # --hub-seconds   how long the hub's load runs (default 600)
+# --hub-store     the hub's store: sqlite as it ships (default), or mysql, MySQL mode on a MariaDB
+#                 of the run with the PHP hub's schema, for which --hub-binary is built with the
+#                 Cargo feature mysql
+# --hub-log-bin   MySQL mode: the server's binary log on, with sync_binlog=1
 # The PHP node and the Rust node or hub are compared from one run of each in one quiet window
 # with `python3 bench/baseline.py versus <php.json> <rust.json>`. The hub needs openssl for the
 # certificates of its run.
@@ -83,7 +88,7 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>] [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>] [--hub-seconds <s>]"
+usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>] [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>] [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 
@@ -93,12 +98,12 @@ while (($#)); do
     --runs | --steps | --factor | --resolution | --max-targets | --warmup-chunk | --warmup \
       | --max-warmup | --reference | --window | --out | --compare | --walk | --node \
       | --rust-binary | --only | --hub-binary | --load-binary | --hub-nodes | --hub-rate \
-      | --hub-seconds)
+      | --hub-seconds | --hub-store)
       (($# >= 2)) || { echo "bench-baseline.sh: '$1' needs a value — usage: $usage" >&2; exit 2; }
       pass+=("$1" "$2")
       shift 2
       ;;
-    --across-boots)
+    --across-boots | --hub-log-bin)
       pass+=("$1")
       shift
       ;;

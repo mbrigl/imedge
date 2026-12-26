@@ -125,5 +125,29 @@ check "an unknown option is refused" refuses --fast
 check "an option without its value is refused" refuses --steps
 check "--runs without its value is refused" refuses --runs
 check "a positional argument is refused" refuses report.json
+# shellcheck disable=SC2317,SC2329 # run by check
+refuses_valued() {
+  local out rc
+  out="$("$SCRIPT" "$1" 2>&1)"; rc=$?
+  if ((rc != 2)) || [[ "$out" != "bench-baseline.sh: '$1' needs a value"* ]]; then
+    echo "bench-baseline.sh $1 exited $rc: $out" >&2
+    return 1
+  fi
+}
+check "--hub-store without its value is refused as an option that takes one" refuses_valued --hub-store
+
+# handed <arguments...> — the wrapper hands these arguments to bench/baseline.py run: a stand-in
+# python3 first on PATH writes what it was given.
+# shellcheck disable=SC2317,SC2329 # run by check
+handed() {
+  mkdir -p "$work/bin"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "%s/handed"\n' "$work" > "$work/bin/python3"
+  chmod +x "$work/bin/python3"
+  PATH="$work/bin:$PATH" bash "$ROOT/scripts/bench-baseline.sh" "$@" || return 1
+  [[ "$(sed 1d "$work/handed" | tr '\n' ' ')" == "run $* " ]] \
+    || { cat "$work/handed" >&2; return 1; }
+}
+check "the wrapper hands --hub-store and --hub-log-bin to the harness" \
+  handed --node hub --hub-store mysql --hub-log-bin
 
 summary "Benchmark self-test"

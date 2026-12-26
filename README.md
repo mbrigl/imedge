@@ -1,8 +1,8 @@
 # IMEdge Node (Rust)
 
-[![Checks](https://github.com/hivevm/nuc/actions/workflows/checks.yml/badge.svg)](https://github.com/hivevm/nuc/actions/workflows/checks.yml)
-[![Release](https://img.shields.io/github/v/release/hivevm/nuc)](https://github.com/hivevm/nuc/releases/latest)
-[![License](https://img.shields.io/github/license/hivevm/nuc)](LICENSE)
+[![Checks](https://github.com/mbrigl/imedge/actions/workflows/checks.yml/badge.svg)](https://github.com/mbrigl/imedge/actions/workflows/checks.yml)
+[![Release](https://img.shields.io/github/v/release/mbrigl/imedge)](https://github.com/mbrigl/imedge/releases/latest)
+[![License](https://img.shields.io/github/license/mbrigl/imedge)](LICENSE)
 
 A rewrite of the [IMEdge](https://github.com/im-edge) node in Rust: one statically linked
 program per host that collects measurements, inventory, status, and discovery results from network
@@ -101,7 +101,9 @@ included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml
   `--compare <report>` holds the last run against an earlier report of the same boot. With
   `--node hub` it measures the Rust hub's changes per second and its scale of 100 edge nodes
   instead, against a run of the PHP node's ingest alone (`--only ingest`), in about 10 minutes a
-  run: about 20 minutes for the default two runs, about 10 with `--runs 1`. It runs on
+  run: about 20 minutes for the default two runs, about 10 with `--runs 1`. `--hub-store mysql`
+  runs the hub in MySQL mode on a MariaDB of the run, with a hub built with the Cargo feature
+  `mysql`, and `--hub-log-bin` turns the server's binary log on. It runs on
   instruction only: no `[[check]]` table of `nuc.toml` declares it
 - **Outside consumer:** `scripts/check-outside-consumer.sh` builds `proto-tcp`, `proto-icmp`, and
   `proto-snmp` in a workspace outside this repository, by a git dependency on this clone at

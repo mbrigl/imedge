@@ -137,11 +137,15 @@ names the adapter's directory.
 A script `scripts/*.sh` of the project, other than its self-tests, takes its root as the
 template's do ([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)): it reads its own
 repository, or another one only as `--root <dir>`, through `enter_root` of `scripts/lib/root.sh`,
-and `rest_args` refuses an argument it does not read. Up to template release v0.14.5 the rule
-`shell/root` of `scripts/check-shell.sh` failed on one that does not; nuc carries no port of it
-([backlog](docs/backlog/own-scripts-lost-shell-rules-with-v0-15-0.md)). The rule `shell/mode`
-fails on a tracked script `scripts/*.sh` or `.agents/skills/<name>/*.sh` whose mode in the index
-is not 100755
+and `rest_args` refuses an argument it does not read. Of the rules the template held its scripts
+to up to release v0.14.5, nuc ports only `shell/mode`. The project's check
+`scripts/check-shell-rules.sh` holds the rest, on the project's own scripts only: a shell script
+under `.agents/` or `.githooks/`, or one that sources `.agents/lib/`, is the template's. It
+refuses `sed -i` and a pipe into `grep -q` in each of the project's own shell scripts. Its rules
+`shell/root` and `shell/bash-floor` hold `scripts/*.sh` and the own scripts of `.github/scripts/`.
+Its rule `shell/adapter-mode` holds those of `.github/scripts/` to the mode 100755. The rule
+`shell/mode` of nuc fails on a tracked script `scripts/*.sh` or `.agents/skills/<name>/*.sh`
+whose mode in the index is not 100755
 ([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)).
 
 ## Dev Container
