@@ -1,8 +1,8 @@
 # IMEdge Node (Rust)
 
-[![Checks](https://github.com/hivevm/nuc/actions/workflows/checks.yml/badge.svg)](https://github.com/hivevm/nuc/actions/workflows/checks.yml)
-[![Release](https://img.shields.io/github/v/release/hivevm/nuc)](https://github.com/hivevm/nuc/releases/latest)
-[![License](https://img.shields.io/github/license/hivevm/nuc)](LICENSE)
+[![Checks](https://github.com/mbrigl/imedge/actions/workflows/checks.yml/badge.svg)](https://github.com/mbrigl/imedge/actions/workflows/checks.yml)
+[![Release](https://img.shields.io/github/v/release/mbrigl/imedge)](https://github.com/mbrigl/imedge/releases/latest)
+[![License](https://img.shields.io/github/license/mbrigl/imedge)](LICENSE)
 
 A rewrite of the [IMEdge](https://github.com/im-edge) node in Rust: one statically linked
 program per host that collects measurements, inventory, status, and discovery results from network
