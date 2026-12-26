@@ -7,8 +7,8 @@
 # pass. A pipe into grep with -q fails and names the line, while a here-string, a comment, grep -c,
 # grep -q after '||', and a POSIX sh script without pipefail pass; the forms that read the input
 # whole report the match of a producer that writes on after it, where the pipe reads none. A
-# directory that is no repository fails rather than passing empty, and a tracked script the tree
-# lacks and the blob list beside the hooks are not read. The rules shell/root, shell/bash-floor,
+# directory that is no repository fails rather than passing empty, and neither a tracked script
+# the tree lacks nor a script of the template is read. The rules shell/root, shell/bash-floor,
 # and shell/adapter-mode run the cases of scripts/fixtures/check-shell-rules.txt, which says its
 # format; inline beside them, the root.sh a script reads refuses a --root given twice or standing
 # as the value of an option, a script the rules hold is started only when a line asks for it, and
@@ -138,14 +138,26 @@ d="$(repo grep-quiet-sh-comment)"
 printf '#!/bin/sh\n# Sets no pipefail.\nprintf "%%s\\n" a b %s a\n' "$PIPE_Q" > "$d/find.sh"
 expect 0 "a POSIX sh script that names pipefail in a comment only pipes into grep -q" "$d"
 
-# A tracked script the working tree lacks is no file to lint, and the blob list beside the hooks is
-# no script.
+# A tracked script the working tree lacks is no file to read.
 d="$(repo removed)"
-mkdir -p "$d/.githooks"
 printf '#!/usr/bin/env bash\ntrue\n' | tee "$d/kept.sh" > "$d/gone.sh"
-echo "release v1.2.3" > "$d/.githooks/nuc.blobs"
 git -C "${d:?}" add -A && rm "$d/gone.sh"
-expect 0 "a tracked script the working tree lacks and a blob list are not linted" "$d" "passed (1 scripts)"
+expect 0 "a tracked script the working tree lacks is not read" "$d" "passed (1 scripts)"
+
+# The template's scripts are not read: those under .agents/ and .githooks/, and one that sources
+# .agents/lib/; a project's own script elsewhere is, under tools/ or the adapter's directory.
+d="$(repo template-not-read)"
+mkdir -p "$d/.agents/skills/x" "$d/.githooks" "$d/.github/scripts" "$d/tools"
+spelled "SED -i 's/a/b/' f" | tee "$d/.agents/skills/x/run.sh" "$d/.githooks/hook.sh" > /dev/null
+# shellcheck disable=SC2016  # the fixture's lines are its own
+{ printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/root.sh"\n'
+  spelled "SED -i 's/a/b/' f" | tail -n 1; } > "$d/.github/scripts/setup.sh"
+expect 0 "the template's scripts break no rule of the project" "$d" "No shell scripts found"
+spelled "SED -i 's/a/b/' f" | tee "$d/tools/own.sh" > "$d/.github/scripts/own-x.sh"
+out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
+check "a project's own script under tools/ is read" grep -q "^tools/own\.sh:2: GNU sed" <<< "$out"
+check "a project's own script of the adapter is read" \
+  grep -q "^\.github/scripts/own-x\.sh:2: GNU sed" <<< "$out"
 
 # The forms the fixed sites use, under pipefail, against a producer that writes its second line
 # after a delay, after grep has matched the first: each reports the match every time. The pipe

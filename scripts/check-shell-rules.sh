@@ -22,13 +22,14 @@
 # limits as for sed apply: comment lines are not read, the rule reads text, and a pipe on the line
 # before is not seen, nor is pipefail set in a file the script sources.
 #
-# Both read every '*.sh' file git does not ignore, and the git hooks under .githooks/; the blob
-# list beside them, .githooks/*.blobs, is no script.
+# Both read every '*.sh' file git does not ignore that is the project's own: not one under
+# .agents/ or .githooks/, nor one that sources a file of .agents/lib/, the template's library,
+# as the template's scripts of the adapter do. A template release thus fails no rule on a file
+# the project does not edit, as the width check reads the project's own files only.
 #
 # Three rules carry rule keys; their cases are the table scripts/fixtures/check-shell-rules.txt.
 # They hold the project's own scripts: each scripts/*.sh, and with --adapter <dir>, the directory
-# of the host's adapter below the root, each <dir>/*.sh that sources no file of .agents/lib/, the
-# template's library, which the template's scripts of the adapter source. The core names no
+# of the host's adapter below the root, each <dir>/*.sh of the project's own. The core names no
 # adapter (NUC-host-is-an-adapter §5); nuc.toml passes it. The rules shell/bash-floor and
 # shell/root start the scripts they hold, from an empty directory of their own and, for a script
 # the root rule holds, with --root on it. A script is held only by a line of its own that asks for
@@ -87,22 +88,29 @@ if [[ "${1:-}" == "--adapter" ]]; then
 fi
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
-# held_script <path> — whether the rules hold the script: one directly under scripts/, or one
-# directly under the adapter's directory that sources no file of .agents/lib/.
+# template_script <path> — whether the script is the template's: one under .agents/ or
+# .githooks/, or one that sources a file of .agents/lib/.
+template_script() {
+  [[ "$1" == .agents/* || "$1" == .githooks/* ]] && return 0
+  grep -qE '^[[:space:]]*source .*\.agents/lib/' "$ROOT/$1" 2>/dev/null
+}
+
+# held_script <path> — whether the rules with keys hold the script: one directly under scripts/,
+# or one of the project's own directly under the adapter's directory.
 held_script() {
   [[ "$1" == scripts/*.sh && "${1#scripts/}" != */* ]] && return 0
   [[ -n "$adapter" && "$1" == "$adapter"/*.sh && "${1#"$adapter"/}" != */* ]] || return 1
-  ! grep -qE '^[[:space:]]*source .*\.agents/lib/' "$ROOT/$1" 2>/dev/null
+  ! template_script "$1"
 }
 
 # A list git cannot give is an error, not an empty gate.
-if ! listed="$(git -C "$ROOT" ls-files --cached --others --exclude-standard -- '*.sh' '.githooks/*' ':!.githooks/*.blobs')"; then
+if ! listed="$(git -C "$ROOT" ls-files --cached --others --exclude-standard -- '*.sh')"; then
   echo "Shell rules: $ROOT is not a git repository — git lists the files the rules read." >&2
   exit 1
 fi
 scripts=()
 while IFS= read -r f; do
-  [[ -n "$f" && -f "$ROOT/$f" ]] && scripts+=("$ROOT/$f")
+  [[ -n "$f" && -f "$ROOT/$f" ]] && ! template_script "$f" && scripts+=("$ROOT/$f")
 done < <(sort -u <<< "$listed")
 
 if ((${#scripts[@]} == 0)); then

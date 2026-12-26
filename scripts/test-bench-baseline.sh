@@ -125,7 +125,16 @@ check "an unknown option is refused" refuses --fast
 check "an option without its value is refused" refuses --steps
 check "--runs without its value is refused" refuses --runs
 check "a positional argument is refused" refuses report.json
-check "--hub-store without its value is refused" refuses --hub-store
+# shellcheck disable=SC2317,SC2329 # run by check
+refuses_valued() {
+  local out rc
+  out="$("$SCRIPT" "$1" 2>&1)"; rc=$?
+  if ((rc != 2)) || [[ "$out" != "bench-baseline.sh: '$1' needs a value"* ]]; then
+    echo "bench-baseline.sh $1 exited $rc: $out" >&2
+    return 1
+  fi
+}
+check "--hub-store without its value is refused as an option that takes one" refuses_valued --hub-store
 
 # handed <arguments...> — the wrapper hands these arguments to bench/baseline.py run: a stand-in
 # python3 first on PATH writes what it was given.
