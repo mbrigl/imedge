@@ -25,7 +25,7 @@ Rust crate exists.
 3. `libsqlite3-sys` must compile the SQLite source it bundles and must not link a system SQLite.
 4. `ring` is the only TLS crypto provider of rustls in the build.
 5. cargo-deny bans `openssl`, `openssl-sys`, `native-tls`, `aws-lc-rs`, `aws-lc-sys`, `zstd-sys`,
-   `snmptools`, and `rrd`.
+   `snmptools`, `rrd`, and `mysqlclient-sys`.
 6. Every new crate that compiles C needs a new ADR that supersedes this one.
 
 **Out of scope:** FIPS; a FIPS requirement supersedes this ADR with one that allows aws-lc-rs.

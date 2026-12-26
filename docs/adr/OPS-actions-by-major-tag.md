@@ -35,5 +35,6 @@ None — cheap to reverse.
 
 ## Enforcement
 
-`scripts/host/github/sensor-action-refs.sh` reports the form of every action reference. Its
-self-test, `scripts/host/github/test-sensor-action-refs.sh`, cites this ADR with `Verifies:`.
+The table `Action references` of `nuc.toml` runs `nuc sense action-refs --require major-tag` in
+`nuc gate`, which fails on an action reference that is no major tag. The table `Action references
+self-test` runs `.github/scripts/test-action-refs.sh`, which cites this ADR with `Verifies:`.

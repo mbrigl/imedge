@@ -35,8 +35,8 @@ cargo-deny.
 6. The test command is `cargo test --workspace --locked --no-fail-fast`.
 7. The lint commands are `cargo fmt --check`,
    `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo deny check`.
-8. The script `scripts/check-build.sh` runs these commands, and `scripts/check-all.sh` runs that
-   script.
+8. The script `scripts/check-build.sh` runs these commands, and the table `Build, test, and lint`
+   of `nuc.toml` runs that script in `nuc gate`.
 9. Behaviour sensors are the tests with `Verifies:` markers.
 10. Maintainability sensors are clippy's `too_many_lines` and `cognitive_complexity`, rustc's
     `dead_code`, and the template's tests-kept sensor.
@@ -91,8 +91,8 @@ The golden path's tests cite this ADR with a `Verifies:` marker:
 - `scripts/test-check-build.sh`, the self-test of the build check;
 - `scripts/test-sensor-mutants.sh`, the self-test of the mutation sensor of clause 12.
 
-The rule `docs/check-lists` of `scripts/check-docs.sh` holds the build job, the local runner, and
-the required checks together.
+The rule `github/check-lists` of nuc holds the build job to `nuc gate --ci` and to the required
+checks, so that CI runs the table `Build, test, and lint` as `nuc gate` does locally.
 
 The self-test of the build check fails when the step Tests stops at the first failing test
 binary. Its table `scripts/fixtures/check-build-log.txt` holds a case with two failing test

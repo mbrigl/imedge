@@ -3,7 +3,7 @@
 - **Status:** 🟢 accepted
 - **Date:** 2026-12-23
 - **Deciders:** Project maintainer
-- **Applies to:** `scripts/check-outside-consumer.sh`, its `# On instruction:` line in `scripts/check-all.sh`, and every check of this project that needs a crate no build of the workspace fetches
+- **Applies to:** `scripts/check-outside-consumer.sh`, the comment of `nuc.toml` that names the project's scripts run on instruction, the table `Outside consumer self-test` of `nuc.toml`, and every check of this project that needs a crate no build of the workspace fetches
 - **Narrows:** NUC-checks-are-bash §3, NUC-checks-are-bash §5, NUC-checks-are-bash §6, NUC-checks-are-bash §7
 
 ## Context
@@ -23,9 +23,15 @@ the leg cannot run.
 [NUC-checks-are-bash §7](NUC-checks-are-bash.md) names three kinds of script that run only on a
 human's instruction: a sensor that reads what only the host holds, a sensor whose one run costs a
 full run of the checks or more, and a script that changes the repository. A check is none of them.
-So that clause alone gives such a check no place on an `# On instruction:` line of
-`scripts/check-all.sh`, and a header that cited it as an allowance would cite a clause that does
-not allow it.
+So that clause alone gives such a check no place among the scripts run on instruction, and a
+header that cited it as an allowance would cite a clause that does not allow it.
+
+`nuc gate` runs the list nuc carries and the `[[check]]` tables of `nuc.toml`. The project's own
+checks are tables there; a script that no table declares runs on a human's instruction only, and
+a comment of `nuc.toml` above the project's tables names each such script, as the
+`# On instruction:` lines of the runner `scripts/check-all.sh` did up to template release
+v0.14.5. The rule `docs/check-lists` of nuc held that naming while the runner stood. On a tree
+without the runner it reports nothing, and no other rule reads it.
 
 A project ADR may narrow a `NUC-` clause and must name it in its `Narrows:` field
 ([NUC-base-is-fixed §1](NUC-base-is-fixed.md)).
@@ -38,13 +44,16 @@ fourth kind beside the three of [NUC-checks-are-bash §7](NUC-checks-are-bash.md
 1. **The fourth kind.** A check of this project may need a crate that neither the workspace's
    build nor a clean CI job fetches. Such a check may run only on a human's instruction.
    - The check must run offline.
-   - `scripts/check-all.sh` must name it on an `# On instruction:` line.
-   - Its self-test must run in `scripts/check-all.sh`, without the crate it needs.
+   - No `[[check]]` table of `nuc.toml` may declare it, and the comment of `nuc.toml` that names
+     the project's scripts run on instruction must name it.
+   - A `[[check]]` table of `nuc.toml` must run its self-test in `nuc gate`, without the crate it
+     needs.
 2. **The header.** The header of such a check must name the crate it needs and cite this ADR.
 3. **The outside consumer check.** `scripts/check-outside-consumer.sh` is a check of the fourth
    kind. It needs the release of async-snmp that this workspace patches away.
-4. **The end.** The maintainer must move a check of the fourth kind into `scripts/check-all.sh` once
-   the workspace's build or a clean CI job fetches the crate it needs.
+4. **The end.** A check of the fourth kind ends when the workspace's build or a clean CI job
+   fetches the crate it needs. The maintainer must then declare it in a `[[check]]` table of
+   `nuc.toml`.
 
 **Out of scope:**
 
@@ -59,10 +68,10 @@ None.
 
 ## Alternatives considered
 
-- **In the runner, with the network.** `scripts/check-all.sh` runs the script, and the script
-  fetches the release of async-snmp from crates.io. A run without a network fails, and so does
-  every hook that runs the list then.
-- **Split.** The leg with the patch entry runs offline in the runner, if Cargo resolves the outside
+- **In the gate, with the network.** A `[[check]]` table runs the script in `nuc gate`, and the
+  script fetches the release of async-snmp from crates.io. A run without a network fails, and so
+  does every hook that runs the gate then.
+- **Split.** The leg with the patch entry runs offline in `nuc gate`, if Cargo resolves the outside
   workspace from the cache that the workspace's own build fills. Nobody has tried that. The leg
   without the patch entry stays on instruction under a narrowing ADR like this one, or the test of
   the padding stands for it. It needs this ADR anyway, or it gives up the failure without the
@@ -87,20 +96,19 @@ None.
 - Negative: the check runs only when a human remembers it, as the other scripts of clause 7 do. A
   change that breaks the outside consumer can reach `main` green.
 - Negative: a human fills Cargo's cache with the release of async-snmp before the first run.
-- Follow-ups: whether the leg with the patch entry can run offline in the runner from the cache
+- Follow-ups: whether the leg with the patch entry can run offline in `nuc gate` from the cache
   the workspace's build fills.
 
 ## Enforcement
 
-The rule `docs/check-lists` of `scripts/check-docs.sh` fails on a script under `scripts/` that
-`scripts/check-all.sh` neither runs nor names on an `# On instruction:` line (clause 1). Its
-self-test cites [NUC-checks-are-bash](NUC-checks-are-bash.md). `scripts/check-all.sh` runs
-`scripts/test-check-outside-consumer.sh`, the script's self-test, which runs without the crate
-(clause 1).
+The table `Outside consumer self-test` of `nuc.toml` runs `scripts/test-check-outside-consumer.sh`,
+the script's self-test, in `nuc gate`, without the crate (clause 1).
 
 **Not mechanically decidable:** no script reads which crate a check needs or whether a build
 fetches it. The review holds these judgements:
 
+- whether no `[[check]]` table declares such a check, and whether the comment of `nuc.toml`
+  names it as run on instruction (clause 1);
 - whether a check named on instruction needs a crate that no build of the workspace fetches
   (clause 1);
 - whether its header names that crate and cites this ADR (clause 2);

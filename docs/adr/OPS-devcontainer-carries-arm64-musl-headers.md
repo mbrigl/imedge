@@ -121,8 +121,8 @@ The self-test of the build script, `scripts/test-check-build.sh`, cites this ADR
 build script must fail before cargo builds anything, naming `musl-dev:arm64`.
 `scripts/check-build.sh` cites this ADR with `Verifies:` in its header. Its static release step
 builds `imedge-hub` for aarch64 musl, which compiles SQLite with the flags of clause 8. It fails
-in every environment that lacks the headers. `scripts/check-devcontainer.sh` holds the socket,
-Feature, and git rules.
+in every environment that lacks the headers. The rules `devcontainer/` of nuc, which
+`nuc gate` runs, hold the socket, Feature, and git rules.
 
 **Not mechanically decidable:** the image and the packages of clauses 1 to 5 show only in a built
 container, and CI builds none. The review reads them in `.devcontainer/devcontainer.json` and

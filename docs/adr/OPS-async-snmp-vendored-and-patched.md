@@ -3,7 +3,7 @@
 - **Status:** 🟢 accepted
 - **Date:** 2026-12-23
 - **Deciders:** Project maintainer
-- **Applies to:** `vendor/`, the `[patch.crates-io]` and `exclude` entries of `Cargo.toml`, the async-snmp entry of `Cargo.lock`, the SNMP protocol crate `crates/proto-snmp/` with its README and its tests of the patched behaviour, the `[patch.crates-io]` entry of every workspace that builds it, every UDP socket that `imedge-adapter-snmp` binds or takes, and the option `SO_REUSEADDR` on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
+- **Applies to:** `vendor/`, the `[patch.crates-io]` and `exclude` entries of `Cargo.toml`, the async-snmp entry of `Cargo.lock`, the SNMP protocol crate `crates/proto-snmp/` with its README and its tests of the patched behaviour, the `[patch.crates-io]` entry of every workspace that builds it, every UDP socket that `proto-snmp` or `imedge-adapter-snmp` binds or takes, and the option `SO_REUSEADDR` on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
 
 ## Context
 
@@ -61,10 +61,11 @@ of SNMPv3 without privacy (Q-4). An answer of SNMPv3 with privacy stays encrypte
 The listening sockets of the agent and the notification receiver of async-snmp already bind
 without the option. The agent's sender of notifications binds through `UdpTransport::bind` in
 `src/agent/notification.rs`, so the patch covers it as it covers the client sockets. The node
-binds its own UDP sockets without the option: the trap receiver's socket where the node binds
-`[traps] listen` itself, and the socket of discovery. No UDP socket of the workspace needs
-`SO_REUSEADDR`. The TCP listeners of the workspace carry it from `std::net::TcpListener::bind`;
-this ADR leaves them alone.
+binds its own UDP sockets without the option. `proto-snmp` binds the client sockets through the
+patched `UdpTransport::bind`, and the socket of the sweep of discovery itself. `imedge-adapter-snmp`
+binds the trap receiver's socket where the node binds `[traps] listen` itself. No UDP socket of the
+workspace needs `SO_REUSEADDR`. The TCP listeners of the workspace carry it from
+`std::net::TcpListener::bind`; this ADR leaves them alone.
 
 The socket that systemd passes for traps carries `SO_REUSEADDR`:
 
@@ -149,8 +150,8 @@ section, until a release makes the copy unneeded.
    - The comment in `bind_udp_socket` that names client sockets as the place for the option must
      say that this copy binds none with it.
    - `vendor/NOTICE.md` must name the change and the test that holds it.
-7. **The SNMP adapter.** `imedge-adapter-snmp` must not set `SO_REUSEADDR` or `SO_REUSEPORT` on
-   any UDP socket it binds or takes.
+7. **The SNMP sockets.** Neither `proto-snmp` nor `imedge-adapter-snmp` may set `SO_REUSEADDR`
+   or `SO_REUSEPORT` on any UDP socket it binds or takes.
 8. **The trap socket systemd passes.**
    - `passed_udp_socket` of `imedge-adapter-systemd` must clear `SO_REUSEADDR` on the UDP socket
      it takes, before it hands the socket to the node.
@@ -303,10 +304,11 @@ section, until a release makes the copy unneeded.
   patch entry and runs the test of clause 10 there. It fails when that workspace builds without the
   patch entry.
 - `no_other_socket_takes_a_port_of_the_adapter_and_a_get_through_it_is_answered` in
-  `crates/imedge-adapter-snmp/tests/sockets.rs` holds clauses 6 and 7. On the port of each of the
-  adapter's client sockets it binds two dual-stack UDP sockets: one with `SO_REUSEADDR`, and one
-  with `SO_REUSEADDR` and `SO_REUSEPORT`. It requires each such bind to fail. It then requires a
-  get through the adapter to be answered by a stand-in agent. It fails without the third change.
+  `crates/imedge-adapter-snmp/tests/sockets.rs` holds clauses 6 and 7. On the port of each client
+  socket that `proto-snmp` binds for the adapter's collector, it binds two dual-stack UDP sockets:
+  one with `SO_REUSEADDR`, and one with `SO_REUSEADDR` and `SO_REUSEPORT`. It requires each such
+  bind to fail. It then requires a get through the adapter to be answered by a stand-in agent. It
+  fails without the third change.
 - `no_other_socket_shares_the_port_of_the_passed_trap_socket` in
   `crates/imedge-adapter-systemd/tests/activation.rs` holds clause 8. A stand-in for systemd
   passes a UDP socket named `traps` bound with `SO_REUSEADDR`. After the take, the test requires
