@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Check that every commit a document under docs/ cites is an ancestor of HEAD.
+# Check that every commit a document under docs/ cites, but a NUC- ADR of the template, is an
+# ancestor of HEAD.
 #
 # A rebase of a branch rewrites the commits it moves, and a fixup folded into an earlier commit
 # rewrites every commit after it. A document that cites one of them by its SHA then cites an
