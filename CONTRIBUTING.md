@@ -28,9 +28,10 @@ Authority runs **specification → accepted ADRs → task**
    ([§5](AGENTS.md#5-quality-bar--definition-of-done)). It runs the same checks CI runs on every
    pull request, and where `nuc` is installed, the repository's git hooks run its list for you
    ([Git hooks](#git-hooks)). They need bash 4.4 or later and coreutils, already in the Dev
-   Container. The checks `ShellCheck`, `Setup ShellCheck`, and `Project ShellCheck` of
-   [`nuc.toml`](nuc.toml) additionally need [ShellCheck](https://www.shellcheck.net), which the
-   Dev Container installs and CI's runner ships; elsewhere they fail until it is installed.
+   Container. The checks `ShellCheck`, `Setup ShellCheck`, `Project ShellCheck self-test`, and
+   `Project ShellCheck` of [`nuc.toml`](nuc.toml) additionally need
+   [ShellCheck](https://www.shellcheck.net), which the Dev Container installs and CI's runner
+   ships; elsewhere they fail until it is installed.
    On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows they run
    under Git Bash in a clone made with `git clone -c core.symlinks=true`, so that
    `.claude/skills/` holds links and not copies; links need the Developer Mode of Windows.
@@ -141,11 +142,13 @@ and `rest_args` refuses an argument it does not read. Of the rules the template 
 to up to release v0.14.5, nuc ports only `shell/mode`. The project's check
 `scripts/check-shell-rules.sh` holds the rest, on the project's own scripts only: a shell script
 under `.agents/` or `.githooks/`, or one that sources `.agents/lib/`, is the template's. It
-refuses `sed -i` and a pipe into `grep -q` in each of the project's own shell scripts. Its rules
-`shell/root` and `shell/bash-floor` hold `scripts/*.sh` and the own scripts of `.github/scripts/`.
-Its rule `shell/adapter-mode` holds those of `.github/scripts/` to the mode 100755. The rule
-`shell/mode` of nuc fails on a tracked script `scripts/*.sh` or `.agents/skills/<name>/*.sh`
-whose mode in the index is not 100755
+refuses `sed -i` and a pipe into `grep -q` in each of the project's own shell scripts.
+`scripts/check-shellcheck.sh` runs ShellCheck on the same scripts, which both read from git
+through `scripts/lib/own.sh`, so a new script of the project needs no list. The rules
+`shell/root` and `shell/bash-floor` of the shell rules hold `scripts/*.sh` and the own scripts of
+`.github/scripts/`. Their rule `shell/adapter-mode` holds those of `.github/scripts/` to the mode
+100755. The rule `shell/mode` of nuc fails on a tracked script `scripts/*.sh` or
+`.agents/skills/<name>/*.sh` whose mode in the index is not 100755
 ([NUC-checks-are-bash §9](docs/adr/NUC-checks-are-bash.md)).
 
 ## Dev Container

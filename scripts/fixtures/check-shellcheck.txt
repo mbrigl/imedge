@@ -1,0 +1,35 @@
+# Cases of scripts/check-shellcheck.sh, read by scripts/test-check-shellcheck.sh.
+#
+# One case per line, four fields separated by ' | ':
+#
+#   <pass or fail> | <what the output holds, or -> | <name> | <tree>
+#
+# A run exits 0 for pass and 1 for fail. The second field is '<key>', then ' @ <datum>' for each
+# datum the line names, such as a file and line or a code of ShellCheck. A line of the output
+# ends in '[<key>]', the rule and a reason word, and holds each datum, in that order and with no
+# ASCII letter, digit, hyphen, or underscore beside it; the rest of its wording is free.
+#
+# A blank line, or one that starts with '#' after any blanks, is a comment; any other line that
+# is no case stops the self-test and names the line.
+#
+# The tree is a list of steps separated by '; ', applied in order to an empty git repository whose
+# .gitignore ignores build/, or '-' for none:
+#
+#   clean <path>              a bash script at the path that ShellCheck passes
+#   finding <path>            a bash script at the path whose second line, 'echo $1', is SC2086
+#   sources-template <path>   appends to the script at the path a 'source' of the template's
+#                             library .agents/lib/greet.sh, through a source-path directive, and an
+#                             'echo "$greeting"' of the variable only that library assigns; writes
+#                             the library
+#   track                     'git add -A'; a step after it leaves its files untracked
+
+pass | shell/shellcheck:none | a tree without a script of the project passes and says so | -
+pass | shell/shellcheck:passed @ 2 | clean scripts anywhere in the tree pass and are counted | clean scripts/run.sh; clean tools/lab.sh; track
+fail | shell/shellcheck:finding @ packaging/install.sh:2 @ SC2086 | a tracked script with a finding fails, named by file, line, and code | clean scripts/run.sh; finding packaging/install.sh; track
+fail | shell/shellcheck:finding @ scripts/new.sh:2 @ SC2086 | a new script git does not track yet is read | finding scripts/new.sh
+pass | shell/shellcheck:none | a script git ignores is not read | finding build/generated.sh
+pass | shell/shellcheck:none | a script under .agents/ is the template's and is not read | finding .agents/skills/x/run.sh; track
+pass | shell/shellcheck:none | a script under .githooks/ is the template's and is not read | finding .githooks/pre-push.sh; track
+pass | shell/shellcheck:none | a script outside scripts/ that sources the template's library is the template's | finding .github/scripts/setup.sh; sources-template .github/scripts/setup.sh; track
+fail | shell/shellcheck:finding @ scripts/run.sh:2 @ SC2086 | a script under scripts/ that sources the template's library is the project's | finding scripts/run.sh; sources-template scripts/run.sh; track
+pass | shell/shellcheck:passed @ 1 | a library that is no input is followed through its source-path directive | clean scripts/run.sh; sources-template scripts/run.sh; track
