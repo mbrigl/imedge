@@ -23,9 +23,10 @@
 # before is not seen, nor is pipefail set in a file the script sources.
 #
 # Both read every '*.sh' file git does not ignore that is the project's own: not one under
-# .agents/ or .githooks/, nor one that sources a file of .agents/lib/, the template's library,
-# as the template's scripts of the adapter do. A template release thus fails no rule on a file
-# the project does not edit, as the width check reads the project's own files only.
+# .agents/ or .githooks/, nor one outside scripts/ that sources a file of .agents/lib/, the
+# template's library, as the template's scripts of the adapter do. A template release thus fails
+# no rule on a file the project does not edit, as the width check reads the project's own files
+# only.
 #
 # Three rules carry rule keys; their cases are the table scripts/fixtures/check-shell-rules.txt.
 # They hold the project's own scripts: each scripts/*.sh, and with --adapter <dir>, the directory
@@ -89,9 +90,10 @@ fi
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 # template_script <path> — whether the script is the template's: one under .agents/ or
-# .githooks/, or one that sources a file of .agents/lib/.
+# .githooks/, or one outside scripts/ that sources a file of .agents/lib/.
 template_script() {
   [[ "$1" == .agents/* || "$1" == .githooks/* ]] && return 0
+  [[ "$1" != scripts/* ]] || return 1
   grep -qE '^[[:space:]]*source .*\.agents/lib/' "$ROOT/$1" 2>/dev/null
 }
 

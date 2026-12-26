@@ -158,6 +158,10 @@ out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
 check "a project's own script under tools/ is read" grep -q "^tools/own\.sh:2: GNU sed" <<< "$out"
 check "a project's own script of the adapter is read" \
   grep -q "^\.github/scripts/own-x\.sh:2: GNU sed" <<< "$out"
+mkdir -p "$d/scripts" && cp "$d/.github/scripts/setup.sh" "$d/scripts/own.sh"
+out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
+check "a project's own scripts/*.sh that sources .agents/lib/ is held" \
+  grep -q "^scripts/own\.sh:3: GNU sed" <<< "$out"
 
 # The forms the fixed sites use, under pipefail, against a producer that writes its second line
 # after a delay, after grep has matched the first: each reports the match every time. The pipe
