@@ -26,7 +26,7 @@ We will serve Icinga Web 2 through a compat RPC adapter on the management port.
 1. The compat RPC adapter offers the methods of the compatibility contract on
    `/run/imedge/node.sock`.
 2. The compat RPC adapter is the only part of the code that knows Icinga Web 2.
-   - The Redis form of a stream position is `StreamId` of `imedge-domain`. The compat RPC adapter
+   - The Redis form of a stream position is `StreamId` of `imedge-wire`. The compat RPC adapter
      shares it with the PHP-hub adapter, which serves `node.streamDbChanges`
      ([API-mixed-operation-compatible §4](API-mixed-operation-compatible.md)).
    - The JSON-RPC codes and the text of an invalid position live in `imedge-wire`, which the

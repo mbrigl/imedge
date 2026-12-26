@@ -72,7 +72,7 @@ it, and let a human merge.
     - a ticket needs a resource outside the Dev Container, such as a pilot site, real nodes, or an
       answer of the upstream project;
     - a review finds a defect that the implementing session fails to fix within two reworks;
-    - `scripts/check-all.sh` stays red on the `feat/` branch.
+    - `nuc gate` stays red on the `feat/` branch.
 11. The plan lies in the tree under `docs/plan/`.
 12. The maintainer decides ADRs and changes to the specification.
 13. While the maintainer has the plan worked in sequence, the dispatching session works one ticket
