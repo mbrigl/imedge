@@ -173,9 +173,6 @@ run = ["bash", "scripts/test-sensor-mutants.sh"]
 label = "Build script self-test"
 run = ["bash", "scripts/test-check-build.sh"]
 
-# The installation changes the system it runs on, so no table runs scripts/check-install.sh by
-# itself, where it would only skip itself: the table "Build, test, and lint" runs it in CI, in a
-# container of each distribution the specification names. Its self-test runs here.
 [[check]]
 label = "Install check self-test"
 run = ["bash", "scripts/test-check-install.sh"]
