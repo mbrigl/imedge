@@ -173,15 +173,12 @@ run = ["bash", "scripts/test-sensor-mutants.sh"]
 label = "Build script self-test"
 run = ["bash", "scripts/test-check-build.sh"]
 
+# The installation changes the system it runs on, so no table runs scripts/check-install.sh by
+# itself, where it would only skip itself: the table "Build, test, and lint" runs it in CI, in a
+# container of each distribution the specification names. Its self-test runs here.
 [[check]]
 label = "Install check self-test"
 run = ["bash", "scripts/test-check-install.sh"]
-
-# The installation changes the system it runs on: here it skips itself with a notice, and the
-# build script runs it in CI, in a container of each distribution the specification names.
-[[check]]
-label = "Install check"
-run = ["bash", "scripts/check-install.sh"]
 
 # The release archives of a tag: release.yml builds them and drafts the release on GitHub; it
 # publishes rather than checks (OPS-node-and-hub-released-apart), and not_gates names it.
@@ -269,6 +266,9 @@ run = ["bash", "scripts/check-shellcheck.sh"]
 label = "Bash floor self-test"
 run = ["bash", "scripts/test-lib-bash.sh"]
 
+# The build, the tests, and the lints of the workspace; in CI, where CHECK_BUILD_CI turns its
+# --install on, also the install check, scripts/check-install.sh in a container of each image of
+# its INSTALL_IMAGES.
 [[check]]
 label = "Build, test, and lint"
 run = ["bash", "scripts/check-build.sh"]
