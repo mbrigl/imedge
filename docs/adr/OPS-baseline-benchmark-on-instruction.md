@@ -1,6 +1,6 @@
 # OPS-baseline-benchmark-on-instruction: The baseline benchmark runs on instruction, and no table declares it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-27
 - **Deciders:** Project maintainer
 - **Applies to:** `scripts/bench-baseline.sh`, the exit codes of `bench/baseline.py run`, the comment of `nuc.toml` that names the project's scripts run on instruction, and the table `Benchmark self-test` of `nuc.toml`
