@@ -16,10 +16,11 @@ exclude | vendor/** | the patched copy of async-snmp, upstream's code
 
 # The shell scripts and the TOML file of the template NUC (CONTRIBUTING.md, the layout): a rewrap
 # of their comments would conflict with the take-up of a release. The list is the files of the
-# kinds the check reads at the tag refs/template/v0.15.0, and the copies of the template's
-# libraries of v0.14.5 under scripts/lib/ that the project's own scripts source; a take-up that
-# adds one adds its line here. Three of them carry lines of the project's own as well, which their
-# reasons name; a take-up merges those.
+# kinds the check reads at the tag refs/template/v0.15.0, and three copies of the template's
+# libraries of v0.14.5 under scripts/lib/ that the project's own scripts source and that no release
+# carries any more; a take-up that adds a file adds its line here. Six of them carry lines of the
+# project's own as well, which their reasons name; a take-up merges those. The other files of
+# scripts/lib/ are the project's own and fit the width.
 exclude | .agents/lib/bash.sh | the template's, carried unchanged
 exclude | .agents/lib/pin.sh | the template's, carried unchanged
 exclude | .agents/lib/root.sh | the template's, carried unchanged
@@ -33,11 +34,8 @@ exclude | .github/scripts/setup.sh | the template's, carried unchanged
 exclude | .github/scripts/test-sensor-repo-settings.sh | the template's, carried unchanged
 exclude | .github/scripts/test-setup.sh | the template's, with two cases read on this project's workflow and README, and the title
 exclude | nuc.toml | the template's, with the project's own rules and check tables
-exclude | scripts/lib/adr.sh | the template's of v0.14.5, carried unchanged
 exclude | scripts/lib/bash.sh | the template's of v0.14.5, its citations moved to NUC-checks-run-by-nuc
-exclude | scripts/lib/check.sh | the template's of v0.14.5, carried unchanged
-exclude | scripts/lib/git.sh | the template's of v0.14.5, carried unchanged
-exclude | scripts/lib/root.sh | the template's of v0.14.5, carried unchanged
+exclude | scripts/lib/root.sh | the template's of v0.14.5, its header naming the project's shell rules
 exclude | scripts/lib/selftest.sh | the template's of v0.14.5, with a third outcome of table_case, usage, exit 2
 
 # Cases of the self-test. One case per line, four fields separated by ' | ':
@@ -100,7 +98,7 @@ pass | - | a URL alone as the value of a key passes | .github/workflows/x.yml   
 pass | - | a URL alone as an item of a list passes | .github/workflows/x.yml       - https://example.com/{letters to 120}
 pass | - | a URL alone on a comment line of a workflow passes | .github/workflows/x.yml       # https://example.com/{letters to 120}
 pass | - | a YAML file outside the workflows passes | .github/dependabot.yml # A{words to 120}
-pass | - | a Markdown file passes, which docs/prose-width of check-docs.sh reads | docs/x.md A{words to 120}
+pass | - | a Markdown file passes, which nuc's rule docs/prose-width reads | docs/x.md A{words to 120}
 pass | - | a file under vendor/, which the table leaves out, passes | vendor/x/src/lib.rs // A{words to 120}
 fail | width/rust:wide @ crates/x/src/new.rs:1 | a new file git does not ignore is read before it is added | untracked crates/x/src/new.rs // A{words to 101}
 pass | - | a file git ignores is not read | untracked .gitignore ignored/; untracked ignored/x.rs // A{words to 120}

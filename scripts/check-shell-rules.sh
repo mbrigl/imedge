@@ -28,7 +28,7 @@
 # template release thus fails no rule on a file the project does not edit, as the width check
 # reads the project's own files only.
 #
-# Three rules carry rule keys; their cases are the table scripts/fixtures/check-shell-rules.txt.
+# Two rules carry rule keys; their cases are the table scripts/fixtures/check-shell-rules.txt.
 # They hold the project's own scripts: each scripts/*.sh, and with --adapter <dir>, the directory
 # of the host's adapter below the root, each <dir>/*.sh of the project's own. The core names no
 # adapter (NUC-host-is-an-adapter §5); nuc.toml passes it. The rules shell/bash-floor and
@@ -56,11 +56,8 @@
 #      shifted alone is a flag. One read as 'shift; x="$1"' is not seen. The usage is read from the
 #      script's first line 'usage="', with usage_valued of scripts/lib/root.sh, as enter_root
 #      reads it.
-#   shell/adapter-mode
-#      A held script <dir>/*.sh of the adapter has the mode 100755 in the index
-#      (NUC-checks-run-by-nuc §6), '[shell/adapter-mode:exec]', as nuc's rule shell/mode holds the
-#      scripts under scripts/. A symbolic link and a file in conflict are not held, nor a file
-#      below <dir>/, such as a fixture.
+#
+# The mode 100755 of each script is nuc's rule shell/mode, which holds those of the adapter, too.
 #
 # Usage:
 #     scripts/check-shell-rules.sh [--root <dir>] [--adapter <dir>]
@@ -137,23 +134,6 @@ for f in "${scripts[@]}"; do
     failed=1
   done < <(grep -nE "$QUIET_PIPE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#')
 done
-
-# The rule shell/adapter-mode reads the mode of each tracked script of the adapter it holds from
-# the index, which git keeps on a file system without one, too; nuc's rule shell/mode holds those
-# under scripts/. The list above has shown that git reads the root.
-while IFS= read -r -d '' entry; do
-  meta="${entry%%$'\t'*}" rel="${entry#*$'\t'}"
-  mode="${meta%% *}" stage="${meta##* }"
-  [[ "$stage" == 0 ]] || continue
-  held_script "$rel" || continue
-  [[ "$mode" == 100755 || "$mode" == 120000 ]] && continue
-  printf -v quoted '%q' "$rel"
-  echo "$rel: is tracked with mode $mode, not 100755 (NUC-checks-run-by-nuc §6)," \
-    "so a direct call is refused —" \
-    "a script is run, and git keeps its executable bit: git update-index --chmod=+x -- $quoted" \
-    "[shell/adapter-mode:exec]"
-  failed=1
-done < <([[ -z "$adapter" ]] || git -C "$ROOT" ls-files -s -z -- "$adapter/*.sh")
 
 # The rules shell/bash-floor and shell/root start the scripts they hold from a directory of their
 # own, and a script the root rule holds with --root on that empty directory: a script that does
