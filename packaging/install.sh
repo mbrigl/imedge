@@ -92,7 +92,8 @@
 #   packaging/php-node    the PHP node's package installed, without --hub (installed); the note of
 #                         the hub alone beside it (hub)
 #   packaging/release     4, 9: no release binary (absent)
-#   packaging/packages    1: no package manager (manager), a program not on the PATH (missing)
+#   packaging/packages    1: no package manager (manager), a program not on the PATH (missing);
+#                         the note of a repository zypper skipped (skipped)
 #   packaging/pki         2: pki is a symbolic link (link), imedge cannot make it (make)
 #   packaging/ping-range  7: no gid of imedge (group), the range unread (unread) or not two
 #                         numbers (garbled); the notes of a range that admits the group (admitted)

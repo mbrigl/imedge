@@ -1925,8 +1925,8 @@ golden path and the test pattern an agent copies from are named here.
   clone at `HEAD`, with the patch entry of `proto-snmp`'s `README.md`, builds it offline from
   Cargo's cache, and runs the tests of `proto-icmp` and `proto-snmp` there. Cargo cannot test a
   dependency whose dev-dependencies the consumer's workspace does not resolve, so `proto-tcp`
-  (dev-dependency `socket2`) is only built. Without the patch entry
-  `proto-snmp` does not build, which the script reports as expected
+  (dev-dependency `socket2`) is only built. Without the patch entry `proto-snmp` does not build,
+  or its test of the padding fails, and the script reports either as expected
   ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md), G-13).
   It runs on instruction, as a check that needs a crate no build of the workspace fetches
   ([OPS-uncached-crate-check-on-instruction](adr/OPS-uncached-crate-check-on-instruction.md));
