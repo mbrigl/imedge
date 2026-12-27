@@ -263,10 +263,21 @@ async fn hand_over(dir: &Path, hub: &Mesh) {
     call(hub, "snmp.setKnownTargets", targets).await;
 }
 
-/// A free UDP port of 127.0.0.1, as `127.0.0.1:<port>`.
-fn free_udp() -> String {
-    let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    free.local_addr().unwrap().to_string()
+/// The address the node in `dir` logs that it listens for traps on, `from` after it, such as
+/// " from systemd"; it waits for the line as `logged` does. A test lets the node or the stand-in of
+/// systemd bind port 0 and reads the port here, so that no other test can take it between a pick
+/// and a bind.
+fn listening(dir: &Path, from: &str) -> String {
+    let end = format!("{from}, keeping");
+    logged(dir, &end);
+    let log = std::fs::read_to_string(dir.join("node.log")).unwrap();
+    let at = log
+        .split_once("listening for traps on ")
+        .and_then(|(_, rest)| rest.split_once(&end))
+        .map(|(at, _)| at.to_owned())
+        .unwrap_or_else(|| panic!("no address of the traps in the log:\n{log}"));
+    assert!(at.parse::<std::net::SocketAddr>().is_ok(), "{at}");
+    at
 }
 
 /// The version, kind, and text of the traps the state store in `dir` keeps of the target, newest
@@ -303,8 +314,9 @@ async fn a_node_following_the_php_hub_keeps_its_traps_and_offers_none_over_the_p
     }
     let dir = scratch("php-hub");
     let (hub, at_hub) = serve_php_hub(&dir).await;
-    let traps_at = free_udp();
-    let mut child = start_node(&dir, &linked_config(&dir, &at_hub, &traps_at, ""), &[]);
+    let config = linked_config(&dir, &at_hub, "127.0.0.1:0", "");
+    let mut child = start_node(&dir, &config, &[]);
+    let traps_at = listening(&dir, "");
     hand_over(&dir, &hub).await;
 
     let (sending, to) = (dir.clone(), traps_at.clone());
@@ -390,18 +402,18 @@ fn a_node_without_traps_drops_the_kept_traps_older_than_72_hours_as_it_starts() 
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Runs the program after it with a UDP socket bound to `127.0.0.1:<port>` at file descriptor 3,
-/// as systemd passes the socket of `packaging/imedge-traps.socket`: `LISTEN_FDS=1`,
+/// Runs the program after it with a UDP socket bound to a free port of 127.0.0.1 at file
+/// descriptor 3, as systemd passes the socket of `packaging/imedge-traps.socket`: `LISTEN_FDS=1`,
 /// `LISTEN_FDNAMES=traps`, and `LISTEN_PID` its own process, which exec keeps.
 const SOCKET_ACTIVATION: &str = "\
 import os, socket, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.bind(('127.0.0.1', int(sys.argv[1])))
+s.bind(('127.0.0.1', 0))
 if s.fileno() != 3:
     os.dup2(s.fileno(), 3)
 os.set_inheritable(3, True)
 env = dict(os.environ, LISTEN_FDS='1', LISTEN_FDNAMES='traps', LISTEN_PID=str(os.getpid()))
-os.execve(sys.argv[2], sys.argv[2:], env)
+os.execve(sys.argv[1], sys.argv[1:], env)
 ";
 
 // OPS-trap-socket-passed-by-systemd: under systemd, imedge-traps.socket binds the trap port and
@@ -419,14 +431,9 @@ async fn a_node_receives_traps_on_the_socket_systemd_passes_and_binds_none_itsel
     let (hub, at_hub) = serve_php_hub(&dir).await;
     let held = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let listen = held.local_addr().unwrap().to_string();
-    let passed = free_udp();
-    let port = passed.rsplit_once(':').unwrap().1.to_owned();
     let config = linked_config(&dir, &at_hub, &listen, "");
-    let mut child = start_node(&dir, &config, &["python3", "-c", SOCKET_ACTIVATION, &port]);
-    logged(
-        &dir,
-        &format!("listening for traps on {passed} from systemd"),
-    );
+    let mut child = start_node(&dir, &config, &["python3", "-c", SOCKET_ACTIVATION]);
+    let passed = listening(&dir, " from systemd");
     hand_over(&dir, &hub).await;
 
     let (sending, to) = (dir.clone(), passed.clone());
