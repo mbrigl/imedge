@@ -7,6 +7,7 @@ rules = [
   "budget/list",
   "budget/size",
   "checks/declared",
+  "comments/width",
   "devcontainer/definition",
   "devcontainer/git-settings",
   "devcontainer/lock",
@@ -78,22 +79,6 @@ run = [
   ".agents/lib/bash.sh", ".agents/lib/pin.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
   ".agents/skills/normalize/remap.sh", ".agents/skills/normalize/test-remap.sh",
   ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
-]
-
-[[check]]
-label = "Setup self-test"
-run = ["bash", ".agents/skills/setup-project/test-setup.sh"]
-
-[[check]]
-label = "Setup adapter self-test"
-run = ["bash", ".github/scripts/test-setup.sh"]
-
-[[check]]
-label = "Setup ShellCheck"
-run = [
-  "shellcheck", "-x",
-  ".agents/skills/setup-project/setup.sh", ".agents/skills/setup-project/test-setup.sh",
-  ".github/scripts/setup.sh", ".github/scripts/test-setup.sh",
 ]
 
 # The project's own checks, which nuc gate runs beside the list it carries, each a script of the
@@ -207,8 +192,9 @@ run = ["bash", "scripts/test-walks.sh"]
 label = "Library self-test"
 run = ["bash", "scripts/test-lib-selftest.sh"]
 
-# The GitHub adapter's checks of the project: the width of comments and workflows, and pipefail on
-# every step of a workflow (NUC-host-is-an-adapter §3).
+# The GitHub adapter's checks of the project: the width of what nuc's rule comments/width does not
+# read, the comments of Python and proto and the lines of the workflows that are no comment, and
+# pipefail on every step of a workflow (NUC-host-is-an-adapter §3).
 [[check]]
 label = "Width self-test"
 run = ["bash", ".github/scripts/test-check-width.sh"]

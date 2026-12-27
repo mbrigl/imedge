@@ -28,8 +28,8 @@ Authority runs **specification → accepted ADRs → task**
    ([§5](AGENTS.md#5-quality-bar--definition-of-done)). It runs the same checks CI runs on every
    pull request, and where `nuc` is installed, the repository's git hooks run its list for you
    ([Git hooks](#git-hooks)). Its declared self-tests need bash 4.4 or later and coreutils, already
-   in the Dev Container. The checks `ShellCheck`, `Setup ShellCheck`, `Project ShellCheck
-   self-test`, and `Project ShellCheck` of [`nuc.toml`](nuc.toml) additionally need
+   in the Dev Container. The checks `ShellCheck`, `Project ShellCheck self-test`, and
+   `Project ShellCheck` of [`nuc.toml`](nuc.toml) additionally need
    [ShellCheck](https://www.shellcheck.net), which the Dev Container installs and CI's runner
    ships; elsewhere they fail until it is installed.
    On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows the
@@ -46,7 +46,6 @@ Authority runs **specification → accepted ADRs → task**
 ## Project Layout
 
 ```
-TEMPLATE-SETUP.md     # one-time template setup; delete it when the project is yours
 README.md             # overview & setup for those who use the project
 AGENTS.md             # single source of truth for coding agents
 CONTRIBUTING.md       # how to work on the project: this file, pointing at the rules

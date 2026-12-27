@@ -6,8 +6,8 @@ Please report security vulnerabilities **privately**. Do not open a public issue
 
 - Use GitHub's
   [private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)
-  (**Security → Report a vulnerability**) if enabled, or
-- email the maintainer: <!-- TODO: add a security contact address -->.
+  of this repository: **Security → Report a vulnerability** at
+  <https://github.com/mbrigl/imedge/security/advisories/new>.
 
 Please include enough detail to reproduce the issue: affected version or commit, steps, and
 impact. We aim to acknowledge reports within a reasonable time frame and will coordinate a fix and
