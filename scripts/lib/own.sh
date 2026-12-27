@@ -12,8 +12,8 @@
 
 # template_script <path> — whether the script is the template's: one under .agents/ or
 # .githooks/, or one outside scripts/ that sources a file of .agents/lib/, the template's
-# library, as the template's scripts of the host's adapter do, and none of scripts/lib/. A
-# script of the adapter of the project's own sources the template's floor first, as
+# library, and no file of scripts/lib/, as the template's scripts of the host's adapter do. A
+# project's own script of the adapter sources the template's floor first, as
 # NUC-checks-run-by-nuc §6 asks, and the project's library after it.
 template_script() {
   [[ "$1" == .agents/* || "$1" == .githooks/* ]] && return 0

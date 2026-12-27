@@ -348,7 +348,7 @@ kind() {
       printf '%b' "$head$src/bash.sh\"\n$src/root.sh\"\n$enter"'[[ "${ARGS[*]}" != *--verbose* ]] || exit 2\n'"$rest" ;;
     selftest) printf '%b' "$head$src/selftest.sh\"\necho ok\n" ;;
     template) printf '%b' "$head"'source "$(dirname "${BASH_SOURCE[0]}")/'"../${lib}.agents/lib/root.sh\"\necho ok\n" ;;
-    adapter|adapternoargs)
+    adapter|adaptargs)
       local floor='source "$(dirname "${BASH_SOURCE[0]}")/'"../${lib}.agents/lib/bash.sh\"\n"
       [[ "$2" == adapter ]] || rest=""
       printf '%b' "$head$floor$src/root.sh\"\n$enter$rest"'echo "$ROOT"\n' ;;
