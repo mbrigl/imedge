@@ -16,11 +16,11 @@ exclude | vendor/** | the patched copy of async-snmp, upstream's code
 
 # The shell scripts and the TOML file of the template NUC (CONTRIBUTING.md, the layout): a rewrap
 # of their comments would conflict with the take-up of a release. The list is the files of the
-# kinds the check reads at the tag refs/template/v0.15.0, and the copies of the template's
-# libraries of v0.14.5 under scripts/lib/ that the project's own scripts source; a take-up that
-# adds one adds its line here. Six of them carry lines of the project's own as well, which their
-# reasons name; a take-up merges those. The other copies of scripts/lib/ are the project's own, as
-# no release of the template carries them any more.
+# kinds the check reads at the tag refs/template/v0.15.0, and three copies of the template's
+# libraries of v0.14.5 under scripts/lib/ that the project's own scripts source and that no release
+# carries any more; a take-up that adds a file adds its line here. Six of them carry lines of the
+# project's own as well, which their reasons name; a take-up merges those. The other files of
+# scripts/lib/ are the project's own and fit the width.
 exclude | .agents/lib/bash.sh | the template's, carried unchanged
 exclude | .agents/lib/pin.sh | the template's, carried unchanged
 exclude | .agents/lib/root.sh | the template's, carried unchanged

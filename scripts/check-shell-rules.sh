@@ -56,6 +56,7 @@
 #      shifted alone is a flag. One read as 'shift; x="$1"' is not seen. The usage is read from the
 #      script's first line 'usage="', with usage_valued of scripts/lib/root.sh, as enter_root
 #      reads it.
+#
 # The mode 100755 of each script is nuc's rule shell/mode, which holds those of the adapter, too.
 #
 # Usage:
