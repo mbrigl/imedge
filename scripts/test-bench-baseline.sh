@@ -7,8 +7,9 @@
 # Q-1 reported, two runs compared against 10 percent, the limiting resource named, a scenario
 # without a recorded walk marked as simulated, the capacity search, the working directory, and
 # the foreign load), the comparison of two reports that decides criterion 2 only for quiet runs
-# of one boot, the clock module of the simulator, the arguments the wrapper refuses, and that the
-# wrapper exits with the harness's exit code (OPS-baseline-benchmark-on-instruction §2).
+# of one boot, the clock module of the simulator, the arguments the wrapper refuses and those it
+# hands to the harness, and that the wrapper exits with the harness's exit code
+# (OPS-baseline-benchmark-on-instruction §2).
 #
 # Verifies: Q-1 OPS-baseline-benchmark-on-instruction
 # Inputs: scripts/bench-baseline.sh bench/ docs/SPECIFICATION.md
@@ -150,6 +151,24 @@ handed() {
 }
 check "the wrapper hands --hub-store and --hub-log-bin to the harness" \
   handed --node hub --hub-store mysql --hub-log-bin
+
+# every_option_handed — each option of bench/baseline.py run, as its help lists it, passes the
+# wrapper to the harness: an option that takes a value with one, a flag alone. --tolerance is the
+# one left out, as criterion 2 fixes the share at 10 percent; the case below refuses it.
+# shellcheck disable=SC2317,SC2329 # run by check
+every_option_handed() {
+  local help opt value args=()
+  help="$(python3 -I "$ROOT/bench/baseline.py" run --help)" || return 1
+  while read -r opt value; do
+    [[ "$opt" != --tolerance ]] || continue
+    args+=("$opt")
+    [[ -z "$value" ]] || args+=(x)
+  done < <(grep -oE '^  --[a-z0-9_-]+( [^ ]+)?' <<< "$help")
+  ((${#args[@]} > 20)) || { echo "read only ${#args[@]} words from the harness's help" >&2; return 1; }
+  handed "${args[@]}"
+}
+check "the wrapper hands every option of bench/baseline.py run to it" every_option_handed
+check "--tolerance, which would move the share of criterion 2, is refused" refuses --tolerance
 
 # passes_exit <code> — the wrapper exits with the code of bench/baseline.py run, so a missed
 # criterion fails the run: a stand-in python3 first on PATH exits with the code.

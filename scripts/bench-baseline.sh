@@ -31,15 +31,18 @@
 # (OPS-baseline-benchmark-on-instruction); its self-test is scripts/test-bench-baseline.sh.
 #
 # Usage:
-#     scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>]
-#                               [--resolution <share>] [--max-targets <n>]
+#     scripts/bench-baseline.sh [--root <dir>] [--workdir <dir>] [--runs <n>] [--steps <list>]
+#                               [--factor <f>] [--resolution <share>] [--max-targets <n>]
 #                               [--warmup-chunk <targets>] [--warmup <seconds>]
 #                               [--max-warmup <seconds>] [--reference <targets>]
-#                               [--window <seconds>] [--out <file>] [--compare <report>]
-#                               [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>]
+#                               [--window <seconds>] [--simulators <n>] [--changes <n>]
+#                               [--out <file>] [--compare <report>] [--across-boots]
+#                               [--walk <snmprec>] [--node <php|rust|hub>]
 #                               [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>]
 #                               [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>]
 #                               [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]
+# --workdir       the working directory of the run, a short path, as rrdcached needs its socket
+#                 path under 108 bytes; it holds the RRD files (default /var/tmp/imedge-bench)
 # --runs          measurement runs back to back, each compared with the first (default 2)
 # --steps         the fixed steps of the ramp, comma-separated (default 250,500,1000,2000)
 # --factor        the growth of each step above the fixed ones (default 1.25)
@@ -53,6 +56,8 @@
 #                 against a node that hangs (default 1800)
 # --reference     the step whose latency, CPU, and memory the report gives (default 1000)
 # --window        seconds each step is measured (default 60)
+# --simulators    the snmpsim processes the targets are spread over (default 12)
+# --changes       the changes of the backlog through the ingest (default 200000)
 # --out           the JSON report; with two runs <out>-1.json and <out>-2.json, the Markdown
 #                 reports beside them (default .scratch/bench/baseline.json)
 # --compare       an earlier JSON report to hold the last run against
@@ -75,6 +80,8 @@
 #                 of the run with the PHP hub's schema, for which --hub-binary is built with the
 #                 Cargo feature mysql
 # --hub-log-bin   MySQL mode: the server's binary log on, with sync_binlog=1
+# The harness's --tolerance is not handed on: criterion 2 holds two quiet runs of one boot within
+# 10 percent (bench/analysis.py), and a run of this wrapper decides it at that share only.
 # The PHP node and the Rust node or hub are compared from one run of each in one quiet window
 # with `python3 bench/baseline.py versus <php.json> <rust.json>`. The hub needs openssl for the
 # certificates of its run.
@@ -88,17 +95,17 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>] [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>] [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]"
+usage="scripts/bench-baseline.sh [--root <dir>] [--workdir <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--simulators <n>] [--changes <n>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>] [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>] [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 
 pass=()
 while (($#)); do
   case "$1" in
-    --runs | --steps | --factor | --resolution | --max-targets | --warmup-chunk | --warmup \
-      | --max-warmup | --reference | --window | --out | --compare | --walk | --node \
-      | --rust-binary | --only | --hub-binary | --load-binary | --hub-nodes | --hub-rate \
-      | --hub-seconds | --hub-store)
+    --workdir | --runs | --steps | --factor | --resolution | --max-targets | --warmup-chunk \
+      | --warmup | --max-warmup | --reference | --window | --simulators | --changes | --out \
+      | --compare | --walk | --node | --rust-binary | --only | --hub-binary \
+      | --load-binary | --hub-nodes | --hub-rate | --hub-seconds | --hub-store)
       (($# >= 2)) || { echo "bench-baseline.sh: '$1' needs a value — usage: $usage" >&2; exit 2; }
       pass+=("$1" "$2")
       shift 2
