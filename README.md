@@ -105,6 +105,7 @@ included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml
   runs the hub in MySQL mode on a MariaDB of the run, with a hub built with the Cargo feature
   `mysql`, and `--hub-log-bin` turns the server's binary log on. It runs on
   instruction only: no `[[check]]` table of `nuc.toml` declares it
+  ([OPS-baseline-benchmark-on-instruction](docs/adr/OPS-baseline-benchmark-on-instruction.md))
 - **Outside consumer:** `scripts/check-outside-consumer.sh` builds `proto-tcp`, `proto-icmp`, and
   `proto-snmp` in a workspace outside this repository, by a git dependency on this clone at
   `HEAD` and with the patch entry of [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md),

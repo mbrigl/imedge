@@ -99,9 +99,10 @@ run = [
 # The project's own checks, which nuc gate runs beside the list it carries, each a script of the
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
-# on a human's instruction only, as an '# On instruction:' line of the runner had it:
-# scripts/check-outside-consumer.sh (OPS-uncached-crate-check-on-instruction),
-# scripts/bench-baseline.sh, and scripts/sensor-mutants.sh, whose self-tests run here.
+# on a human's instruction only: scripts/check-outside-consumer.sh
+# (OPS-uncached-crate-check-on-instruction), scripts/bench-baseline.sh
+# (OPS-baseline-benchmark-on-instruction), and scripts/sensor-mutants.sh, which mutants.yml also
+# runs weekly; their self-tests run here.
 
 # The description of the PHP hub's central schema, held to itself; given the clones of the PHP
 # repositories, the same script compares it with them.
@@ -196,7 +197,8 @@ run = ["bash", "scripts/test-release.sh"]
 label = "Outside consumer self-test"
 run = ["bash", "scripts/test-check-outside-consumer.sh"]
 
-# The baseline benchmark runs for minutes against the PHP node, on a human's instruction only.
+# The baseline benchmark runs for hours against the PHP node, on a human's instruction only
+# (OPS-baseline-benchmark-on-instruction). Its self-test runs here.
 [[check]]
 label = "Benchmark self-test"
 run = ["bash", "scripts/test-bench-baseline.sh"]
