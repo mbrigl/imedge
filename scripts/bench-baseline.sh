@@ -80,8 +80,8 @@
 #                 of the run with the PHP hub's schema, for which --hub-binary is built with the
 #                 Cargo feature mysql
 # --hub-log-bin   MySQL mode: the server's binary log on, with sync_binlog=1
-# The harness's --tolerance is not handed on: criterion 2 holds the runs within 10 percent, and
-# a run that decides it decides it at that share (OPS-baseline-benchmark-on-instruction §2).
+# The harness's --tolerance is not handed on: criterion 2 holds two quiet runs of one boot within
+# 10 percent (bench/analysis.py), and a run of this wrapper decides it at that share only.
 # The PHP node and the Rust node or hub are compared from one run of each in one quiet window
 # with `python3 bench/baseline.py versus <php.json> <rust.json>`. The hub needs openssl for the
 # certificates of its run.
