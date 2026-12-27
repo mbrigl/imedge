@@ -1168,7 +1168,9 @@ state store, `pki`, the stores' inventories, and the socket unit
 start the PHP node's service of the same name), and starts the PHP node with
 `systemctl daemon-reload` and `systemctl enable --now imedge`; the package list then goes aside too.
 A later switch to the Rust node installs the socket unit again. It leaves itself and
-`imedge-shadow-compare` in place, names no package owns. It also leaves
+`imedge-shadow-compare` in place, names no package owns, and the tmpfiles entry
+`/usr/lib/tmpfiles.d/imedge-edge.conf`, which no package owns either: systemd-tmpfiles still makes
+the empty directory `/run/imedge-edge` at each boot, and `rm` of the entry ends that. It also leaves
 `/etc/sysctl.d/60-imedge-ping.conf` where the installation wrote it, as on a release 8 whose range
 is empty (see ICMP above). The file is harmless: it admits the group `imedge` to unprivileged ICMP
 sockets, besides the groups admitted before. To remove it, `rm /etc/sysctl.d/60-imedge-ping.conf`;
