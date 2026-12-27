@@ -2,14 +2,15 @@
 #
 # Self-test of scripts/bench-baseline.sh and the benchmark under bench/.
 #
-# The benchmark itself runs for minutes and needs the PHP node, so this self-test decides what can
+# The benchmark itself runs for hours and needs the PHP node, so this self-test decides what can
 # be decided without them: the analysis of bench/analysis.py by its unit tests (every figure of
 # Q-1 reported, two runs compared against 10 percent, the limiting resource named, a scenario
 # without a recorded walk marked as simulated, the capacity search, the working directory, and
 # the foreign load), the comparison of two reports that decides criterion 2 only for quiet runs
-# of one boot, the clock module of the simulator, and the arguments the wrapper refuses.
+# of one boot, the clock module of the simulator, the arguments the wrapper refuses, and that the
+# wrapper exits with the harness's exit code (OPS-baseline-benchmark-on-instruction §2).
 #
-# Verifies: Q-1
+# Verifies: Q-1 OPS-baseline-benchmark-on-instruction
 # Inputs: scripts/bench-baseline.sh bench/ docs/SPECIFICATION.md
 #
 # Usage:
@@ -149,5 +150,19 @@ handed() {
 }
 check "the wrapper hands --hub-store and --hub-log-bin to the harness" \
   handed --node hub --hub-store mysql --hub-log-bin
+
+# passes_exit <code> — the wrapper exits with the code of bench/baseline.py run, so a missed
+# criterion fails the run: a stand-in python3 first on PATH exits with the code.
+# shellcheck disable=SC2317,SC2329 # run by check
+passes_exit() {
+  local rc
+  mkdir -p "$work/bin"
+  printf '#!/usr/bin/env bash\nexit %s\n' "$1" > "$work/bin/python3"
+  chmod +x "$work/bin/python3"
+  PATH="$work/bin:$PATH" bash "$ROOT/scripts/bench-baseline.sh" > /dev/null 2>&1; rc=$?
+  ((rc == $1)) || { echo "bench-baseline.sh exited $rc where the harness exited $1" >&2; return 1; }
+}
+check "the wrapper exits 1 where the harness exits 1" passes_exit 1
+check "the wrapper exits 0 where the harness exits 0" passes_exit 0
 
 summary "Benchmark self-test"

@@ -27,8 +27,8 @@
 # comparison lands in <out>-2-compare.md. It decides criterion 2 only for quiet runs of one
 # boot. --compare holds the last run against an earlier report and refuses one of another boot
 # unless --across-boots is given, which compares without deciding. It costs far more than a run
-# of the checks, so it runs on a human's instruction only (NUC-checks-run-by-nuc); its
-# self-test is scripts/test-bench-baseline.sh.
+# of the checks, so it runs on a human's instruction only, and no [[check]] table declares it
+# (OPS-baseline-benchmark-on-instruction); its self-test is scripts/test-bench-baseline.sh.
 #
 # Usage:
 #     scripts/bench-baseline.sh [--root <dir>] [--runs <n>] [--steps <list>] [--factor <f>]
