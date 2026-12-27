@@ -925,38 +925,54 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
         false,
     );
     let at_f = listen(&f).await;
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let at_node = free.local_addr().unwrap().to_string();
-    drop(free);
     let role = "edge";
     let config = dir.join("node.toml");
-    std::fs::write(
-        &config,
-        format!(
-            "[node]\nuuid = \"{A}\"\nname = \"edge\"\nrole = \"{role}\"\n\
-             socket = \"{dir}/node.sock\"\nstate = \"{dir}/state.redb\"\nlisteners = [\"{at_node}\"]\n\
-             connections = [\"{at_b}\", \"{at_f}\"]\n\n[mesh]\nca = \"{dir}/ca.pem\"\n\
-             certificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n\n\
-             [mesh.peers]\n\"{at_b}\" = \"{B}\"\n\"{at_f}\" = \"{f_node}\"\n",
-            dir = dir.display()
-        ),
-    )
-    .unwrap();
-    let mut child = Running::start(
-        std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-            .arg("run")
-            .arg("--config")
-            .arg(&config)
-            .stderr(std::process::Stdio::null()),
-    );
-
-    let mut connected_out = false;
-    for _ in 0..3 {
-        connected_out = linked(&b, A).await;
-        if connected_out {
+    let log = dir.join("node.log");
+    // The node binds its listener on a port the test picked and released, and its address is the
+    // configuration's, which the command line lists. Another test can take the port in between:
+    // the node then exits with "cannot listen on", and the test starts it on another port.
+    let mut started = None;
+    for _ in 0..5 {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at_node = free.local_addr().unwrap().to_string();
+        drop(free);
+        std::fs::write(
+            &config,
+            format!(
+                "[node]\nuuid = \"{A}\"\nname = \"edge\"\nrole = \"{role}\"\n\
+                 socket = \"{dir}/node.sock\"\nstate = \"{dir}/state.redb\"\nlisteners = [\"{at_node}\"]\n\
+                 connections = [\"{at_b}\", \"{at_f}\"]\n\n[mesh]\nca = \"{dir}/ca.pem\"\n\
+                 certificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n\n\
+                 [mesh.peers]\n\"{at_b}\" = \"{B}\"\n\"{at_f}\" = \"{f_node}\"\n",
+                dir = dir.display()
+            ),
+        )
+        .unwrap();
+        let mut child = Running::start(
+            std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+                .arg("run")
+                .arg("--config")
+                .arg(&config)
+                .stderr(std::fs::File::create(&log).unwrap()),
+        );
+        let mut connected_out = false;
+        for _ in 0..3 {
+            connected_out = linked(&b, A).await;
+            if connected_out {
+                break;
+            }
+        }
+        let taken = !connected_out
+            && child.try_wait().unwrap().is_some()
+            && std::fs::read_to_string(&log)
+                .unwrap()
+                .contains("cannot listen on");
+        if !taken {
+            started = Some((at_node, child, connected_out));
             break;
         }
     }
+    let (at_node, mut child, connected_out) = started.expect("a port the node could listen on");
     let c = node(C, &ca.issue(&Holder::node(C, &[Role::Peer])), &[&ca], false);
     let mut connected_to = Err(String::new());
     for _ in 0..50 {

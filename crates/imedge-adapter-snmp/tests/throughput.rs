@@ -145,16 +145,10 @@ fn requests_per_second_reach_the_baseline() {
     drop(runtime);
 
     // The endpoints of the targets, dealt to the simulators in turn, as the baseline does.
-    let endpoints = free_endpoints(BASELINE_TARGETS);
     let simulators: Vec<Simulator> = (0..SIMULATORS)
         .map(|i| {
-            let chunk: Vec<SocketAddr> = endpoints
-                .iter()
-                .skip(i)
-                .step_by(SIMULATORS)
-                .copied()
-                .collect();
-            Simulator::start_on(&format!("throughput-{i}"), &chunk)
+            let share = (i..BASELINE_TARGETS).step_by(SIMULATORS).count();
+            Simulator::start_on(&format!("throughput-{i}"), share)
                 .expect("the comparison needs snmpsim")
         })
         .collect();

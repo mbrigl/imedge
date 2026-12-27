@@ -192,16 +192,12 @@ fn with_peer_links(dir: &Path, text: String) -> String {
     std::fs::write(dir.join("ca.pem"), ca.certificate()).unwrap();
     std::fs::write(dir.join("node.pem"), &issued.certificate).unwrap();
     common::write_key(&dir.join("node.key"), &issued.key);
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let listener = free.local_addr().unwrap();
-    drop(free);
-    text.replace(
-        "[node]\n",
-        &format!("[node]\nlisteners = [\"{listener}\"]\n"),
-    ) + &format!(
-        "\n[mesh]\nca = \"{dir}/ca.pem\"\ncertificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n",
-        dir = dir.display(),
-    )
+    // Port 0: the node binds a port the kernel picks, which nothing here connects to.
+    text.replace("[node]\n", "[node]\nlisteners = [\"127.0.0.1:0\"]\n")
+        + &format!(
+            "\n[mesh]\nca = \"{dir}/ca.pem\"\ncertificate = \"{dir}/node.pem\"\nkey = \"{dir}/node.key\"\n",
+            dir = dir.display(),
+        )
 }
 
 /// The configuration `text` as it is: a build without the Cargo feature `php-hub` has no peer

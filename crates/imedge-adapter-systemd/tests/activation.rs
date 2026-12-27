@@ -17,9 +17,9 @@ use socket2::{Domain, Protocol, Socket, Type};
 /// The variable that tells this test binary it runs as the activated process.
 const ACTIVATED: &str = "IMEDGE_TEST_ACTIVATED";
 
-/// Executes the program after the port with a TCP listener at file descriptor 3, named `other`, a
-/// UDP socket bound to `127.0.0.1:<port>` with `SO_REUSEADDR` at 4, named `traps`, and an unbound
-/// Unix datagram socket at 5, named `more`.
+/// Executes the program after it with a TCP listener at file descriptor 3, named `other`, a UDP
+/// socket bound to a free port of `127.0.0.1` with `SO_REUSEADDR` at 4, named `traps`, and an
+/// unbound Unix datagram socket at 5, named `more`. It first prints `bound <address>` of `traps`.
 const SOCKET_ACTIVATION: &str = "\
 import os, socket, sys
 other = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -27,7 +27,8 @@ other.bind(('127.0.0.1', 0))
 other.listen()
 traps = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 traps.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-traps.bind(('127.0.0.1', int(sys.argv[1])))
+traps.bind(('127.0.0.1', 0))
+print('bound %s:%d' % traps.getsockname(), flush=True)
 more = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
 passed = [os.dup(s.fileno()) for s in (other, traps, more)]
 for fd, wanted in zip(passed, (3, 4, 5)):
@@ -35,7 +36,7 @@ for fd, wanted in zip(passed, (3, 4, 5)):
     os.set_inheritable(wanted, True)
 env = dict(os.environ, LISTEN_FDS='3', LISTEN_FDNAMES='other:traps:more',
            LISTEN_PID=str(os.getpid()))
-os.execve(sys.argv[2], sys.argv[2:], env)
+os.execve(sys.argv[1], sys.argv[1:], env)
 ";
 
 /// The activated process: takes the socket, says its address, whether it carries `SO_REUSEADDR`,
@@ -92,14 +93,12 @@ fn bind_shared(port: u16) -> std::io::Result<Socket> {
     Ok(socket)
 }
 
-/// Runs the stand-in for systemd on a free port of `127.0.0.1` with the activated process, and
-/// returns the port and what the activated process printed.
+/// Runs the stand-in for systemd with the activated process, and returns the address the stand-in
+/// bound and what the activated process printed. The stand-in binds port 0 and prints the
+/// address first, so that no other test can take the port between a pick and the bind.
 fn run_activated() -> (std::net::SocketAddr, String) {
-    let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let address = free.local_addr().unwrap();
-    drop(free);
     let output = Command::new("python3")
-        .args(["-c", SOCKET_ACTIVATION, &address.port().to_string()])
+        .args(["-c", SOCKET_ACTIVATION])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", "activated", "--nocapture", "--test-threads=1"])
         .env(ACTIVATED, "1")
@@ -111,6 +110,11 @@ fn run_activated() -> (std::net::SocketAddr, String) {
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let address = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("bound "))
+        .and_then(|address| address.parse().ok())
+        .unwrap_or_else(|| panic!("the stand-in names no address: {stdout}"));
     (address, stdout)
 }
 

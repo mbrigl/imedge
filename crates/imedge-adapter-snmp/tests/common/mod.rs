@@ -177,21 +177,21 @@ impl Simulator {
     /// privacy protocol, unless `IMEDGE_SNMP_SIMULATOR_WITHOUT_PRIVACY=1` asks to leave those
     /// cases out.
     pub fn start(name: &str) -> Option<Self> {
-        Self::start_on(name, &free_endpoints(1))
+        Self::start_on(name, 1)
     }
 
-    /// Starts one snmpsim that listens on each of `addresses`, as `start` does.
-    pub fn start_on(name: &str, addresses: &[SocketAddr]) -> Option<Self> {
-        Self::launch(name, addresses, "auto")
+    /// Starts one snmpsim that listens on `endpoints` endpoints of the loopback, as `start` does.
+    pub fn start_on(name: &str, endpoints: usize) -> Option<Self> {
+        Self::launch(name, endpoints, "auto")
     }
 
     /// Starts snmpsim on one endpoint with a fixed engine ID in hex, as `start` does. snmpsim's
     /// own engine ID holds the host name, so only a fixed one fixes the length of its answers.
     pub fn start_with_engine_id(name: &str, engine_id: &str) -> Option<Self> {
-        Self::launch(name, &free_endpoints(1), engine_id)
+        Self::launch(name, 1, engine_id)
     }
 
-    fn launch(name: &str, addresses: &[SocketAddr], engine_id: &str) -> Option<Self> {
+    fn launch(name: &str, endpoints: usize, engine_id: &str) -> Option<Self> {
         if Command::new(RESPONDER)
             .arg("--version")
             .stdout(Stdio::null())
@@ -230,15 +230,16 @@ impl Simulator {
         }
         let dir = scratch(&format!("sim-{name}"));
         write_data(&dir.join("data"));
-        let child = Command::new(RESPONDER)
-            .args(arguments(&dir, addresses, engine_id))
+        let mut child = Command::new(RESPONDER)
+            .args(arguments(&dir, endpoints, engine_id))
             .stdout(Stdio::null())
             .stderr(fs::File::create(dir.join("stderr")).unwrap())
             .spawn()
             .unwrap();
+        let addresses = bound_udp(&mut child, endpoints, &dir);
         let simulator = Simulator {
             address: addresses[0],
-            addresses: addresses.to_vec(),
+            addresses,
             privacy,
             child,
             dir,
@@ -255,8 +256,8 @@ impl Simulator {
         let credential = Arc::new(SnmpCredential::V2c {
             community: Secret::new(COMMUNITY),
         });
-        // snmpsim opens its endpoints in order before it serves any: the last one answering
-        // means all do.
+        // snmpsim opens all its endpoints, which `bound_udp` waited for, before it serves any:
+        // the first and the last answering means all do.
         let targets: Vec<SnmpTarget> = [self.address, *self.addresses.last().unwrap()]
             .into_iter()
             .map(|address| SnmpTarget {
@@ -376,16 +377,61 @@ fn write_data(data: &Path) {
     }
 }
 
-/// `n` distinct UDP endpoints of the loopback address that were free a moment ago: all are bound
-/// at once, so that none repeats, and released for snmpsim.
-pub fn free_endpoints(n: usize) -> Vec<SocketAddr> {
-    let sockets: Vec<UdpSocket> = (0..n)
-        .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
-        .collect();
-    sockets.iter().map(|s| s.local_addr().unwrap()).collect()
+/// Waits until `child`, a snmpsim started on `n` endpoints of port 0, has bound them, and returns
+/// them in order, at most 60 seconds; its log is in `dir`. snmpsim logs the endpoints it was
+/// given, port 0, and it goes on running where a bind fails, so the ports are read from /proc:
+/// the sockets among the process's file descriptors, looked up by inode in its table `net/udp`.
+/// The kernel picks each port as the socket binds, so no other test can take it in between.
+pub fn bound_udp(child: &mut Child, n: usize, dir: &Path) -> Vec<SocketAddr> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let mut bound = udp_of(child.id());
+        if bound.len() >= n {
+            bound.sort();
+            assert_eq!(bound.len(), n, "snmpsim bound more: {bound:?}");
+            return bound;
+        }
+        let exited = child.try_wait().unwrap();
+        assert!(
+            exited.is_none() && Instant::now() < deadline,
+            "snmpsim bound {} of {n} endpoints ({exited:?}); its log is in {}",
+            bound.len(),
+            dir.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
-fn arguments(dir: &Path, addresses: &[SocketAddr], engine_id: &str) -> Vec<String> {
+/// The UDP endpoints of the loopback the process `pid` has bound, as /proc lists them.
+fn udp_of(pid: u32) -> Vec<SocketAddr> {
+    let inodes: Vec<String> = fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|entries| {
+            entries
+                .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+                .filter_map(|link| {
+                    let link = link.to_string_lossy();
+                    Some(link.strip_prefix("socket:[")?.strip_suffix(']')?.to_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let table = fs::read_to_string(format!("/proc/{pid}/net/udp")).unwrap_or_default();
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let inode = (*fields.get(9)?).to_owned();
+            let (ip, port) = fields.get(1)?.split_once(':')?;
+            // The address in the byte order of the host, the port in hex.
+            let ip = std::net::Ipv4Addr::from(u32::from_be(u32::from_str_radix(ip, 16).ok()?));
+            let port = u16::from_str_radix(port, 16).ok()?;
+            (inodes.contains(&inode) && ip.is_loopback()).then(|| SocketAddr::from((ip, port)))
+        })
+        .collect()
+}
+
+fn arguments(dir: &Path, endpoints: usize, engine_id: &str) -> Vec<String> {
     let mut args = vec![
         format!("--cache-dir={}", dir.join("cache").display()),
         format!("--logging-method=file:{}", dir.join("log").display()),
@@ -410,11 +456,7 @@ fn arguments(dir: &Path, addresses: &[SocketAddr], engine_id: &str) -> Vec<Strin
         }
     }
     args.push(format!("--data-dir={}", dir.join("data").display()));
-    args.extend(
-        addresses
-            .iter()
-            .map(|address| format!("--agent-udpv4-endpoint={address}")),
-    );
+    args.extend((0..endpoints).map(|_| "--agent-udpv4-endpoint=127.0.0.1:0".to_owned()));
     args
 }
 
