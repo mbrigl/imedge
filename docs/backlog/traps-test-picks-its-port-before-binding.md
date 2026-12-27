@@ -6,8 +6,8 @@
 `SOCKET_ACTIVATION`, bind that port and pass it to the node as file descriptor 3. A test that runs
 at the same time can take the port in between: the stand-in then fails with "Address already in
 use", the node never logs "listening for traps on … from systemd", and the test fails after 30
-seconds. It failed so in the pre-push gate of the branch chore/drop-install-check-table on
-2026-12-27, whose change touched no Rust code, and passed on the next run. The test
+seconds. It failed so in a pre-push gate on 2026-12-27, of a change that touched no Rust code, and
+passed on the next run. The test
 `a_node_following_the_php_hub_keeps_its_traps_and_offers_none_over_the_peer_link`, whose node binds
 the port itself, takes its port by `free_udp()` as well.
 
