@@ -263,10 +263,10 @@ async fn hand_over(dir: &Path, hub: &Mesh) {
     call(hub, "snmp.setKnownTargets", targets).await;
 }
 
-/// The address the node in `dir` logs that it listens for traps on, `from` after it, such as
-/// " from systemd"; it waits for the line as `logged` does. A test lets the node or the stand-in of
-/// systemd bind port 0 and reads the port here, so that no other test can take it between a pick
-/// and a bind.
+/// The address the node in `dir` logs that it listens for traps on, followed by `from`, such as
+/// " from systemd" or nothing; it waits for the line as `logged` does. A test lets the node or the
+/// stand-in of systemd bind port 0 and reads the port here, so that no other test can take it
+/// between a pick and a bind.
 fn listening(dir: &Path, from: &str) -> String {
     let end = format!("{from}, keeping");
     logged(dir, &end);
@@ -404,11 +404,13 @@ fn a_node_without_traps_drops_the_kept_traps_older_than_72_hours_as_it_starts() 
 
 /// Runs the program after it with a UDP socket bound to a free port of 127.0.0.1 at file
 /// descriptor 3, as systemd passes the socket of `packaging/imedge-traps.socket`: `LISTEN_FDS=1`,
-/// `LISTEN_FDNAMES=traps`, and `LISTEN_PID` its own process, which exec keeps.
+/// `LISTEN_FDNAMES=traps`, and `LISTEN_PID` its own process, which exec keeps, and writes the
+/// address it bound to its standard error.
 const SOCKET_ACTIVATION: &str = "\
 import os, socket, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.bind(('127.0.0.1', 0))
+print('the stand-in of systemd bound %s:%d' % s.getsockname(), file=sys.stderr, flush=True)
 if s.fileno() != 3:
     os.dup2(s.fileno(), 3)
 os.set_inheritable(3, True)
@@ -434,6 +436,11 @@ async fn a_node_receives_traps_on_the_socket_systemd_passes_and_binds_none_itsel
     let config = linked_config(&dir, &at_hub, &listen, "");
     let mut child = start_node(&dir, &config, &["python3", "-c", SOCKET_ACTIVATION]);
     let passed = listening(&dir, " from systemd");
+    let log = std::fs::read_to_string(dir.join("node.log")).unwrap();
+    assert!(
+        log.contains(&format!("the stand-in of systemd bound {passed}\n")),
+        "{log}"
+    );
     hand_over(&dir, &hub).await;
 
     let (sending, to) = (dir.clone(), passed.clone());
