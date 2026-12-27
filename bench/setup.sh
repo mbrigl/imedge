@@ -2,9 +2,10 @@
 # Mirrors im-edge/node@65f829b: the readiness line of Redis 6 the node waits for
 # Mirrors im-edge/metrics-feature@46e7280: the rrdtool paths of the metrics feature's package
 #
-# Prepares the Dev Container for the PHP node: the baseline benchmark, the contract tests that run
-# it (crates/imedge-contract-tests/php-node.py and php-mesh.py), and bench/icingaweb2.sh, which
-# adds what Icinga Web 2 needs beyond it. lab/imedge/Containerfile repeats its steps for the lab.
+# Prepares the Dev Container for the PHP node: the baseline benchmark, the contract tests that
+# start the node (crates/imedge-contract-tests/php-node.py and php-mesh.py), and
+# bench/icingaweb2.sh, which adds what Icinga Web 2 needs beyond it. lab/imedge/Containerfile
+# repeats its PHP, ev, rrdtool, and Redis steps for the lab.
 # The postCreateCommand runs it once; running it again changes nothing.
 #
 # It installs from the Debian archive what the PHP node needs beyond the test services of
