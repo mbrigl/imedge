@@ -1,7 +1,7 @@
 //! The processes of the tests of the hub beside the hub: an SNMP agent of snmpsim, and edge nodes
 //! as processes of the edge's program, linked to the hub.
 
-use std::net::{SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -45,11 +45,7 @@ impl Agent {
             )
             .unwrap();
         }
-        let sockets: Vec<UdpSocket> = (0..endpoints)
-            .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
-            .collect();
-        let endpoints: Vec<SocketAddr> = sockets.iter().map(|s| s.local_addr().unwrap()).collect();
-        drop(sockets);
+        let wanted = endpoints;
         let mut command = Command::new(RESPONDER);
         command
             .arg(format!("--cache-dir={}", dir.join("cache").display()))
@@ -62,10 +58,11 @@ impl Agent {
                 dir.join("none").display()
             ))
             .arg(format!("--data-dir={}", dir.join("data").display()));
-        for endpoint in &endpoints {
-            command.arg(format!("--agent-udpv4-endpoint={endpoint}"));
+        for _ in 0..wanted {
+            command.arg("--agent-udpv4-endpoint=127.0.0.1:0");
         }
-        let child = spawn(command.stdout(Stdio::null()).stderr(Stdio::null()));
+        let mut child = spawn(command.stdout(Stdio::null()).stderr(Stdio::null()));
+        let endpoints = bound_udp(&mut child, wanted, &dir);
         let agent = Agent {
             endpoints,
             communities: communities.iter().map(|c| (*c).to_owned()).collect(),
@@ -125,6 +122,66 @@ impl Agent {
             );
         }
     }
+}
+
+/// Waits until `child`, a snmpsim started on `n` endpoints of port 0, has bound them, and returns
+/// them in order, at most 60 seconds; its log is in `dir`. snmpsim logs the endpoints it was
+/// given, port 0, and it goes on running where a bind fails, so the ports are read from /proc:
+/// the sockets among the process's file descriptors, looked up by inode in its table `net/udp`.
+/// The kernel picks each port as the socket binds, so no other test can take it in between. The
+/// same as `bound_udp` of the SNMP adapter's tests, copied, since the tests of one crate do not
+/// depend on those of another.
+fn bound_udp(child: &mut Child, n: usize, dir: &Path) -> Vec<SocketAddr> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let mut bound = udp_of(child.id());
+        if bound.len() >= n {
+            bound.sort();
+            assert_eq!(bound.len(), n, "snmpsim bound more: {bound:?}");
+            return bound;
+        }
+        let exited = child.try_wait().unwrap();
+        if exited.is_some() || Instant::now() >= deadline {
+            // Stopped here, as no Drop owns it yet.
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "snmpsim bound {} of {n} endpoints ({exited:?}); its log is in {}",
+                bound.len(),
+                dir.display()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// The UDP endpoints of the loopback the process `pid` has bound, as /proc lists them.
+fn udp_of(pid: u32) -> Vec<SocketAddr> {
+    let inodes: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .map(|entries| {
+            entries
+                .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+                .filter_map(|link| {
+                    let link = link.to_string_lossy();
+                    Some(link.strip_prefix("socket:[")?.strip_suffix(']')?.to_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let table = std::fs::read_to_string(format!("/proc/{pid}/net/udp")).unwrap_or_default();
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let inode = (*fields.get(9)?).to_owned();
+            let (ip, port) = fields.get(1)?.split_once(':')?;
+            // The address in the byte order of the host, the port in hex.
+            let ip = std::net::Ipv4Addr::from(u32::from_be(u32::from_str_radix(ip, 16).ok()?));
+            let port = u16::from_str_radix(port, 16).ok()?;
+            (inodes.contains(&inode) && ip.is_loopback()).then(|| SocketAddr::from((ip, port)))
+        })
+        .collect()
 }
 
 impl Drop for Agent {
