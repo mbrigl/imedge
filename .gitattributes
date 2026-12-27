@@ -40,3 +40,8 @@ crates/imedge-link/contract/** binary
 # NUC-adrs-are-named-by-category §6.
 crates/imedge-adapter-sqlite/src/migrations/0002_inventory_records_by_target.sql linguist-generated
 crates/imedge-adapter-sqlite/src/migrations/0008_hub_traps.sql linguist-generated
+
+# The copy of async-snmp under vendor/: upstream's code, which OPS-async-snmp-vendored-and-patched
+# lets differ from its release only in three changes, so the rule comments/width of nuc, which
+# leaves a file of this mark alone, does not ask to rewrap its comments. GitHub folds it in a diff.
+vendor/** linguist-generated

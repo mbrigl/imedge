@@ -7,6 +7,7 @@ rules = [
   "budget/list",
   "budget/size",
   "checks/declared",
+  "comments/width",
   "devcontainer/definition",
   "devcontainer/git-settings",
   "devcontainer/lock",
