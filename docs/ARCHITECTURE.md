@@ -1951,7 +1951,10 @@ golden path and the test pattern an agent copies from are named here.
   ([OPS-devcontainer-carries-arm64-musl-headers](adr/OPS-devcontainer-carries-arm64-musl-headers.md)),
   raises the targets until saturation, and reports every figure of Q-1 with the resource that
   limited it. A warm-up lets the node create its RRD files before a step measures them, and a
-  bisection narrows each capacity.
+  bisection narrows each capacity. It runs on instruction, as a check that no `[[check]]` table
+  declares
+  ([OPS-baseline-benchmark-on-instruction](adr/OPS-baseline-benchmark-on-instruction.md)); its
+  self-test runs in `nuc gate`.
   One command makes two runs back to back on one boot of the host and compares them.
   `baseline.py` drives the run, `analysis.py` derives and compares the figures and is the part the
   self-test decides, `phpnode.py` speaks to the PHP node's control socket and Redis, and

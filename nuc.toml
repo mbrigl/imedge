@@ -101,7 +101,8 @@ run = [
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
 # on a human's instruction only: scripts/check-outside-consumer.sh
 # (OPS-uncached-crate-check-on-instruction), scripts/bench-baseline.sh
-# (OPS-baseline-benchmark-on-instruction), and scripts/sensor-mutants.sh, whose self-tests run here.
+# (OPS-baseline-benchmark-on-instruction), and scripts/sensor-mutants.sh, which mutants.yml also
+# runs weekly; their self-tests run here.
 
 # The description of the PHP hub's central schema, held to itself; given the clones of the PHP
 # repositories, the same script compares it with them.
