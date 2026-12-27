@@ -25,8 +25,7 @@
 # Both read the project's own scripts, as scripts/lib/own.sh selects them: every '*.sh' file git
 # does not ignore, but not one under .agents/ or .githooks/, nor one outside scripts/ that sources
 # a file of .agents/lib/, the template's library, as the template's scripts of the adapter do. A
-# template release thus fails no rule on a file the project does not edit, as the width check
-# reads the project's own files only.
+# template release thus fails no rule on a file the project does not edit.
 #
 # Two rules carry rule keys; their cases are the table scripts/fixtures/check-shell-rules.txt.
 # They hold the project's own scripts: each scripts/*.sh, and with --adapter <dir>, the directory

@@ -47,6 +47,7 @@ fail | width/python:wide @ tools/x/x.py:1 | a Markdown link with a word beside i
 fail | width/python:wide @ tools/x/x.py:2 | an indented comment of 101 columns fails | tools/x/x.py def f():; tools/x/x.py     # A{words to 101}
 fail | width/python:wide @ tools/x/x.py:1 | words separated by tabs can break and fail | tools/x/x.py #	A	{letters to 60}	{letters to 120}
 pass | - | a URL alone after a tab passes | tools/x/x.py #	https://example.com/{letters to 120}
+pass | - | an indented URL alone passes | tools/x/x.py def f():; tools/x/x.py         #   https://example.com/{letters to 120}
 fail | width/python:wide @ tools/x/x.py:1 | a comment indented by a tab counts the tab as a column | tools/x/x.py 	# A{words to 101}
 pass | - | characters are counted, not bytes: 100 with em dashes pass | tools/x/x.py # A{words to 90} — — — — —
 fail | width/python:wide @ tools/x/x.py:1 | 101 characters with an em dash fail | tools/x/x.py # A{words to 99} —

@@ -3,12 +3,12 @@
 # Check that the comments of Python and proto and the lines of the workflows end by column 100,
 # where nuc's rule comments/width does not read them.
 #
-# The rule stands here alone, as this check decides it (NUC-documents-are-fixed §6): comments and
-# workflows end by column 100, so that a diff shows the sentence that changed (the maintainer,
-# 2026-12-07). nuc's rule comments/width holds the comments of Rust, shell, TOML, YAML, and the
-# other kinds it names; rustfmt holds the code of Rust to its width, and the rule docs/prose-width
-# of nuc holds Markdown prose. This check holds what none of them reads. Each finding names the
-# file and the line and ends in its key:
+# The rule stands here, as this check and nuc's rule comments/width decide it
+# (NUC-documents-are-fixed §6): comments and workflows end by column 100, so that a diff shows the
+# sentence that changed (the maintainer, 2026-12-07). nuc's rule comments/width holds the comments
+# of Rust, shell, TOML, YAML, and the other kinds it names; rustfmt holds the code of Rust to its
+# width, and the rule docs/prose-width of nuc holds Markdown prose. This check holds what none of
+# them reads. Each finding names the file and the line and ends in its key:
 #
 #   width/python    a line of a .py file whose first character but blanks is '#', outside a
 #                   triple-quoted string, and a line of a docstring: a triple-quoted string that
@@ -164,7 +164,7 @@ body() {
   local b="$2"
   b="${b#"${b%%[! $'\t']*}"}"
   case "$1" in
-    proto) [[ "$b" =~ ^//[/!]?[[:blank:]]*(.*)$ ]] && b="${BASH_REMATCH[1]}" ;;
+    proto) [[ "$b" =~ ^//[[:blank:]]*(.*)$ ]] && b="${BASH_REMATCH[1]}" ;;
     python) [[ "$b" =~ ^#+[[:blank:]]*(.*)$ ]] && b="${BASH_REMATCH[1]}" ;;
     workflow)
       [[ "$b" =~ ^-[[:blank:]]+(.*)$ ]] && b="${BASH_REMATCH[1]}"
