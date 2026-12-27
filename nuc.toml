@@ -80,22 +80,6 @@ run = [
   ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
 ]
 
-[[check]]
-label = "Setup self-test"
-run = ["bash", ".agents/skills/setup-project/test-setup.sh"]
-
-[[check]]
-label = "Setup adapter self-test"
-run = ["bash", ".github/scripts/test-setup.sh"]
-
-[[check]]
-label = "Setup ShellCheck"
-run = [
-  "shellcheck", "-x",
-  ".agents/skills/setup-project/setup.sh", ".agents/skills/setup-project/test-setup.sh",
-  ".github/scripts/setup.sh", ".github/scripts/test-setup.sh",
-]
-
 # The project's own checks, which nuc gate runs beside the list it carries, each a script of the
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs

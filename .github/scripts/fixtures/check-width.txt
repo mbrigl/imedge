@@ -18,7 +18,7 @@ exclude | vendor/** | the patched copy of async-snmp, upstream's code
 # of their comments would conflict with the take-up of a release. The list is the files of the
 # kinds the check reads at the tag refs/template/v0.15.0, and three copies of the template's
 # libraries of v0.14.5 under scripts/lib/ that the project's own scripts source and that no release
-# carries any more; a take-up that adds a file adds its line here. Six of them carry lines of the
+# carries any more; a take-up that adds a file adds its line here. Four of them carry lines of the
 # project's own as well, which their reasons name; a take-up merges those. The other files of
 # scripts/lib/ are the project's own and fit the width.
 exclude | .agents/lib/bash.sh | the template's, carried unchanged
@@ -27,12 +27,8 @@ exclude | .agents/lib/root.sh | the template's, carried unchanged
 exclude | .agents/lib/selftest.sh | the template's, carried unchanged
 exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
 exclude | .agents/skills/normalize/test-remap.sh | the template's, carried unchanged
-exclude | .agents/skills/setup-project/setup.sh | the template's, carried unchanged
-exclude | .agents/skills/setup-project/test-setup.sh | the template's, with two adaptations of case 5 to this project's backlog and workflows
 exclude | .github/scripts/sensor-repo-settings.sh | the template's, carried unchanged
-exclude | .github/scripts/setup.sh | the template's, carried unchanged
 exclude | .github/scripts/test-sensor-repo-settings.sh | the template's, carried unchanged
-exclude | .github/scripts/test-setup.sh | the template's, with two cases read on this project's workflow and README, and the title
 exclude | nuc.toml | the template's, with the project's own rules and check tables
 exclude | scripts/lib/bash.sh | the template's of v0.14.5, its citations moved to NUC-checks-run-by-nuc
 exclude | scripts/lib/root.sh | the template's of v0.14.5, its header naming the project's shell rules
