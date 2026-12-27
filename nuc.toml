@@ -192,8 +192,9 @@ run = ["bash", "scripts/test-walks.sh"]
 label = "Library self-test"
 run = ["bash", "scripts/test-lib-selftest.sh"]
 
-# The GitHub adapter's checks of the project: the width of comments and workflows, and pipefail on
-# every step of a workflow (NUC-host-is-an-adapter §3).
+# The GitHub adapter's checks of the project: the width of what nuc's rule comments/width does not
+# read, the comments of Python and proto and the lines of the workflows that are no comment, and
+# pipefail on every step of a workflow (NUC-host-is-an-adapter §3).
 [[check]]
 label = "Width self-test"
 run = ["bash", ".github/scripts/test-check-width.sh"]
