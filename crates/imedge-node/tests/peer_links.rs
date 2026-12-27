@@ -896,6 +896,48 @@ async fn command_line(config: &std::path::Path, dir: &std::path::Path) -> [(bool
     ]
 }
 
+/// Starts `imedge run` on `config`, which `write` writes for the address of its listener, logging
+/// to `log`, and waits until `b` sees it linked; the address, the node, and whether it linked.
+/// The node binds its listener on a port the test picked and released, and its address is the
+/// configuration's, which the command line lists. Another test can take the port in between:
+/// the node then exits with "cannot listen on", and the test starts it on another port.
+async fn start_listening(
+    config: &std::path::Path,
+    log: &std::path::Path,
+    b: &Mesh,
+    write: impl Fn(&str),
+) -> (String, Running, bool) {
+    for _ in 0..5 {
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at_node = free.local_addr().unwrap().to_string();
+        drop(free);
+        write(&at_node);
+        let mut child = Running::start(
+            std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
+                .arg("run")
+                .arg("--config")
+                .arg(config)
+                .stderr(std::fs::File::create(log).unwrap()),
+        );
+        let mut connected_out = false;
+        for _ in 0..3 {
+            connected_out = linked(b, A).await;
+            if connected_out {
+                break;
+            }
+        }
+        let taken = !connected_out
+            && child.try_wait().unwrap().is_some()
+            && std::fs::read_to_string(log)
+                .unwrap()
+                .contains("cannot listen on");
+        if !taken {
+            return (at_node, child, connected_out);
+        }
+    }
+    panic!("no port the node could listen on in 5 starts");
+}
+
 // Criterion 1 of the mesh and PKI ticket for the program itself: `imedge run` with the section
 // [mesh] connects out to its peer and is connected to on its listener, and answers calls on both
 // links. The node methods ticket adds the command line, which calls the node over its local
@@ -927,15 +969,7 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
     let at_f = listen(&f).await;
     let role = "edge";
     let config = dir.join("node.toml");
-    let log = dir.join("node.log");
-    // The node binds its listener on a port the test picked and released, and its address is the
-    // configuration's, which the command line lists. Another test can take the port in between:
-    // the node then exits with "cannot listen on", and the test starts it on another port.
-    let mut started = None;
-    for _ in 0..5 {
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let at_node = free.local_addr().unwrap().to_string();
-        drop(free);
+    let write = |at_node: &str| {
         std::fs::write(
             &config,
             format!(
@@ -948,31 +982,9 @@ async fn the_program_opens_and_accepts_peer_links_of_its_configuration() {
             ),
         )
         .unwrap();
-        let mut child = Running::start(
-            std::process::Command::new(env!("CARGO_BIN_EXE_imedge"))
-                .arg("run")
-                .arg("--config")
-                .arg(&config)
-                .stderr(std::fs::File::create(&log).unwrap()),
-        );
-        let mut connected_out = false;
-        for _ in 0..3 {
-            connected_out = linked(&b, A).await;
-            if connected_out {
-                break;
-            }
-        }
-        let taken = !connected_out
-            && child.try_wait().unwrap().is_some()
-            && std::fs::read_to_string(&log)
-                .unwrap()
-                .contains("cannot listen on");
-        if !taken {
-            started = Some((at_node, child, connected_out));
-            break;
-        }
-    }
-    let (at_node, mut child, connected_out) = started.expect("a port the node could listen on");
+    };
+    let (at_node, mut child, connected_out) =
+        start_listening(&config, &dir.join("node.log"), &b, write).await;
     let c = node(C, &ca.issue(&Holder::node(C, &[Role::Peer])), &[&ca], false);
     let mut connected_to = Err(String::new());
     for _ in 0..50 {

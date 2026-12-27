@@ -382,7 +382,7 @@ fn write_data(data: &Path) {
 /// given, port 0, and it goes on running where a bind fails, so the ports are read from /proc:
 /// the sockets among the process's file descriptors, looked up by inode in its table `net/udp`.
 /// The kernel picks each port as the socket binds, so no other test can take it in between.
-pub fn bound_udp(child: &mut Child, n: usize, dir: &Path) -> Vec<SocketAddr> {
+fn bound_udp(child: &mut Child, n: usize, dir: &Path) -> Vec<SocketAddr> {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let mut bound = udp_of(child.id());
@@ -392,12 +392,16 @@ pub fn bound_udp(child: &mut Child, n: usize, dir: &Path) -> Vec<SocketAddr> {
             return bound;
         }
         let exited = child.try_wait().unwrap();
-        assert!(
-            exited.is_none() && Instant::now() < deadline,
-            "snmpsim bound {} of {n} endpoints ({exited:?}); its log is in {}",
-            bound.len(),
-            dir.display()
-        );
+        if exited.is_some() || Instant::now() >= deadline {
+            // Stopped here, as no Drop owns it yet.
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "snmpsim bound {} of {n} endpoints ({exited:?}); its log is in {}",
+                bound.len(),
+                dir.display()
+            );
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
