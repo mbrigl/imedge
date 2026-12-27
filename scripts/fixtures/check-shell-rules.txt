@@ -28,6 +28,8 @@
 #                          noargs    as rooted, without rest_args: it takes any argument
 #                          ownroot   as rooted, with an enter_root of its own that reads no root
 #                          floor     sources the bash floor of scripts/lib/ and prints a word
+#                          adapter   as rooted, its floor the template's, .agents/lib/bash.sh
+#                          adaptargs as adapter, without rest_args: it takes any argument
 #                          floorless sources lib/bash.sh beside it and prints a word
 #                          cased     reads its options in a case loop: --flag alone, and --path
 #                                    with its value, which its usage writes '[--path <path>]'
@@ -74,6 +76,8 @@ pass | - | an adapter's self-test is not held to the root | script .github/scrip
 fail | shell/bash-floor:silent @ .github/scripts/test-x.sh | an adapter's self-test whose floor does not stop it | write scripts/lib/bash.sh # shellcheck shell=bash; script .github/scripts/test-x.sh floor
 pass | - | a script below the adapter's directory is not held | script .github/scripts/tools/build.sh unrooted
 pass | - | an adapter's script of the template, which sources .agents/lib/, is not held | script .github/scripts/setup.sh template
+pass | - | an adapter's own script with the template's floor stops below bash 4.4 | script .github/scripts/sensor-x.sh adapter
+fail | shell/root:verbose @ .github/scripts/sensor-x.sh | an adapter's script with the template's floor and the project's library is the project's | script .github/scripts/sensor-x.sh adaptargs
 pass | - | an option whose branch reads a value, written with its value in the usage | script scripts/build.sh cased
 fail | shell/root:valued @ scripts/build.sh @ --path | an option whose branch reads a value, written without one in the usage | script scripts/build.sh caseless
 fail | shell/root:valued @ scripts/build.sh @ --require | an option a test reads a value after, written without one in the usage | script scripts/build.sh tested

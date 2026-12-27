@@ -150,17 +150,18 @@ the rest. The rule `shell/mode` fails on a tracked script `scripts/*.sh`,
 project's own scripts outside the paths of the clause are not bound by it, as its Latitude says;
 `shell/mode` and `boundary/core` still hold those under `scripts/`.
 
-This project holds its own scripts to the same duties by checks of its own. A script
-`scripts/*.sh` of the project, other than its self-tests, reads its own repository, or another
-one only as `--root <dir>`, through `enter_root` of `scripts/lib/root.sh`, and `rest_args`
-refuses an argument it does not read. The project's check `scripts/check-shell-rules.sh` holds
-the rules the template held its scripts to up to release v0.14.5 that nuc does not port, on the
-project's own scripts only: a shell script under `.agents/` or `.githooks/`, or one that sources
-`.agents/lib/`, is the template's. It refuses `sed -i` and a pipe into `grep -q` in each of the
-project's own shell scripts. `scripts/check-shellcheck.sh` runs ShellCheck on the same scripts,
-which both read from git through `scripts/lib/own.sh`, so a new script of the project needs no
-list. The rules `shell/root` and `shell/bash-floor` of the shell rules hold `scripts/*.sh` and the
-own scripts of `.github/scripts/`.
+This project holds its own scripts to the same duties by checks of its own. A script `scripts/*.sh`
+of the project, other than its self-tests, reads its own repository, or another one only as
+`--root <dir>`, through `enter_root` of `scripts/lib/root.sh`, and `rest_args` refuses an argument
+it does not read. The project's check `scripts/check-shell-rules.sh` holds the rules the template
+held its scripts to up to release v0.14.5 that nuc does not port, on the project's own scripts only:
+a shell script under `.agents/` or `.githooks/`, or one outside `scripts/` that sources
+`.agents/lib/` and not `scripts/lib/`, is the template's. The project's scripts of
+`.github/scripts/` source the floor `.agents/lib/bash.sh` first and `scripts/lib/` after it. The
+check refuses `sed -i` and a pipe into `grep -q` in each of the project's own shell scripts.
+`scripts/check-shellcheck.sh` runs ShellCheck on the same scripts, which both read from git through
+`scripts/lib/own.sh`, so a new script of the project needs no list. The rules `shell/root` and
+`shell/bash-floor` of the shell rules hold `scripts/*.sh` and the own scripts of `.github/scripts/`.
 
 ## Dev Container
 
