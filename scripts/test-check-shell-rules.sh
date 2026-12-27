@@ -348,6 +348,10 @@ kind() {
       printf '%b' "$head$src/bash.sh\"\n$src/root.sh\"\n$enter"'[[ "${ARGS[*]}" != *--verbose* ]] || exit 2\n'"$rest" ;;
     selftest) printf '%b' "$head$src/selftest.sh\"\necho ok\n" ;;
     template) printf '%b' "$head"'source "$(dirname "${BASH_SOURCE[0]}")/'"../${lib}.agents/lib/root.sh\"\necho ok\n" ;;
+    adapter|adapternoargs)
+      local floor='source "$(dirname "${BASH_SOURCE[0]}")/'"../${lib}.agents/lib/bash.sh\"\n"
+      [[ "$2" == adapter ]] || rest=""
+      printf '%b' "$head$floor$src/root.sh\"\n$enter$rest"'echo "$ROOT"\n' ;;
     *) echo "fixture table: unknown kind '$2'" >&2; exit 2 ;;
   esac
 }
@@ -359,6 +363,7 @@ while IFS= read -r line; do
   IFS=$'\x1f' read -r want needle name tree <<< "${line// | /$'\x1f'}"
   d="$(repo "table-$n")"
   cp -R "$ROOT/scripts/lib" "$d/scripts-lib" && mkdir -p "$d/scripts" && mv "$d/scripts-lib" "$d/scripts/lib"
+  mkdir -p "$d/.agents" && cp -R "$ROOT/.agents/lib" "$d/.agents/lib"
   [[ "$tree" != - ]] || tree=""
   while IFS= read -r s; do
     [[ -n "$s" ]] || continue
