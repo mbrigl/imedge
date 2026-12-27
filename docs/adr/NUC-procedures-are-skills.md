@@ -3,7 +3,7 @@
 - **Status:** 🟢 accepted
 - **Date:** 2026-11-08
 - **Deciders:** NUC maintainer
-- **Applies to:** `.agents/skills/`, `.claude/skills/`, the rules `docs/links`, `docs/section-refs`, and `docs/skill-pointers` of `scripts/check-docs.sh`, `AGENTS.md` where it names a procedure, `docs/adr/template.md`, `.github/ISSUE_TEMPLATE/`, and `.github/PULL_REQUEST_TEMPLATE.md`
+- **Applies to:** `.agents/skills/`, `.claude/skills/`, the rules `docs/links`, `docs/section-refs`, and `docs/skill-pointers` of `nuc`, `AGENTS.md` where it names a procedure, `docs/adr/template.md`, `.github/ISSUE_TEMPLATE/`, and `.github/PULL_REQUEST_TEMPLATE.md`
 
 ## Context
 
@@ -36,11 +36,17 @@ We will keep the procedures of the rule file as Agent Skills, each carrying a ho
 2. **Setup.** While `TEMPLATE-SETUP.md` exists, its walk is the skill `setup-project`. The change
    that deletes the file must delete the skill too.
 3. **Content.** A skill carries the steps of one procedure. It must cite the `AGENTS.md` section,
-   ADR, or setup step that requires the procedure. It must not state a rule.
+   ADR, or setup step that requires the procedure. It must not state a rule. It must read a sensor
+   from its line in `nuc gate --verbose`, unless it:
+   - passes the sensor another option;
+   - runs it on instruction;
+   - reads its report apart from the gate's;
+   - reads it in a loop where a run of the gate costs many times the sensor's.
 4. **Naming.** The rule file and the templates must name the skill instead of its steps.
 5. **Files.** A skill may carry reference files that its procedure reads. It may carry a script
    for a step whose outcome depends on the order of its commands. These files must not hold a
-   rule. A self-test under `scripts/` must run each script.
+   rule. A self-test must run each script
+   ([NUC-checks-run-by-nuc §6](NUC-checks-run-by-nuc.md)).
 6. **Pointer directory.** An agent that reads skills only from another directory reaches them
    through a pointer directory of one symlink per skill, and nothing else. Claude Code reads only
    `.claude/skills/`, so that directory is a pointer directory.
@@ -118,15 +124,15 @@ The catalogue has no entry for the first choice, and it needs no ADR.
 
 ## Enforcement
 
-- The rule `docs/skill-pointers` of `scripts/check-docs.sh` holds `.claude/skills/` to clause 6
-  and every `SKILL.md` to clause 7. Its table `scripts/fixtures/check-docs-record.txt` holds the
-  cases, and its self-test cites this ADR.
-- The rules `docs/links` and `docs/section-refs` of `scripts/check-docs.sh` fail on a link or a
-  section reference of a skill that does not resolve.
+These rules of `nuc` hold the clauses:
+
+- `docs/skill-pointers` (clauses 6 and 7);
+- `docs/links` and `docs/section-refs`, that a citation of a skill resolves (clause 3).
 
 **Not mechanically decidable:** the review holds four judgements:
 
-- whether a skill or its files state a rule (clauses 3 and 5);
+- whether a skill or its files state a rule, and whether a skill reads a sensor from its line in
+  `nuc gate --verbose` (clauses 3 and 5);
 - whether the rule file and the templates name the skill instead of its steps (clause 4);
 - whether a self-test runs each script of a skill (clause 5);
 - whether a pointer directory other than `.claude/skills/` is complete (clause 6).

@@ -49,6 +49,8 @@ pass | commits/ancestry:shallow @ docs/x.md:1 @ {root} | in a shallow repository
 pass | commits/ancestry:shallow @ docs/x.md:1 @ {old} | in a shallow repository a commit HEAD does not hold passes and is named | commit root; commit old; reset root; commit b; shallow b; docs/x.md Fixed in {old}.
 pass | - | a SHA inside a longer word is no word of its own | commit root; commit old; reset root; docs/x.md g{old} and {old}z are no SHAs.
 pass | - | six hex digits are fewer than the check reads | commit root; commit old; reset root; docs/x.md At {old:6}.
+pass | - | a NUC- ADR of the template is not read | commit root; commit old; reset root; docs/adr/NUC-x.md Cut from {old}.
+fail | commits/cited:unreachable @ docs/adr/OPS-x.md:1 @ {old} | a project ADR is read | commit root; commit old; reset root; docs/adr/OPS-x.md Cut from {old}.
 pass | - | a file outside docs/ is not read | commit root; commit old; reset root; README.md Fixed in {old}.
 pass | - | a file under docs/ that is no Markdown is not read | commit root; commit old; reset root; docs/x.txt Fixed in {old}.
 pass | - | a document git does not track is not read | commit root; commit old; reset root; untracked docs/x.md Fixed in {old}.

@@ -7,7 +7,7 @@
 # against it, and asserts the exit code and, for a failing case, the line that names the finding. A
 # fill of a text is built here and its width asserted, so that a case of 101 columns has 101.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: .github/scripts/ scripts/lib/
 #
 # Usage:

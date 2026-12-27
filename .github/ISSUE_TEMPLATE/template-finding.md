@@ -26,9 +26,8 @@ title: "[Finding] "
 
 ## Measures
 
-<!-- The measures that show it, such as the times of nuc gate, the review rounds
-     and repeats of the Measures lines, or the commits red alone; "none" where nothing measured
-     it. -->
+<!-- The measures that show it, such as the times of nuc gate, or the review rounds and
+     repeats of the Measures lines; "none" where nothing measured it. -->
 
 ## Proposal
 

@@ -6,7 +6,7 @@
 # git repository by the steps of its tree, runs the sensor against it, and asserts the exit code
 # and the line that names the finding, or that no line names it.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/sensor-test-hooks.sh scripts/lib/ scripts/fixtures/sensor-test-hooks.txt crates/
 #
 # Usage:

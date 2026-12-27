@@ -1,7 +1,8 @@
 # The messages of the commits of pull request #43 of this repository, as it merged them as
 # 8e01bff7, read by scripts/test-check-repeats.sh: feat/protocol-crates-extraction above main,
 # oldest first. Its commit 1058b715 first carried the message of 65d608f8, the commit before it,
-# and the maintainer had it reworded before the merge.
+# and the maintainer had it reworded before the merge. Two lines name the template's ADR on the
+# checks, which template release v0.17.0 removed, by a description in place of its identifier.
 #
 # The lines that start with '#' before the first message are comments. Each message follows a
 # line '=== <commit>', the commit's abbreviated hash, and runs to the next such line or the end of
@@ -286,7 +287,7 @@ fix(scripts): take the findings of the review of the outside consumer check
   the script: the two expected failures without the patch pass; a pass
   without the patch, another failure, a lock without the release of
   async-snmp, and a patched run without the padding test fail.
-- The header and check-all.sh no longer cite NUC-checks-are-bash §7 as
+- The header and check-all.sh no longer cite the old checks ADR's §7 as
   allowing the run on instruction: §7 names no such kind, which the
   maintainer decides.
 - The header names cargo 1.100.0, whose order of fetching the seeding
@@ -346,7 +347,7 @@ without it (G-13).
 - Disagreed: the device profile's context rules stay in the application crate, as before, not
   in the adapter as ticket 03 said.
 - Unsure, for the maintainer:
-  - scripts/check-outside-consumer.sh runs on instruction, but NUC-checks-are-bash §7 names no
+  - scripts/check-outside-consumer.sh runs on instruction, but the old checks ADR's §7 names no
     such kind: put it in check-all with network allowed, or narrow §7 by a project ADR.
   - The crates keep this node's thread names and log prefixes (imedge-snmp, imedge-traps,
     imedge-discovery-*, "<4>imedge: discovery job") and the ICMP error text names "the node",

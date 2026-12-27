@@ -23,7 +23,7 @@
 # It cannot decide whether a function is a hook: a public function may serve a crate outside the
 # workspace, a trait, or a macro, and it reads names, not paths, so a name that a production path
 # uses for another item hides a hook. The reviewer judges each listed function: a hook to move,
-# or a false finding. It reports and never fails (NUC-checks-are-bash §4).
+# or a false finding. It reports and never fails (NUC-checks-run-by-nuc §4).
 #
 # The files are read as text, line by line, not parsed: comments and the contents of string and
 # character literals are blanked, also across lines, and the braces left count the depth of an

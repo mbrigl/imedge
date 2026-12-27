@@ -1,11 +1,12 @@
 # The nuc the git hooks hand their work to (NUC-hooks-run-nuc §3): the minimum release, at least
 # the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of it, none
 # of which a project removes, and each rule of the list nuc carries for the template release.
-minimum = "0.13.0"
+minimum = "0.15.0"
 rules = [
   "boundary/core",
   "budget/list",
   "budget/size",
+  "checks/declared",
   "devcontainer/definition",
   "devcontainer/git-settings",
   "devcontainer/lock",
@@ -63,10 +64,6 @@ not_gates = [".github/workflows/mutants.yml", ".github/workflows/release.yml"]
 # starts with "Setup " goes with the setup-project skill, and the close of the setup removes it.
 
 [[check]]
-label = "Claim self-test"
-run = ["bash", ".agents/skills/work-tickets/test-claim.sh"]
-
-[[check]]
 label = "Normalize map self-test (skill)"
 run = ["bash", ".agents/skills/normalize/test-remap.sh"]
 
@@ -79,9 +76,7 @@ label = "ShellCheck"
 run = [
   "shellcheck", "-x",
   ".agents/lib/bash.sh", ".agents/lib/pin.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
-  ".agents/lib/ticket.sh",
   ".agents/skills/normalize/remap.sh", ".agents/skills/normalize/test-remap.sh",
-  ".agents/skills/work-tickets/claim.sh", ".agents/skills/work-tickets/test-claim.sh",
   ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
 ]
 
@@ -105,7 +100,7 @@ run = [
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
 # on a human's instruction only, as an '# On instruction:' line of the runner had it:
-# scripts/check-outside-consumer.sh (OPS-outside-consumer-check-on-instruction),
+# scripts/check-outside-consumer.sh (OPS-uncached-crate-check-on-instruction),
 # scripts/bench-baseline.sh, and scripts/sensor-mutants.sh, whose self-tests run here.
 
 # The description of the PHP hub's central schema, held to itself; given the clones of the PHP
@@ -164,10 +159,11 @@ label = "Test hooks sensor"
 run = ["bash", "scripts/sensor-test-hooks.sh"]
 
 # The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
-# run of a package's tests per mutant, on a human's instruction or where a ticket asks for it
-# (NUC-checks-are-bash §7); its self-test runs here, and skips its mutating cases without
-# cargo-mutants. mutants.yml runs it on the commits of the past week, on the maintainer's
-# instruction, and reports and gates nothing; not_gates names it.
+# run of a package's tests per mutant, on a human's instruction or where a ticket asks for it, as
+# no clause of NUC-checks-run-by-nuc asks a project to declare a sensor of its own; its self-test
+# runs here, and skips its mutating cases without cargo-mutants. mutants.yml runs it on the
+# commits of the past week, on the maintainer's instruction, and reports and gates nothing;
+# not_gates names it.
 [[check]]
 label = "Mutants sensor self-test"
 run = ["bash", "scripts/test-sensor-mutants.sh"]
@@ -195,7 +191,7 @@ run = ["bash", "scripts/test-release.sh"]
 # A workspace outside this repository builds the protocol crates at HEAD, offline from Cargo's
 # cache, which must hold the release of async-snmp that this workspace patches away (G-13). CI's
 # cache lacks it, so the check runs on a human's instruction
-# (OPS-outside-consumer-check-on-instruction). Its self-test runs here.
+# (OPS-uncached-crate-check-on-instruction). Its self-test runs here.
 [[check]]
 label = "Outside consumer self-test"
 run = ["bash", "scripts/test-check-outside-consumer.sh"]
@@ -245,7 +241,7 @@ run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
 
 # The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: GNU sed's
 # in-place flag, a pipe into grep -q, the bash floor, the root of scripts/lib/root.sh, and the
-# mode of the adapter's scripts (NUC-checks-are-bash §1, §9).
+# mode of the adapter's scripts (NUC-checks-run-by-nuc §6).
 [[check]]
 label = "Shell rules self-test"
 run = ["bash", "scripts/test-check-shell-rules.sh"]

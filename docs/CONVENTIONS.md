@@ -134,8 +134,3 @@ none. Few entries that hold beat many that are skimmed; which go is
   [`scripts/sensor-test-hooks.sh`](../scripts/sensor-test-hooks.sh): each `pub fn` under
   `crates/*/src/` that no production path names. The sensor reads the whole tree, so the reviewer
   runs it at the base and at the head of the change and judges each function the head adds.
-- **A skill points at the gate's sensor line** — a skill reads a sensor from its line in
-  `nuc gate --verbose`, and names `nuc sense <name>` only to pass another option, to run it on
-  instruction, to read its report apart from the gate's, as the plain-rules sensor is, or
-  to read it in a loop where a run of the gate costs many times the sensor's, as the dispatcher
-  reads the frontier once per wave.

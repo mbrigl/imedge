@@ -39,12 +39,12 @@
 #
 #   shell/bash-floor
 #      A held script with a line that sources lib/bash.sh or lib/selftest.sh stops below bash 4.4
-#      with exit 2, its file name, and both versions (NUC-checks-are-bash §1), as
+#      with exit 2, its file name, and both versions (NUC-checks-run-by-nuc §6), as
 #      BASH_GUARD_VERSION=3.2 makes the floor believe.
 #   shell/root
 #      A held script but the self-tests calls enter_root of scripts/lib/root.sh on a line of its
 #      own, and exits 2 with its file name on --verbose and on a --root that is no directory
-#      (NUC-checks-are-bash §9). Without --root it reads the repository two levels above
+#      (NUC-checks-run-by-nuc §6). Without --root it reads the repository two levels above
 #      scripts/lib/. A finding names the call and the Project Layout of CONTRIBUTING.md, where a
 #      project reads the rule. A script that declares a positional argument and changes into it
 #      passes: the rule runs the script, and reads no cd in its text.
@@ -58,7 +58,7 @@
 #      reads it.
 #   shell/adapter-mode
 #      A held script <dir>/*.sh of the adapter has the mode 100755 in the index
-#      (NUC-checks-are-bash §9), '[shell/adapter-mode:exec]', as nuc's rule shell/mode holds the
+#      (NUC-checks-run-by-nuc §6), '[shell/adapter-mode:exec]', as nuc's rule shell/mode holds the
 #      scripts under scripts/. A symbolic link and a file in conflict are not held, nor a file
 #      below <dir>/, such as a fixture.
 #
@@ -148,7 +148,7 @@ while IFS= read -r -d '' entry; do
   held_script "$rel" || continue
   [[ "$mode" == 100755 || "$mode" == 120000 ]] && continue
   printf -v quoted '%q' "$rel"
-  echo "$rel: is tracked with mode $mode, not 100755 (NUC-checks-are-bash §9)," \
+  echo "$rel: is tracked with mode $mode, not 100755 (NUC-checks-run-by-nuc §6)," \
     "so a direct call is refused —" \
     "a script is run, and git keeps its executable bit: git update-index --chmod=+x -- $quoted" \
     "[shell/adapter-mode:exec]"
@@ -165,7 +165,7 @@ trap 'rm -rf "$away"' EXIT
 ROOT_RULE="a script of the project's own reads its own repository, or another one only as --root <dir>,"
 ROOT_RULE+=" through its own line 'enter_root \"\${BASH_SOURCE[0]}\" \"\$usage\" \"\$@\"', then"
 ROOT_RULE+=" rest_args, of scripts/lib/root.sh (CONTRIBUTING.md, Project Layout;"
-ROOT_RULE+=" NUC-checks-are-bash §9)"
+ROOT_RULE+=" NUC-checks-run-by-nuc §6)"
 # Each option a script's own code reads with a value, as the header says of the rule shell/root.
 # shellcheck disable=SC2016  # the dollar signs are awk's
 VALUE_READS='
@@ -193,7 +193,7 @@ for f in "${scripts[@]}"; do
     out="$(cd "$away" && BASH_GUARD_VERSION=3.2 bash "$f" ${held:+--root "$away"} 2>&1)"; rc=$?
     if ((rc != 2)) || [[ "$out" != "$name: the checks need bash 4.4 or later"*"this is bash 3.2"* ]]; then
       echo "$rel: sources the bash floor and does not stop below bash 4.4 with its name (exit $rc)" \
-        "— scripts/lib/bash.sh, sourced as its first act, stops it (NUC-checks-are-bash §1)" \
+        "— scripts/lib/bash.sh, sourced as its first act, stops it (NUC-checks-run-by-nuc §6)" \
         "[shell/bash-floor:silent]"
       failed=1
     fi

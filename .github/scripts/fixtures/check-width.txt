@@ -24,20 +24,17 @@ exclude | .agents/lib/bash.sh | the template's, carried unchanged
 exclude | .agents/lib/pin.sh | the template's, carried unchanged
 exclude | .agents/lib/root.sh | the template's, carried unchanged
 exclude | .agents/lib/selftest.sh | the template's, carried unchanged
-exclude | .agents/lib/ticket.sh | the template's, carried unchanged
 exclude | .agents/skills/normalize/remap.sh | the template's, carried unchanged
 exclude | .agents/skills/normalize/test-remap.sh | the template's, carried unchanged
 exclude | .agents/skills/setup-project/setup.sh | the template's, carried unchanged
-exclude | .agents/skills/setup-project/test-setup.sh | the template's, carried unchanged
-exclude | .agents/skills/work-tickets/claim.sh | the template's, carried unchanged
-exclude | .agents/skills/work-tickets/test-claim.sh | the template's, carried unchanged
+exclude | .agents/skills/setup-project/test-setup.sh | the template's, with two adaptations of case 5 to this project's backlog and workflows
 exclude | .github/scripts/sensor-repo-settings.sh | the template's, carried unchanged
 exclude | .github/scripts/setup.sh | the template's, carried unchanged
 exclude | .github/scripts/test-sensor-repo-settings.sh | the template's, carried unchanged
 exclude | .github/scripts/test-setup.sh | the template's, with two cases read on this project's workflow and README, and the title
 exclude | nuc.toml | the template's, with the project's own rules and check tables
 exclude | scripts/lib/adr.sh | the template's of v0.14.5, carried unchanged
-exclude | scripts/lib/bash.sh | the template's of v0.14.5, carried unchanged
+exclude | scripts/lib/bash.sh | the template's of v0.14.5, its citations moved to NUC-checks-run-by-nuc
 exclude | scripts/lib/check.sh | the template's of v0.14.5, carried unchanged
 exclude | scripts/lib/git.sh | the template's of v0.14.5, carried unchanged
 exclude | scripts/lib/root.sh | the template's of v0.14.5, carried unchanged

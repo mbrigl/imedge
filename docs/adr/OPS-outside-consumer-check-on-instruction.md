@@ -1,7 +1,7 @@
 # OPS-outside-consumer-check-on-instruction: A check that needs a crate no build of the workspace fetches runs on instruction, offline
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-12-23
+- **Status:** ⚪ superseded by OPS-uncached-crate-check-on-instruction
+- **Date:** 2026-12-26
 - **Deciders:** Project maintainer
 - **Applies to:** `scripts/check-outside-consumer.sh`, the comment of `nuc.toml` that names the project's scripts run on instruction, the table `Outside consumer self-test` of `nuc.toml`, and every check of this project that needs a crate no build of the workspace fetches
 - **Narrows:** NUC-checks-are-bash §3, NUC-checks-are-bash §5, NUC-checks-are-bash §6, NUC-checks-are-bash §7

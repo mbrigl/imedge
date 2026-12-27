@@ -13,7 +13,7 @@
 # Inline beside them, a directory git does not know fails rather than passing with nothing read,
 # and so does a PATH that lacks the linter.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/check-shellcheck.sh scripts/lib/ scripts/fixtures/check-shellcheck.txt
 #
 # Usage:

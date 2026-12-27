@@ -42,10 +42,13 @@ same mesh during the mixed operation, the central MySQL database, rrdcached and 
 and its API, Icinga Web 2, ClickHouse, and further clients of the REST interface, such as Grafana.
 
 The host crosses the boundary through its adapter alone: what the host reads and the scripts
-that call it, on GitHub under `.github/`. The core of the template, its checks, the git hooks, and
-the scripts of the skills with their library, needs git and bash alone
-([NUC-host-is-an-adapter](adr/NUC-host-is-an-adapter.md)). Its hooks hand their work to `nuc`
-where it is installed ([NUC-hooks-run-nuc](adr/NUC-hooks-run-nuc.md)).
+that call it, on GitHub under `.github/`. The core of the template, the git hooks and the scripts
+of the skills with their library, and in a project its own scripts under `scripts/`, needs git
+and bash alone ([NUC-host-is-an-adapter](adr/NUC-host-is-an-adapter.md)). Its hooks hand their
+work to `nuc` where it is installed ([NUC-hooks-run-nuc](adr/NUC-hooks-run-nuc.md)). `nuc` runs
+the checks and sensors of the list it carries for the template release the tree names, and
+beside them the checks `nuc.toml` declares as `[[check]]` tables
+([NUC-checks-run-by-nuc](adr/NUC-checks-run-by-nuc.md)).
 
 ## Building blocks
 
@@ -1926,7 +1929,7 @@ golden path and the test pattern an agent copies from are named here.
   `proto-snmp` does not build, which the script reports as expected
   ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md), G-13).
   It runs on instruction, as a check that needs a crate no build of the workspace fetches
-  ([OPS-outside-consumer-check-on-instruction](adr/OPS-outside-consumer-check-on-instruction.md));
+  ([OPS-uncached-crate-check-on-instruction](adr/OPS-uncached-crate-check-on-instruction.md));
   its self-test runs in `nuc gate`, by its `[[check]]` table in `nuc.toml`.
 - **Repeated messages** — [`scripts/check-repeats.sh`](../scripts/check-repeats.sh) fails on a
   commit of a branch whose subject and body equal those of an earlier commit of it, as a retry that

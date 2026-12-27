@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Self-test of the GitHub adapter's part of the template setup, .github/scripts/setup.sh.
-# Verifies: NUC-host-is-an-adapter NUC-template-learns-from-projects NUC-checks-are-bash
+# Verifies: NUC-host-is-an-adapter NUC-template-learns-from-projects NUC-checks-run-by-nuc
 #
 # Each case copies this repository's files, or a small scaffold with the script, into a throwaway
 # git repository and runs the copy's own script there.
@@ -10,8 +10,7 @@
 #   2. --open: step 6 is open on a scaffold, and on the template's workflow, and closes by a step
 #      of the one job that sets a toolchain up and by commands that are all "none", also where
 #      what it reads is longer than a pipe holds. A job of the project's own beside the one job
-#      sets nothing up (NUC-host-is-an-adapter §4). The gate step is nuc's, or the check runner's
-#      of releases before it. Once the setup file is gone it lists nothing.
+#      sets nothing up (NUC-host-is-an-adapter §4). Once the setup file is gone it lists nothing.
 #   3. --close refuses on a copy that carries the template's title and removes nothing. After
 #      step 1 it removes the issue template for findings about the template
 #      (NUC-template-learns-from-projects §6), this script, and its self-test, and keeps the rest
@@ -21,8 +20,6 @@
 #      on cost names (NUC-template-learns-from-projects).
 #   5. TEMPLATE-SETUP.md names each path the adapter tracks, .github/scripts/ included, so its
 #      section on another host lists everything that goes (NUC-host-is-an-adapter §6).
-#
-# Inputs: .github/ .agents/lib/ .agents/skills/design-revision/ README.md TEMPLATE-SETUP.md
 #
 # Usage:
 #     .github/scripts/test-setup.sh
@@ -98,30 +95,29 @@ done
 # --- case 2: --open, step 6 -------------------------------------------------------------------
 
 STEP6="step 6: the job of .github/workflows/checks.yml sets no toolchain up"
-for gate in 'nuc gate --verbose' 'bash scripts/check-all.sh --verbose'; do
-  d="$(mini "scaffold-${gate%% *}")"
-  printf -- '- **%s:** TODO: the command the toolchain ADR chose.\n' Build Test Lint Run \
-    > "$d/README.md"
-  job='jobs:\n  checks:\n    runs-on: ubuntu-latest\n    steps:\n'
-  job+='      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n'
-  job+='      - name: Install nuc\n        uses: hivevm/nuc-tools@v0\n'
-  job+="      - name: Run the checks, the sensors, and the self-tests\n        run: $gate\n"
-  # shellcheck disable=SC2059 # the job is the format, its escapes the line breaks
-  printf "$job" > "$d/.github/workflows/checks.yml"
-  if [[ "$(run_copy "$d" --open)" == *"$STEP6"* ]]; then pass
-  else fail "--open on the scaffold ($gate) does not list: $STEP6"; fi
-  printf '  build:\n    runs-on: ubuntu-latest\n    steps:\n' >> "$d/.github/workflows/checks.yml"
-  printf '      - uses: actions/setup-something@v1\n      - run: make\n' \
-    >> "$d/.github/workflows/checks.yml"
-  if [[ "$(run_copy "$d" --open)" == *"$STEP6"* ]]; then pass
-  else fail "--open takes a job of the project's own for step 6 ($gate)"; fi
-  awk '/^      - name: Run the checks, the sensors, and the self-tests$/ {
-         print "      - uses: actions/setup-something@v1" } { print }' \
-    "$d/.github/workflows/checks.yml" > "$d/checks.tmp" \
-    && mv "$d/checks.tmp" "$d/.github/workflows/checks.yml"
-  if [[ "$(run_copy "$d" --open)" != *"$STEP6"* ]]; then pass
-  else fail "--open lists step 6 beside a toolchain set up in the one job ($gate)"; fi
-done
+d="$(mini scaffold)"
+printf -- '- **%s:** TODO: the command the toolchain ADR chose.\n' Build Test Lint Run \
+  > "$d/README.md"
+job='jobs:\n  checks:\n    runs-on: ubuntu-latest\n    steps:\n'
+job+='      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n'
+job+='      - name: Install nuc\n        uses: hivevm/nuc-tools@v0\n'
+job+='      - name: Run the checks, the sensors, and the self-tests\n'
+job+='        run: nuc gate --verbose\n'
+# shellcheck disable=SC2059 # the job is the format, its escapes the line breaks
+printf "$job" > "$d/.github/workflows/checks.yml"
+if [[ "$(run_copy "$d" --open)" == *"$STEP6"* ]]; then pass
+else fail "--open on the scaffold does not list: $STEP6"; fi
+printf '  build:\n    runs-on: ubuntu-latest\n    steps:\n' >> "$d/.github/workflows/checks.yml"
+printf '      - uses: actions/setup-something@v1\n      - run: make\n' \
+  >> "$d/.github/workflows/checks.yml"
+if [[ "$(run_copy "$d" --open)" == *"$STEP6"* ]]; then pass
+else fail "--open takes a job of the project's own for step 6"; fi
+awk '/^      - name: Run the checks, the sensors, and the self-tests$/ {
+       print "      - uses: actions/setup-something@v1" } { print }' \
+  "$d/.github/workflows/checks.yml" > "$d/checks.tmp" \
+  && mv "$d/checks.tmp" "$d/.github/workflows/checks.yml"
+if [[ "$(run_copy "$d" --open)" != *"$STEP6"* ]]; then pass
+else fail "--open lists step 6 beside a toolchain set up in the one job"; fi
 d="$(copy step-6)"
 # This project's workflow sets its toolchain up, so the copy gets the scaffold's one job.
 printf '%s\n' 'jobs:' '  checks:' '    runs-on: ubuntu-latest' '    steps:' \
@@ -235,13 +231,12 @@ done <<< "$skill_fields"
 # A project on another host deletes the adapter by the setup file's word (NUC-host-is-an-adapter
 # §6), so the file names each path the adapter tracks, whole and in backticks: a file added to the
 # adapter fails here until the setup file says what it is. The paths are those of .github/, new
-# ones git does not ignore included, and of scripts/host/github/ where a tree still has
-# it. Once the core's close has removed the setup file there is nothing to name.
+# ones git does not ignore included. Once the core's close has removed the setup file there is
+# nothing to name.
 if [[ -f "$ROOT/TEMPLATE-SETUP.md" ]]; then
   while IFS= read -r -d '' f; do
     if grep -qF -- "\`$f\`" "$ROOT/TEMPLATE-SETUP.md"; then pass
     else fail "TEMPLATE-SETUP.md does not name the adapter's path $f"; fi
-  done < <(git -C "$ROOT" ls-files -z --cached --others --exclude-standard -- .github \
-    scripts/host/github)
+  done < <(git -C "$ROOT" ls-files -z --cached --others --exclude-standard -- .github)
 fi
 summary "GitHub adapter's setup self-test"

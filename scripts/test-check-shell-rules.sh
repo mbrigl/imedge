@@ -14,7 +14,7 @@
 # as the value of an option, a script the rules hold is started only when a line asks for it, and
 # the adapter's directory is the one --adapter names.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/check-shell-rules.sh scripts/lib/ scripts/fixtures/check-shell-rules.txt scripts/check-cited-commits.sh scripts/check-host-values.sh scripts/check-install.sh
 #
 # Usage:
@@ -268,7 +268,7 @@ check "a held script whose floor does not stop it, started by the rule, marks no
   test ! -e "$d/ran" -a -n "$(grep -F "[shell/bash-floor:silent]" <<< "$out")"
 
 # Without --root, a script reads the repository it lives in, also from the adapter's directory,
-# .github/scripts/ (NUC-checks-are-bash §9).
+# .github/scripts/ (NUC-checks-run-by-nuc §6).
 # Verifies: NUC-host-is-an-adapter
 d="$(repo host-root)"
 mkdir -p "$d/scripts" "$d/.github/scripts" && cp -R "$ROOT/scripts/lib" "$d/scripts/"

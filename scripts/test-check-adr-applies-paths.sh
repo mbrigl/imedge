@@ -8,7 +8,7 @@
 # code and, for a failing case, the line that names the finding. Two cases of its own hold the
 # arguments the check refuses.
 #
-# Verifies: NUC-checks-are-bash
+# Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/check-adr-applies-paths.sh scripts/lib/ scripts/fixtures/check-adr-applies-paths.txt
 #
 # Usage:
