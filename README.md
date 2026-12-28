@@ -35,7 +35,7 @@ coding agents who carry out the migration. The problem statement and goals live 
 - Outside the Dev Container: bash 4.4 or later for the template's scripts and their self-tests
   ([NUC-checks-run-by-nuc §6](docs/adr/NUC-checks-run-by-nuc.md)), which macOS does not ship, and
   [`nuc`](https://github.com/hivevm/nuc-tools/releases) for the git hooks
-  ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md))
+  ([NUC-hooks-and-index-run-nuc](docs/adr/NUC-hooks-and-index-run-nuc.md))
 
 ## Getting Started
 
@@ -1251,7 +1251,7 @@ each, in a BGP session, inside the Dev Container, with its credentials in
 
 ## Template
 
-- **Template release:** v0.17.0 — the release of [NUC](https://github.com/hivevm/nuc) this
+- **Template release:** v0.18.0 — the release of [NUC](https://github.com/hivevm/nuc) this
   repository carries; a project moves the line when it takes up a later one
   ([NUC-releases-are-semver-tags §5](docs/adr/NUC-releases-are-semver-tags.md)).
 

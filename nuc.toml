@@ -1,12 +1,15 @@
-# The nuc the git hooks hand their work to (NUC-hooks-run-nuc §3): the minimum release, at least
-# the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of it, none
-# of which a project removes, and each rule of the list nuc carries for the template release.
-minimum = "0.15.0"
+# The nuc the git hooks hand their work to (NUC-hooks-and-index-run-nuc §3): the minimum release,
+# at least the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of
+# it, none of which a project removes, and each rule of the list nuc carries for the template
+# release.
+minimum = "0.16.2"
 rules = [
   "boundary/core",
   "budget/list",
   "budget/size",
   "checks/declared",
+  "comments/proto",
+  "comments/python",
   "comments/width",
   "devcontainer/definition",
   "devcontainer/git-settings",
@@ -22,7 +25,6 @@ rules = [
   "docs/adr-refs",
   "docs/adr-supersessions",
   "docs/base-blobs",
-  "docs/check-lists",
   "docs/check-tables",
   "docs/links",
   "docs/opens-no-issue",
@@ -48,11 +50,14 @@ rules = [
   "hook/push-to-main",
   "hooks/pin",
   "hooks/toml",
+  "shell/grep-q-pipefail",
   "shell/mode",
+  "shell/sed-in-place",
   "traceability/citations",
   "traceability/coverage",
   "traceability/criteria",
   "traceability/sensor-tests",
+  "workflows/width",
 ]
 
 # The workflows that are no gate (nuc 0.13.0): mutants.yml reports what cargo-mutants finds on the
@@ -60,13 +65,24 @@ rules = [
 # runs nuc gate; the gate stays the one job of checks.yml.
 not_gates = [".github/workflows/mutants.yml", ".github/workflows/release.yml"]
 
+# The lanes of a change by its paths (NUC-changes-take-three-lanes §1): a change of routine paths
+# alone gets no review, and one that touches a risky path gets a review of its design note first.
+# The project's risky paths are the trust and the wire of the mesh: the node's certificates and
+# the protocol between hub and node. The hooks and this file are no risky path, since each take-up
+# of a release rewrites them, hooks/pin holds the hooks to the release, and a take-up stays normal.
+[lanes]
+routine = [".devcontainer/devcontainer-lock.json"]
+risky = [
+  "crates/imedge-adapter-hub-link/",
+  "crates/imedge-adapter-node-link/",
+  "crates/imedge-adapter-pki/",
+  "crates/imedge-link/",
+  "crates/imedge-wire/",
+]
+
 # The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
 # under .agents/ and .github/scripts/, and ShellCheck on those scripts. Each table whose label
 # starts with "Setup " goes with the setup-project skill, and the close of the setup removes it.
-
-[[check]]
-label = "Normalize map self-test (skill)"
-run = ["bash", ".agents/skills/normalize/test-remap.sh"]
 
 [[check]]
 label = "Repository settings sensor self-test (adapter)"
@@ -76,8 +92,7 @@ run = ["bash", ".github/scripts/test-sensor-repo-settings.sh"]
 label = "ShellCheck"
 run = [
   "shellcheck", "-x",
-  ".agents/lib/bash.sh", ".agents/lib/pin.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
-  ".agents/skills/normalize/remap.sh", ".agents/skills/normalize/test-remap.sh",
+  ".agents/lib/bash.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
   ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
 ]
 

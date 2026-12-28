@@ -30,7 +30,7 @@ the rules `docs/adr-` hold them.
   ([NUC-decisions-are-proposed-then-accepted §6](NUC-decisions-are-proposed-then-accepted.md)).
 - **Normalization.** The rules are
   [NUC-decisions-are-proposed-then-accepted §8](NUC-decisions-are-proposed-then-accepted.md), and
-  the order of work is the `normalize` skill. Its map script moves the references.
+  the order of work is the `normalize` skill, and `nuc remap` moves the references.
 - **Citations.** What counts as a citation, and its form in Markdown, is
   [NUC-adrs-are-named-by-category §6](NUC-adrs-are-named-by-category.md).
 
