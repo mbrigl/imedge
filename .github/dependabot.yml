@@ -6,7 +6,7 @@
 # tag and built from the digest .devcontainer/devcontainer-lock.json resolves
 # (NUC-container-hides-host-daemon §3), so a new release reaches the container only when the lock
 # moves. Dependabot raises a pull request that moves the lock, the nuc Feature's included, which
-# the git hooks hand their work to (NUC-hooks-run-nuc §4).
+# the git hooks hand their work to (NUC-hooks-and-index-run-nuc §4).
 version: 2
 updates:
   - package-ecosystem: github-actions

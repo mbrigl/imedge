@@ -121,7 +121,7 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
 .gitattributes        # line-ending normalization (LF everywhere), the ADR index merged by its driver
 .gitignore            # what git leaves out, .scratch/ for session artifacts among it
 .agents/skills/       # the procedures of AGENTS.md as Agent Skills, one directory each,
-                      # with their scripts, templates, and maps (remap.sh, ticket.md)
+                      # with their scripts and templates (ticket.md)
 .agents/lib/          # the library the scripts of the skills and of .github/scripts/ source
 .claude/CLAUDE.md     # pointer for Claude Code to read AGENTS.md
 .claude/skills/       # pointers (one symlink per skill) for Claude Code to read .agents/skills/
@@ -131,8 +131,8 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
 The git hooks, the scripts of the skills with their library, and a project's own scripts under
 `scripts/` are the core. It needs git and bash, and no host or its CLI. Its hooks hand their work
 to `nuc` where it is installed
-([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)). The host adapter is what the host
-reads and the scripts that call the host: for GitHub, `.github/`. A
+([NUC-hooks-and-index-run-nuc](docs/adr/NUC-hooks-and-index-run-nuc.md)). The host adapter is what
+the host reads and the scripts that call the host: for GitHub, `.github/`. A
 project on another host deletes that adapter and writes one CI file of its own that installs `nuc`
 and runs `nuc gate --ci`
 ([NUC-host-is-an-adapter](docs/adr/NUC-host-is-an-adapter.md)). The rule
@@ -262,15 +262,21 @@ settings they rely on, on every start; outside it, run once per clone:
 git config core.hooksPath .githooks
 git config merge.ff false
 git config pull.ff only
-git config merge.adr-index.driver '.githooks/merge-adr-index %O %A %B %S %X %Y'
+```
+
+Once `nuc` is installed, set the merge driver of the ADR index as well
+([NUC-hooks-and-index-run-nuc §8](docs/adr/NUC-hooks-and-index-run-nuc.md)):
+
+```sh
+git config merge.adr-index.driver 'nuc hook merge-adr-index %O %A %B %S %X %Y'
 ```
 
 The hooks are the reference shims of `nuc`, the binary of
 [`hivevm/nuc-tools`](https://github.com/hivevm/nuc-tools), copied unchanged from the release that
 [`.githooks/nuc.blobs`](.githooks/nuc.blobs) names
-([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md)). Each hands its decision to
-`nuc hook <name>` and runs the checks where `nuc` answers that they run, by `nuc gate`. It runs
-the list `nuc` carries for the template release and the checks `nuc.toml` declares, as
+([NUC-hooks-and-index-run-nuc](docs/adr/NUC-hooks-and-index-run-nuc.md)). Each hands its
+decision to `nuc hook <name>` and runs the checks where `nuc` answers that they run, by `nuc gate`.
+It runs the list `nuc` carries for the template release and the checks `nuc.toml` declares, as
 [NUC-checks-run-by-nuc §3](docs/adr/NUC-checks-run-by-nuc.md) says. The rule
 `hooks/pin` fails on a hook that differs from its blob.
 Where `nuc` is installed, a hook needs one no older than the `minimum` of [`nuc.toml`](nuc.toml).
@@ -279,13 +285,14 @@ rule of the list `nuc` carries for the template release, which `nuc gate` runs i
 `[[check]]` tables declare the checks the list does not carry: ShellCheck on the scripts under
 `.agents/` and `.github/scripts/`, and their self-tests. The Dev Container installs
 `nuc` by its Feature, and CI by the Action of `hivevm/nuc-tools`; a project that pins actions by
-commit SHA installs it by the installer of a release instead, as the ADR's latitude says. Outside
+commit SHA pins that Action at the release the `minimum` of `nuc.toml` names, or later, as the
+ADR's latitude says. Outside
 the Dev Container, install it from the [releases](https://github.com/hivevm/nuc-tools/releases).
 With one too old, every hook that asks it refuses in a key, such as `[config/toml:old]`. Without
 `nuc`, the hooks guard `main`, as in `[shim/pre-commit:absent-main]`. They pass the rest with a
 warning, as in `[shim/pre-commit:absent]`, and leave the checks to CI on the pull request
-([NUC-hooks-run-nuc §7](docs/adr/NUC-hooks-run-nuc.md)). A newer release replaces the hooks
-and the blob list from its `shims/` in one change, and the `minimum` with them.
+([NUC-hooks-and-index-run-nuc §7](docs/adr/NUC-hooks-and-index-run-nuc.md)). A newer release
+replaces the hooks and the blob list from its `shims/` in one change, and the `minimum` with them.
 
 `merge.ff false` makes every merge a merge commit, so that any merge on `main` is a merge commit
 the `pre-merge-commit` hook refuses, and any other merge one it gates; a fast-forward would make
@@ -294,17 +301,16 @@ no commit and run no hook. A `feat/` branch carries no merge commit
 too: it moves forward only by `git merge --ff-only`, which overrides the setting. `pull.ff only`
 keeps a pull from then making a merge. Without the two settings the hooks still hold: a
 fast-forward skips the documentation check of `pre-merge-commit`, and the push still gates what it
-brought. The merge driver of the ADR index keeps the rows both sides add and stops on its prose
-([`.githooks/merge-adr-index`](.githooks/merge-adr-index)); without it, every row two branches
-append conflicts.
+brought. The merge driver of the ADR index, `nuc hook merge-adr-index`, keeps the rows both sides
+add and stops on its prose; without it, every row two branches append conflicts.
 
 | Hook | Refuses | Without `nuc` | Bypassed by |
 |---|---|---|---|
 | `reference-transaction` | moving the local `main` to a commit `origin/main` lacks: by a commit, merge, cherry-pick, reset, or `git branch -f`. It lets through `git merge --ff-only origin/main`, a reset to it, `git fetch origin main:main`, a write of `main` where it already is, and a deletion. Needs git 2.28 or later. | passes every update, without a warning: git runs it on every update of a ref | running git without the hooks (`git -c core.hooksPath=/dev/null`), or moving `origin/main` by hand; not by `--no-verify` |
 | `pre-commit` | a commit on `main`; any other commit while the rules `docs/` are red on the working tree; the conclusion of a conflicted merge on a `feat/` branch, and elsewhere while `nuc gate --changed` is red | refuses a commit on `main`; passes every other commit with a warning, and runs no check | `--no-verify` |
 | `pre-merge-commit` | a merge on `main` or on a `feat/` branch; a merge into any other branch while the rules `docs/` are red | refuses a merge on `main`; passes every other merge with a warning, and runs no check | `--no-verify` |
-| `pre-push` | a push to the remote's `main`, a deletion included; a push of a `fixup!`, `squash!`, or `amend!` commit `origin/main` lacks, to any branch but those under `ticket/` and `feat/`; any other push while `nuc gate --changed` is red, except one that only deletes, and one from a clean working tree whose tree the checks passed on before, as after a rework that only regroups | refuses a push to the remote's `main`, a deletion included; passes every other push with a warning, and runs no check | `--no-verify`, as the claim on a ticket does ([NUC-main-only-via-pr §6](docs/adr/NUC-main-only-via-pr.md)); a tree written by hand into `checks-green-trees` of the git directory |
-| `merge-adr-index` | nothing: it merges the rows of the ADR index from both sides, and stops on a conflict in its prose | merges the index as text, with a warning | a clone without the driver, which merges the index as text |
+| `pre-push` | a push to the remote's `main`, a deletion included; a push of a `fixup!`, `squash!`, or `amend!` commit `origin/main` lacks, to any branch but those under `ticket/` and `feat/`; a push from a working tree with uncommitted paths, which it names, where the checks would run; any other push while `nuc gate --changed` is red, except one that only deletes, and one whose tree the checks passed on before, as after a rework that only regroups | refuses a push to the remote's `main`, a deletion included; passes every other push with a warning, and runs no check | `--no-verify`, as the claim on a ticket does ([NUC-main-only-via-pr §6](docs/adr/NUC-main-only-via-pr.md)); a tree written by hand into `checks-green-trees` of the git directory |
+| driver `merge-adr-index` | nothing: `nuc hook merge-adr-index` merges the rows of the ADR index from both sides, and stops on a conflict in its prose | not set: git merges the index as text, with conflict markers | a clone without the driver, which merges the index as text |
 
 `nuc gate` runs every check `nuc.toml` declares, the self-tests among them, on every run, with
 `--changed` too ([NUC-checks-run-by-nuc §2](docs/adr/NUC-checks-run-by-nuc.md)). CI runs the
@@ -313,8 +319,9 @@ same on every pull request and on `main`
 A bypass is a deliberate act, not a default;
 [NUC-main-only-via-pr §6](docs/adr/NUC-main-only-via-pr.md) says when an agent may. Each refusal
 says what to do instead.
-The tests of `nuc-tools` assert each refusal and each warning of the table by its exit code and
-its key, with `nuc` and without it ([NUC-hooks-run-nuc §6](docs/adr/NUC-hooks-run-nuc.md)).
+The tests of `nuc-tools` assert each refusal and each warning of the table by its exit code and its
+key, with `nuc` and without it
+([NUC-hooks-and-index-run-nuc §6](docs/adr/NUC-hooks-and-index-run-nuc.md)).
 
 ## Integration branches
 

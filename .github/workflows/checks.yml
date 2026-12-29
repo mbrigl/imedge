@@ -18,7 +18,7 @@ name: Checks
 # which a check of nuc.toml needs, ships preinstalled on that image. The git hooks hand their work
 # to nuc, and nuc gate runs the checks, so the job installs nuc first by the Action of
 # hivevm/nuc-tools, which verifies it against the checksums of its release and puts it on the
-# PATH (NUC-hooks-run-nuc §4).
+# PATH (NUC-hooks-and-index-run-nuc §4).
 #
 # On a pull request nuc gate gets its range with --ci: the branch it goes into, its base, and its
 # head. The tests-kept, binding ADRs, plain rules, and review binding sensors read it, and the
