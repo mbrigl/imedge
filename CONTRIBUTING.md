@@ -62,8 +62,7 @@ docs/adr/             # Architecture Decision Records (+ template): the template
 docs/plan/            # open work: feature specs and their tickets, deleted as they land
 scripts/              # the project's own scripts; nuc gate runs each that a [[check]] table of
                       # nuc.toml declares, and the rest run by hand
-scripts/check-*.sh    # checks: each fails on what breaks a rule; check-outside-consumer.sh
-                      # runs by hand
+scripts/check-*.sh    # checks: each fails on what breaks a rule
 scripts/sensor-*.sh   # sensors: report for the reviewer; sensor-mutants.sh runs by hand
 scripts/test-*.sh     # self-tests of the checks, the sensors, the library, and the scripts
                       # run by hand
@@ -85,8 +84,6 @@ clippy.toml           # the calls clippy refuses: queues and reads without a bou
                       # (OPS-cargo-tests-name-all-failures)
 .cargo/               # cargo settings: the linker of the aarch64 release binary
 crates/               # the crates: imedge-domain, imedge-app, imedge-adapter-<name>, imedge-node
-vendor/               # crates built from a patched copy through [patch.crates-io], each beside
-                      # its licences; NOTICE.md says what differs (OPS-async-snmp-vendored-and-patched)
 scenarios/            # the scenario definitions, checked when the domain crate builds
 profiles/             # the device profiles, checked against the scenarios when the domain crate
                       # builds

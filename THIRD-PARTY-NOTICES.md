@@ -66,10 +66,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Vendored crates
+## Crates
 
-A crate this repository builds from a copy of its own stands under [`vendor/`](vendor/NOTICE.md)
-beside its licence files and a notice that says what differs from its release.
+This repository builds every crate it depends on from its release on crates.io, and holds no
+copy of one. Among them, the SNMP protocol crate builds on `async-snmp` 0.20.2 from crates.io,
+under MIT or Apache-2.0, with no patch. The licence files of the crates a release binary links go
+into its archive (`packaging/notices.py`).
 
 ## Other third-party data
 

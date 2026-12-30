@@ -94,11 +94,12 @@ included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml
   ([OPS-baseline-benchmark-on-instruction](docs/adr/OPS-baseline-benchmark-on-instruction.md))
 - **Outside consumer:** `scripts/check-outside-consumer.sh` builds `proto-tcp`, `proto-icmp`, and
   `proto-snmp` in a workspace outside this repository, by a git dependency on this clone at
-  `HEAD` and with the patch entry of [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md),
-  runs the tests of `proto-icmp` and `proto-snmp` there, and holds that the workspace fails
-  without the patch entry (G-13). It runs offline, in about 20 seconds, and needs the release of
-  async-snmp 0.18.1 in Cargo's cache. Each run leaves a checkout of the commit, about 33 MB, in
-  `$CARGO_HOME/git`, which Cargo's automatic gc should trim; on instruction only
+  `HEAD` in the one dependency entry of
+  [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md), with no patch entry, and runs
+  the tests of `proto-icmp` and `proto-snmp` there, the test of the padding of async-snmp among
+  them (G-13). It runs offline, in about 20 seconds, from the crates
+  the workspace's build put in Cargo's cache, and `nuc gate` runs it. Each run leaves a checkout
+  of the commit, about 33 MB, in `$CARGO_HOME/git`, which Cargo's automatic gc should trim
 - **Mutation testing:** `scripts/sensor-mutants.sh [<base> [<head>]]` runs cargo-mutants
   (`cargo install --locked cargo-mutants`) on the functions the commits from the merge base with
   `main`, or from `<base>`, changed, and lists the mutants that survive; on instruction only.

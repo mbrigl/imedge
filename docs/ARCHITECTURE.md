@@ -379,7 +379,7 @@ golden path and the test pattern an agent copies from are named here.
   ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). It clears
   `SO_REUSEADDR`, which systemd sets on every socket it binds, on the socket it takes, and fails
   the take where it cannot, so that no later socket binds the trap port beside it
-  ([OPS-async-snmp-vendored-and-patched §8](adr/OPS-async-snmp-vendored-and-patched.md)).
+  ([OPS-async-snmp-from-its-release §6](adr/OPS-async-snmp-from-its-release.md)).
   Every further
   adapter is a
   crate `imedge-adapter-<name>` of its own and depends on `imedge-app`, never on another adapter.
@@ -434,11 +434,12 @@ golden path and the test pattern an agent copies from are named here.
     timeout says, where it names one. The boots epoch of DES and 3DES privacy lives in
     `<state dir>/snmp-des-boots` of the caller's `Settings`. `Client::query` blocks its caller
     and answers per target with variable bindings or an `Error`; a `Secret` shows itself to no
-    formatter (Q-4). It builds on the patched async-snmp below, and its `README.md` states the
-    `[patch.crates-io]` entry a workspace that builds it adds; its test
-    `des_and_3des_answers_with_a_whole_padding_block_are_read` answers from a stand-in agent of
-    its own and fails without that patch
-    ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md)).
+    formatter (Q-4). It builds on the release of async-snmp from crates.io, and its `README.md`
+    states the one dependency entry a workspace that builds it names, with no patch entry; its
+    test `des_and_3des_answers_with_a_whole_padding_block_are_read` answers from a stand-in agent
+    of its own, built with async-snmp, and fails when async-snmp drops a DES or 3DES answer padded
+    with a whole block
+    ([OPS-async-snmp-from-its-release](adr/OPS-async-snmp-from-its-release.md)).
     `Sweep::start` sweeps the addresses its caller hands with one SNMPv2c get of the
     objects the caller names, sent with the caller's community at the caller's `Pacing` from a
     UDP socket of its own on two threads, and hands every answer to a request it sent to the
@@ -452,31 +453,33 @@ golden path and the test pattern an agent copies from are named here.
     the journal; the structural test fails on `imedge` or `the node` in a string of the `src/` of
     a protocol crate.
     `TrapReceiver::start` receives traps and informs of v1, v2c, and v3 on one UDP socket its
-    caller bound or was passed, on the notification receiver of async-snmp, and keeps that socket
-    for its whole life. It asks the caller's `Judgement` for each trap from within the acceptance
-    policy of async-snmp, with the source and a `Claim` (the community, or the SNMPv3 user, its
-    level, and the caller's credential whose keys checked it), and builds the crate's `Trap`, in
-    the form of SNMPv2 that RFC 3584 derives for an SNMPv1 trap, only for the caller to take it; an
-    inform is acknowledged only where the caller took it. When the caller's users change, it
-    builds the notification receiver anew on a duplicate of the socket, with the master keys of
-    its key cache. The engine ID and boots of SNMPv3 informs live in the file the caller names, and
-    the boots rise with every start and every new build; a build that keeps failing raises them
-    once. It hands the count of SNMPv3 messages async-snmp refused before the policy to
-    `Judgement::refused`, and no line it reports names a community, a user, or a key (Q-4). Its
-    own unit tests hold the client cache, the DES boots epoch, the key cache with the vectors of
-    the key extension under `tests/vectors/`, the translation from async-snmp and its reading of
-    errors, the pace of a sweep, and the engine of the trap receiver, so a workspace that builds it
-    runs them. The feature `testing` brings only the counts of clients kept and built.
+    caller bound or was passed, and keeps that socket for its whole life. It reads each datagram
+    itself and hands it to the socketless notification processor of async-snmp, and sends each
+    answer from the address the datagram reached, on Linux by `IP_PKTINFO` and `IPV6_RECVPKTINFO`
+    through `nix`. It asks the caller's `Judgement` for each trap the processor let through, with
+    the source and a `Claim` (the community, or the SNMPv3 user, its level, and the caller's
+    credential whose keys checked it), and builds the crate's `Trap`, in the form of SNMPv2 that
+    RFC 3584 derives for an SNMPv1 trap, only for the caller to take it; an inform is acknowledged
+    only where the caller took it
+    ([OPS-async-snmp-from-its-release §7](adr/OPS-async-snmp-from-its-release.md)). When the
+    caller's users change, it builds a new processor with the master keys of its key cache, and
+    binds no socket for it. The engine ID and boots of SNMPv3 informs live in the file the
+    caller names, and the boots rise with every start and every new build; a build that keeps
+    failing raises them once. It hands the count of SNMPv3 messages async-snmp refused before the
+    judgement to `Judgement::refused`, and no line it reports names a community, a user, or a key
+    (Q-4). Its own unit tests hold the client cache, the DES boots epoch, the key cache with the
+    vectors of the key extension under `tests/vectors/`, the translation from async-snmp and its
+    reading of errors, the pace of a sweep, and the engine of the trap receiver, so a workspace
+    that builds it runs them. The feature `testing` brings only the counts of clients kept and
+    built.
 - **`imedge-adapter-snmp`** — `SnmpPort`, `DiscoveryPort`, and the trap receiver on the protocol
   crate `proto-snmp` (above), which builds on async-snmp with its RustCrypto backend, for v1,
   v2c, and SNMPv3 with every authentication and privacy protocol of G-2
   ([OPS-one-crate-per-port](adr/OPS-one-crate-per-port.md)). The workspace builds
-  async-snmp from a copy under `vendor/async-snmp/` with three local changes: it accepts a whole
-  block of DES and 3DES padding
-  ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md)), its
-  notification receiver is built on a socket it is given (below), and it binds its client sockets
-  without `SO_REUSEADDR`, so that no other socket shares their ports and receives their answers
-  ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md)).
+  async-snmp 0.20.2 from its release on crates.io, with no copy and no patch entry: the release
+  accepts a whole block of DES and 3DES padding by its default decoding, and binds its client
+  sockets without `SO_REUSEADDR`, so that no other socket shares their ports and receives their
+  answers ([OPS-async-snmp-from-its-release](adr/OPS-async-snmp-from-its-release.md)).
   Neither the adapter nor `proto-snmp` sets `SO_REUSEADDR` or `SO_REUSEPORT` on a UDP socket it
   binds or takes. `SnmpCollector` translates the port's operation, targets, and credentials into
   the words of `proto-snmp` and its answers back, one to one (`translate.rs`); `Settings` is the
@@ -500,16 +503,16 @@ golden path and the test pattern an agent copies from are named here.
   socket for its whole life, the one systemd passed or one the adapter bound itself
   (`TrapReceiver::start_on`, `TrapReceiver::start`), an IPv6 address for IPv4 too, whatever
   `net.ipv6.bindv6only` says. async-snmp checks an SNMPv3 message with the keys of its user, which
-  it holds by user name, so the crate builds the receiver of async-snmp anew on a duplicate of
-  that socket when the SNMPv3 users of the targets change. It never binds again, and a datagram
-  sent meanwhile waits in the socket
-  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md), the second
-  local change of `vendor/async-snmp`). A lasting failure of that build is logged once a minute.
+  it holds by user name, so the crate builds a new notification processor when the SNMPv3 users
+  of the targets change. It never binds again, and a datagram sent meanwhile waits in the socket
+  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md),
+  [OPS-async-snmp-from-its-release §7](adr/OPS-async-snmp-from-its-release.md)). A lasting
+  failure of that build is logged once a minute.
   Where two credentials share a user name with other keys, the credential of the lowest UUID is
   checked and the others' traps are refused, which the log names by credential UUID. The node is the
   authoritative engine of an SNMPv3 inform. Its engine ID and boots live in `<state
   dir>/snmp-trap-engine`, which the adapter names to the crate. The SNMPv3 messages async-snmp
-  refuses before the policy count as traps without the target's credential. No log line names a
+  refuses before the judgement count as traps without the target's credential. No log line names a
   community, a user, or a key (Q-4). `tests/traps.rs` sends traps and informs with `snmptrap` of
   net-snmp.
 - **`imedge-adapter-rrd`** — the metric store on rrdcached and rrdtool
@@ -1923,15 +1926,16 @@ golden path and the test pattern an agent copies from are named here.
 - **Outside consumer** —
   [`scripts/check-outside-consumer.sh`](../scripts/check-outside-consumer.sh) writes a workspace
   in a temporary directory that depends on the three protocol crates by a git dependency on this
-  clone at `HEAD`, with the patch entry of `proto-snmp`'s `README.md`, builds it offline from
-  Cargo's cache, and runs the tests of `proto-icmp` and `proto-snmp` there. Cargo cannot test a
-  dependency whose dev-dependencies the consumer's workspace does not resolve, so `proto-tcp`
-  (dev-dependency `socket2`) is only built. Without the patch entry `proto-snmp` does not build,
-  or its test of the padding fails, and the script reports either as expected
-  ([OPS-async-snmp-vendored-and-patched](adr/OPS-async-snmp-vendored-and-patched.md), G-13).
-  It runs on instruction, as a check that needs a crate no build of the workspace fetches
-  ([OPS-uncached-crate-check-on-instruction](adr/OPS-uncached-crate-check-on-instruction.md));
-  its self-test runs in `nuc gate`, by its `[[check]]` table in `nuc.toml`.
+  clone at `HEAD`, by the one dependency entry of `proto-snmp`'s `README.md` and with no patch
+  entry, builds it offline from Cargo's cache, and runs the tests of `proto-icmp` and
+  `proto-snmp` there, the test of the padding among them, on async-snmp from crates.io. Cargo
+  cannot test a dependency whose dev-dependencies the consumer's workspace does not resolve, so
+  `proto-tcp` (dev-dependency `socket2`) is only built
+  ([OPS-async-snmp-from-its-release](adr/OPS-async-snmp-from-its-release.md), G-13). It needs
+  no crate that the workspace's build lacks, so `nuc gate` runs it and its self-test, each by its
+  `[[check]]` table in `nuc.toml`
+  ([OPS-uncached-crate-check-on-instruction §4](adr/OPS-uncached-crate-check-on-instruction.md));
+  CI fetches the workspace's crates before `nuc gate` runs.
 - **Repeated messages** — [`scripts/check-repeats.sh`](../scripts/check-repeats.sh) fails on a
   commit of a branch whose subject and body equal those of an earlier commit of it, as a retry that
   reuses the message file of the commit before it does. It names the later commit and the earlier

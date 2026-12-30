@@ -99,10 +99,8 @@ run = [
 # The project's own checks, which nuc gate runs beside the list it carries, each a script of the
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
-# on a human's instruction only: scripts/check-outside-consumer.sh
-# (OPS-uncached-crate-check-on-instruction), scripts/bench-baseline.sh
-# (OPS-baseline-benchmark-on-instruction), and scripts/sensor-mutants.sh, which mutants.yml also
-# runs weekly; their self-tests run here.
+# on a human's instruction only: scripts/bench-baseline.sh (OPS-baseline-benchmark-on-instruction)
+# and scripts/sensor-mutants.sh, which mutants.yml also runs weekly; their self-tests run here.
 
 # The description of the PHP hub's central schema, held to itself; given the clones of the PHP
 # repositories, the same script compares it with them.
@@ -183,13 +181,18 @@ run = ["bash", "scripts/test-check-install.sh"]
 label = "Release self-test"
 run = ["bash", "scripts/test-release.sh"]
 
-# A workspace outside this repository builds the protocol crates at HEAD, offline from Cargo's
-# cache, which must hold the release of async-snmp that this workspace patches away (G-13). CI's
-# cache lacks it, so the check runs on a human's instruction
-# (OPS-uncached-crate-check-on-instruction). Its self-test runs here.
+# A workspace outside this repository builds the protocol crates at HEAD by the dependency entry
+# of crates/proto-snmp/README.md, with no patch entry, offline from Cargo's cache, and runs the
+# padding test there (G-13, OPS-async-snmp-from-its-release §10). It needs no crate the
+# workspace's build lacks, so it runs here (OPS-uncached-crate-check-on-instruction §4); CI fetches
+# the workspace's crates before nuc gate.
 [[check]]
 label = "Outside consumer self-test"
 run = ["bash", "scripts/test-check-outside-consumer.sh"]
+
+[[check]]
+label = "Outside consumer"
+run = ["bash", "scripts/check-outside-consumer.sh"]
 
 # The baseline benchmark runs for hours against the PHP node, on a human's instruction only
 # (OPS-baseline-benchmark-on-instruction). Its self-test runs here.
