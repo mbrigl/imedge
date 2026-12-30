@@ -10,10 +10,12 @@ than the tolerance of the comparison. The result goes into the pull request of t
 ## Acceptance criteria
 
 - [ ] Given the node built from the base and the node built from the `feat/` branch, when the
-      baseline benchmark runs on each on the maintainer's instruction, then each run exits 0.
-- [ ] Given the two reports of one boot, both quiet, when the benchmark compares them, then no
-      decisive figure of the `feat/` node is worse than the base by more than the tolerance; a
-      figure better by more than it is reported and does not fail the move.
+      baseline benchmark runs on each on the maintainer's instruction, without `--compare`, then
+      each run exits 0.
+- [ ] Given the two reports of one boot, both quiet, when the session holds the `feat/` report
+      against the base by `--compare`, then no decisive figure of the `feat/` node is worse than
+      the base by more than the tolerance. A figure better by more than the tolerance is
+      reported, and the exit 1 of `--compare` it causes does not fail the move.
 - [ ] Given a figure that falls further, when the session reports it, then it names the figure,
       both values, and the change of async-snmp it suspects, and the move does not merge until the
       maintainer decides.
@@ -21,7 +23,8 @@ than the tolerance of the comparison. The result goes into the pull request of t
 ## Read first
 
 - Touches: no tracked file; the reports go into the pull request.
-- OPS-baseline-benchmark-on-instruction: the run on instruction and its exit codes.
+- OPS-baseline-benchmark-on-instruction §2: the run on instruction and its exit codes, those of
+  `--compare` among them.
 - Q-1 in `docs/SPECIFICATION.md`, and `bench/analysis.py` for criterion 2 and its tolerance.
 - `scripts/bench-baseline.sh`, its options `--node`, `--rust-binary`, and `--compare`, and its
   rule that a comparison holds runs of one boot.

@@ -43,7 +43,8 @@ trap receiver and the removal of the copy build on it.
   `crates/proto-snmp/src/clients.rs`, `crates/proto-snmp/src/convert.rs`,
   `crates/proto-snmp/src/keys.rs`, `crates/proto-snmp/src/des.rs`,
   `crates/proto-snmp/src/sweep.rs`, `crates/proto-snmp/src/words.rs`,
-  `crates/proto-snmp/src/traps.rs` (its imports of the conversions and the key cache only),
+  `crates/proto-snmp/src/traps.rs` (the conversions and the key cache it keeps in the copy's
+  types until ticket 02),
   `crates/proto-snmp/tests/`,
   `crates/imedge-adapter-snmp/tests/`, `Cargo.lock`, `deny.toml`
 - The proposed ADR OPS-async-snmp-from-its-release, clauses 1, 3, 5, and 9; it binds this work.
