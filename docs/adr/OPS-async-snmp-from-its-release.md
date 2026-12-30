@@ -92,6 +92,8 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
 7. **The trap receiver** must keep its socket and read each datagram itself. It must hand each
    datagram to the socketless notification processor of the release. It must send the response
    to an Inform only once the caller has taken its trap. It must bind no socket of its own.
+   - It must send each answer from the address the datagram reached, as the copy did by
+     `IP_PKTINFO` and `IPV6_RECVPKTINFO`, where the platform gives that address.
 
 **The consumers**
 
@@ -179,6 +181,15 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
   notification receiver be built on a duplicate of the one socket. Under clause 7 the release
   builds no notification receiver, so that bullet binds nothing. The receiver still keeps one
   socket and binds no other, as that clause asks.
+- Negative / trade-offs: the socketless processor leaves the source of an answer to its caller.
+  `proto-snmp` therefore depends on `nix` for the packet information of the trap socket, on Linux.
+  The discovery solution inherits that dependency.
+- Negative / trade-offs: an Inform whose response exceeds the `msgMaxSize` of its sender is not
+  taken and not answered, where 0.18 took it.
+- Negative / trade-offs: 0.20 has no tolerant check of a notification's first two bindings. A v2c
+  or v3 trap that carries its uptime and trap OID under other names, with no snmpTrapOID.0 among
+  its bindings, is dropped, where 0.18 took it. A trap without a usable sysUpTime.0, which 0.18
+  dropped, is taken with uptime 0.
 - Negative / trade-offs: async-snmp is before 1.0. A later move may break the interface again.
 - Follow-ups: the move of the protocol crates to a repository of their own; the discovery
   solution's move off the patch entry.
