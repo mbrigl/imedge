@@ -237,12 +237,23 @@ impl TrapReceiver {
             socket.set_nonblocking(true)?;
             tokio::net::UdpSocket::from_std(socket)?
         };
-        arrival::enable(&socket)?;
+        // Without packet information the kernel picks the source of each answer, as elsewhere.
+        let packet_info = match arrival::enable(&socket) {
+            Ok(()) => true,
+            Err(e) => {
+                report(&format!(
+                    "the trap socket names no address a datagram reached, so the kernel picks the \
+                     source of each answer: {e}"
+                ));
+                false
+            }
+        };
         let local = socket.local_addr()?;
         let engine = open_engine(engine_file)?;
         let des = des_state(&engine)?;
         let mut receiver = Receiving {
             socket,
+            packet_info,
             local,
             endpoint: EndpointId::new(),
             engine_file: engine_file.to_path_buf(),
@@ -306,6 +317,8 @@ struct Processing<C> {
 struct Receiving<J: Judgement> {
     /// The socket of the receiver's life.
     socket: tokio::net::UdpSocket,
+    /// Whether the socket names the address each datagram reached.
+    packet_info: bool,
     local: SocketAddr,
     endpoint: EndpointId,
     engine_file: PathBuf,
@@ -420,7 +433,7 @@ impl<J: Judgement> Receiving<J> {
         loop {
             tokio::select! {
                 _ = stopped.changed() => break,
-                received = arrival::receive(&self.socket, &mut buffer), if self.current.is_some() => {
+                received = arrival::receive(&self.socket, &mut buffer, self.packet_info), if self.current.is_some() => {
                     match received {
                         Ok((length, peer, reached)) => {
                             let datagram = buffer.get(..length).unwrap_or_default();
@@ -491,7 +504,7 @@ impl<J: Judgement> Receiving<J> {
             self.endpoint,
             self.local,
             peer,
-            reached.map(arrival::Arrival::address),
+            reached.and_then(arrival::Arrival::unicast),
             tokio::time::Instant::now(),
             datagram.len(),
         );
@@ -757,7 +770,9 @@ mod arrival {
     use tokio::io::Interest;
     use tokio::net::UdpSocket;
 
-    /// The packet information of a datagram: the address it reached and its interface.
+    /// The packet information of a datagram: the address it reached and its interface. For IPv4
+    /// the kernel also names the local unicast address of the interface, which is the address
+    /// reached where the datagram was unicast.
     #[derive(Clone, Copy)]
     pub enum Arrival {
         V4(libc::in_pktinfo),
@@ -765,31 +780,49 @@ mod arrival {
     }
 
     impl Arrival {
-        pub fn address(self) -> IpAddr {
+        /// The address the datagram reached, where it was unicast.
+        pub fn unicast(self) -> Option<IpAddr> {
             match self {
-                Arrival::V4(info) => IpAddr::V4(Ipv4Addr::from(info.ipi_addr.s_addr.to_ne_bytes())),
-                Arrival::V6(info) => IpAddr::V6(Ipv6Addr::from(info.ipi6_addr.s6_addr)),
+                Arrival::V4(info) => (info.ipi_addr.s_addr == info.ipi_spec_dst.s_addr)
+                    .then(|| IpAddr::V4(Ipv4Addr::from(info.ipi_addr.s_addr.to_ne_bytes()))),
+                Arrival::V6(info) => {
+                    let address = Ipv6Addr::from(info.ipi6_addr.s6_addr);
+                    unicast_v6(address).then_some(IpAddr::V6(address))
+                }
             }
         }
     }
 
+    /// Whether an IPv6 address names one local address: not a group, not the unspecified
+    /// address, and not an IPv4 address, whose kind its IPv6 form does not tell.
+    fn unicast_v6(address: Ipv6Addr) -> bool {
+        !address.is_multicast() && !address.is_unspecified() && address.to_ipv4_mapped().is_none()
+    }
+
     /// Asks the kernel for the packet information of each datagram: `IP_PKTINFO` on an IPv4
-    /// socket, `IPV6_RECVPKTINFO` on an IPv6 one, which also gives it for an IPv4 datagram that
-    /// reaches a dual-stack socket.
+    /// socket, `IPV6_RECVPKTINFO` on an IPv6 one. A dual-stack socket also asks `IP_PKTINFO`
+    /// where the kernel allows it, which names the kind of an IPv4 datagram's address.
     pub fn enable(socket: &UdpSocket) -> io::Result<()> {
         if socket.local_addr()?.is_ipv4() {
             socket::setsockopt(socket, sockopt::Ipv4PacketInfo, &true)?;
         } else {
             socket::setsockopt(socket, sockopt::Ipv6RecvPacketInfo, &true)?;
+            let _ = socket::setsockopt(socket, sockopt::Ipv4PacketInfo, &true);
         }
         Ok(())
     }
 
-    /// Receives a datagram into `buffer`: its length, its sender, and where it arrived.
+    /// Receives a datagram into `buffer`: its length, its sender, and where it arrived, where
+    /// the socket asks `packet_info`.
     pub async fn receive(
         socket: &UdpSocket,
         buffer: &mut [u8],
+        packet_info: bool,
     ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
+        if !packet_info {
+            let (length, peer) = socket.recv_from(buffer).await?;
+            return Ok((length, peer, None));
+        }
         socket
             .async_io(Interest::READABLE, || receive_now(socket, buffer))
             .await
@@ -812,17 +845,18 @@ mod arrival {
             .as_ref()
             .and_then(peer_of)
             .ok_or_else(|| io::Error::other("a datagram without its sender"))?;
-        let mut reached = None;
+        // The information of IPv4, where both come, names the kind of the address.
+        let (mut v4, mut v6) = (None, None);
         if let Ok(messages) = message.cmsgs() {
             for control in messages {
                 match control {
-                    ControlMessageOwned::Ipv4PacketInfo(info) => reached = Some(Arrival::V4(info)),
-                    ControlMessageOwned::Ipv6PacketInfo(info) => reached = Some(Arrival::V6(info)),
+                    ControlMessageOwned::Ipv4PacketInfo(info) => v4 = Some(Arrival::V4(info)),
+                    ControlMessageOwned::Ipv6PacketInfo(info) => v6 = Some(Arrival::V6(info)),
                     _ => {}
                 }
             }
         }
-        Ok((message.bytes, peer, reached))
+        Ok((message.bytes, peer, v4.or(v6)))
     }
 
     fn peer_of(address: &SockaddrStorage) -> Option<SocketAddr> {
@@ -834,7 +868,8 @@ mod arrival {
             .map(|v6| SocketAddr::V6(SocketAddrV6::from(*v6)))
     }
 
-    /// Sends `bytes` to `peer` from the address the datagram it answers `reached`.
+    /// Sends `bytes` to `peer` from the address the datagram it answers `reached`, where that was
+    /// unicast; else from the address the kernel picks on the interface it came in on.
     pub async fn send(
         socket: &UdpSocket,
         bytes: &[u8],
@@ -845,17 +880,32 @@ mod arrival {
         socket
             .async_io(Interest::WRITABLE, || {
                 let iov = [IoSlice::new(bytes)];
-                let source_v4;
+                let (source_v4, source_v6);
                 let control: &[ControlMessage<'_>] = match &reached {
                     Some(Arrival::V4(info)) => {
+                        // The kernel names the local unicast address in `ipi_spec_dst`, the
+                        // address reached where the datagram was unicast.
                         source_v4 = libc::in_pktinfo {
                             ipi_ifindex: info.ipi_ifindex,
-                            ipi_spec_dst: info.ipi_addr,
+                            ipi_spec_dst: info.ipi_spec_dst,
                             ipi_addr: libc::in_addr { s_addr: 0 },
                         };
                         &[ControlMessage::Ipv4PacketInfo(&source_v4)]
                     }
-                    Some(Arrival::V6(info)) => &[ControlMessage::Ipv6PacketInfo(info)],
+                    Some(Arrival::V6(info)) => {
+                        let reached = Ipv6Addr::from(info.ipi6_addr.s6_addr);
+                        source_v6 = libc::in6_pktinfo {
+                            ipi6_ifindex: info.ipi6_ifindex,
+                            ipi6_addr: libc::in6_addr {
+                                s6_addr: if unicast_v6(reached) {
+                                    reached.octets()
+                                } else {
+                                    Ipv6Addr::UNSPECIFIED.octets()
+                                },
+                            },
+                        };
+                        &[ControlMessage::Ipv6PacketInfo(&source_v6)]
+                    }
                     None => &[],
                 };
                 socket::sendmsg(
@@ -884,7 +934,7 @@ mod arrival {
     pub enum Arrival {}
 
     impl Arrival {
-        pub fn address(self) -> IpAddr {
+        pub fn unicast(self) -> Option<IpAddr> {
             match self {}
         }
     }
@@ -896,6 +946,7 @@ mod arrival {
     pub async fn receive(
         socket: &UdpSocket,
         buffer: &mut [u8],
+        _: bool,
     ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
         let (length, peer) = socket.recv_from(buffer).await?;
         Ok((length, peer, None))
