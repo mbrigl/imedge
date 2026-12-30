@@ -403,12 +403,13 @@ fn a_node_without_traps_drops_the_kept_traps_older_than_72_hours_as_it_starts() 
 }
 
 /// Runs the program after it with a UDP socket bound to a free port of 127.0.0.1 at file
-/// descriptor 3, as systemd passes the socket of `packaging/imedge-traps.socket`: `LISTEN_FDS=1`,
-/// `LISTEN_FDNAMES=traps`, and `LISTEN_PID` its own process, which exec keeps, and writes the
-/// address it bound to its standard error.
+/// descriptor 3, as systemd passes the socket of `packaging/imedge-traps.socket`: bound with
+/// `SO_REUSEADDR`, `LISTEN_FDS=1`, `LISTEN_FDNAMES=traps`, and `LISTEN_PID` its own process, which
+/// exec keeps, and writes the address it bound to its standard error.
 const SOCKET_ACTIVATION: &str = "\
 import os, socket, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(('127.0.0.1', 0))
 print('the stand-in of systemd bound %s:%d' % s.getsockname(), file=sys.stderr, flush=True)
 if s.fileno() != 3:
