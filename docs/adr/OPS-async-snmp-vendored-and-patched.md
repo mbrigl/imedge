@@ -1,6 +1,6 @@
 # OPS-async-snmp-vendored-and-patched: async-snmp is built from a patched copy here, and every consumer names it
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by OPS-async-snmp-from-its-release
 - **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** `vendor/`, the `[patch.crates-io]` and `exclude` entries of `Cargo.toml`, the async-snmp entry of `Cargo.lock`, the SNMP protocol crate `crates/proto-snmp/` with its README and its tests of the patched behaviour, the `[patch.crates-io]` entry of every workspace that builds it, every UDP socket that `proto-snmp` or `imedge-adapter-snmp` binds or takes, and the option `SO_REUSEADDR` on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
