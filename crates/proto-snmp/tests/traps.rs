@@ -338,8 +338,8 @@ fn a_receiver_on_the_ipv4_wildcard_answers_from_the_address_the_inform_reached()
     assert_answered_from_the_address_reached("wildcard-v4", "0.0.0.0:0");
 }
 
-// As the test before, on the dual-stack wildcard, by IPV6_RECVPKTINFO. A host without an IPv6
-// loopback cannot bind `[::]`, and the test says so.
+// As the test before, on the dual-stack wildcard, where IP_PKTINFO names the address an IPv4
+// datagram reached. A host without an IPv6 loopback cannot bind `[::]`, and the test says so.
 // Verifies: G-10, OPS-async-snmp-from-its-release
 #[cfg(target_os = "linux")]
 #[test]
