@@ -34,7 +34,11 @@ the tag `v0.20.2` (`49026fb`), shows:
   (`src/transport/udp.rs`). The changelog of 0.20.2 says the same of every UDP polling endpoint,
   and that "caller-supplied sockets retain their options".
 - **The trap socket.** A standalone notification receiver takes a configured socket by
-  `ListenerSource::udp_socket` (`src/notification/mod.rs`, `src/transport/listener.rs`).
+  `ListenerSource::udp_socket` (`src/notification/mod.rs`, `src/transport/listener.rs`). It
+  sends the response to an Inform before it delivers the Inform, and its admission policy sees no
+  bindings. The socketless `NotificationProcessor` (`src/notification/processor.rs`) hands back
+  the Inform and its response apart. The caller then sends the response only once it has taken
+  the trap, as the receiver of the copy let it.
 
 The cost: the releases 0.19 and 0.20 change the interface in 39 places that the changelog marks
 as breaking. A trial build of `proto-snmp` against 0.20.2 on 2026-12-29 failed with 12 errors in
@@ -85,8 +89,9 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
    - A failure to clear the option must fail the take, as a socket of the wrong type does.
    - The socket the node binds itself for `[traps] listen` binds without the option, as clause 5
      asks.
-7. **The trap receiver** must hand the socket it keeps to async-snmp as a configured socket of
-   the release. It must bind no socket of its own for that purpose.
+7. **The trap receiver** must keep its socket and read each datagram itself. It must hand each
+   datagram to the socketless notification processor of the release. It must send the response
+   to an Inform only once the caller has taken its trap. It must bind no socket of its own.
 
 **The consumers**
 
@@ -115,6 +120,10 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
   ADR, as long as it needs no dev-dependency.
 
 ## Alternatives considered
+
+- **Hand the trap socket to the managed notification receiver of the release.** It holds the
+  socket and answers each Inform itself. Rejected: it acknowledges an Inform before the caller
+  takes its trap. An Inform the intake refuses or cannot queue would be acknowledged and lost.
 
 - **Keep the copy and move it to 0.20.2 with no change.** It keeps `vendor/` and the patch entry
   for every consumer, and holds nothing the release lacks. Rejected: the copy costs 107,000 lines
@@ -187,8 +196,9 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
   `crates/imedge-adapter-systemd/tests/activation.rs` holds clause 6. A stand-in for systemd
   passes a UDP socket named `traps` bound with `SO_REUSEADDR`. After the take, the test requires
   the option off and a dual-stack bind with the option on the port to fail with `EADDRINUSE`.
-- The tests of the trap receiver in `crates/imedge-adapter-snmp/tests/traps.rs` hold clause 7:
-  they receive on the socket they hand the receiver.
+- The tests of the trap receiver in `crates/imedge-adapter-snmp/tests/traps.rs` and
+  `crates/proto-snmp/tests/traps.rs` hold clause 7. They receive on the socket they hand the
+  receiver, and an Inform the caller refuses or cannot queue stays unacknowledged.
 
 Each of these tests and the script cites this ADR with `Verifies:`.
 
