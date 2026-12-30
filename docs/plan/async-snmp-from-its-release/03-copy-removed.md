@@ -3,7 +3,8 @@
 ## What to build
 
 The workspace builds on async-snmp 0.20.2 alone. The copy under `vendor/`, its patch entry, and
-the second dependency name of the earlier tickets are gone. The tests that built messages or
+the second dependency name of the earlier tickets, in `proto-snmp` and in the dev-dependencies of
+the SNMP adapter, are gone. The tests that built messages or
 agents with the copy build them with the release: the padding tests, and the stand-in agents of
 the SNMP adapter. A workspace outside this repository builds the protocol crates by the one
 dependency entry the README states, and the outside consumer check proves it in `nuc gate`. The

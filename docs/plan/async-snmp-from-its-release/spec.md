@@ -79,9 +79,10 @@ throughput. The discovery solution can take the new revision without a change to
   beside the copy. The client side moves first, the trap receiver second. Until the trap receiver
   moves, it keeps its own conversions and key cache in the copy's types. The last ticket drops the
   copy and the second name.
-- The trap receiver hands the one socket it keeps to the release as a configured socket. It builds
-  each notification receiver on a duplicate of that socket, as
-  OPS-trap-socket-passed-by-systemd asks.
+- The trap receiver keeps its one socket and reads each datagram itself, as
+  OPS-trap-socket-passed-by-systemd asks. It hands each datagram to the socketless notification
+  processor of the release, and sends the response to an Inform only once the caller has taken
+  its trap. When the users change, it builds a new processor, not a new receiver on a duplicate.
 - `proto-snmp` decodes with a configuration that accepts a whole block of DES and 3DES padding,
   the release's default.
 - Where the release now does what `proto-snmp` does itself, such as the cache of engines or the

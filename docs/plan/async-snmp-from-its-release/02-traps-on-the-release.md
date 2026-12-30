@@ -3,9 +3,11 @@
 ## What to build
 
 The edge node receives SNMP v1, v2c, and v3 traps and informs through async-snmp 0.20.2. The trap
-receiver hands the one socket it keeps, the socket systemd passes or the one it binds for
-`[traps] listen`, to the release as a configured socket. It builds each notification receiver on
-a duplicate of that socket and binds no socket of its own. Its users of SNMPv3 and their keys
+receiver keeps the one socket it has, the socket systemd passes or the one it binds for
+`[traps] listen`, and reads each datagram itself. It hands each datagram to the socketless
+notification processor of the release and sends what the processor answers on that socket: a
+Report, or the response to an Inform once the caller has taken its trap. When the users change it
+builds a new processor. It binds no socket of its own. Its users of SNMPv3 and their keys
 reach the release in its words. The conversions and the key cache that the trap receiver kept in
 the copy's types since ticket 01 go. After this ticket no code of `proto-snmp` names the copy;
 only tests may still build messages or agents with it.
@@ -36,10 +38,13 @@ only tests may still build messages or agents with it.
   `crates/proto-snmp/src/keys.rs`, `crates/proto-snmp/src/convert.rs`,
   `crates/proto-snmp/tests/traps.rs`, `crates/imedge-adapter-snmp/tests/traps.rs`,
   `crates/imedge-adapter-systemd/tests/activation.rs`
-- The proposed ADR OPS-async-snmp-from-its-release, clauses 5, 6, and 7; it binds this work.
-- OPS-trap-socket-passed-by-systemd §3 and §4: the one socket, its duplicates, and its take.
+- The proposed ADR OPS-async-snmp-from-its-release, clauses 5, 6, and 7, and its alternative of
+  the managed receiver; it binds this work.
+- OPS-trap-socket-passed-by-systemd §3 and §4: the one socket and its take.
 - The changelog of async-snmp from 0.19.0 to 0.20.2, its sections on notifications, receivers,
   `NotificationRoleConfig`, `UsmUserEntry`, `AuthoritativeEngine`, and adopted sockets.
+- The example `examples/notification_socketless.rs` of the release and its migration guide
+  `docs/migrations/0.20.md`, section *Control Inform acknowledgements*.
 - The glossary: *trap*, *trap stream*, *edge node*.
 - The golden path: the client side as ticket 01 moved it, for the translation of credentials into
   the release's words.
@@ -66,7 +71,7 @@ Review: own. The ticket touches the SNMPv3 users of the trap receiver and their 
   it. The passing tests and `nuc gate` prove it right.
 - **The stop:** the session hands off, with its state written into this ticket, when one of these
   holds:
-  - the release cannot take the kept socket or a duplicate of it, so that the receiver would have
-    to bind a socket of its own;
+  - the socketless processor cannot answer a datagram of the kept socket, so that the receiver
+    would have to bind a socket of its own or hand it to the managed receiver;
   - the release forces a change of a public item of `proto-snmp`;
   - a trap or activation test still fails after three attempts at the same cause.
