@@ -47,7 +47,8 @@ trap receiver and the removal of the copy build on it.
   types until ticket 02),
   `crates/proto-snmp/tests/`,
   `crates/imedge-adapter-snmp/tests/`, `Cargo.lock`, `deny.toml`
-- The proposed ADR OPS-async-snmp-from-its-release, clauses 1, 3, 5, and 9; it binds this work.
+- The proposed ADR OPS-async-snmp-from-its-release, clauses 1, 3, 5, and 9; it binds this work,
+  which starts once the maintainer has reviewed it.
 - OPS-one-crate-per-port §1 for the features of async-snmp.
 - The changelog of async-snmp from 0.19.0 to 0.20.2, its sections on the transport, the client,
   SNMPv3, and the errors.
@@ -57,8 +58,7 @@ trap receiver and the removal of the copy build on it.
 
 ## Blocked by
 
-- None (can start immediately), once the maintainer has reviewed OPS-async-snmp-from-its-release
-  and the plan is on `main`.
+- None (can start immediately)
 
 ## Mode
 
