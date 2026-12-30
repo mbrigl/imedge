@@ -221,10 +221,14 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
 - The tests of the trap receiver in `crates/imedge-adapter-snmp/tests/traps.rs` and
   `crates/proto-snmp/tests/traps.rs` hold clause 7. They receive on the socket they hand the
   receiver, and an Inform the caller refuses or cannot queue stays unacknowledged.
+- `a_receiver_on_the_ipv4_wildcard_answers_from_the_address_the_inform_reached` and
+  `a_receiver_on_the_dual_stack_wildcard_answers_from_the_address_the_inform_reached` in
+  `crates/proto-snmp/tests/traps.rs` hold the reply source of clause 7 on Linux: an Inform to
+  127.0.0.2 is answered from it, and one to the broadcast address from a unicast address.
 
 Each of these tests and the script cites this ADR with `Verifies:`.
 
-**Not mechanically decidable:**
+**Not mechanically decidable:** these parts, since no test of this workspace can reach them:
 
 - a failure to clear the option on the trap socket cannot be caused from outside the process. The
   review checks that path of clause 6 by reading;
