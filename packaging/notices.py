@@ -6,13 +6,13 @@ It carries clause 4 of OPS-node-and-hub-released-apart.
 packaging/release.sh runs it once per archive. For each program, given as <package> or
 <package>+<feature>, it asks 'cargo tree' for the crates the program links for the target: the
 normal dependencies, without proc-macros and build dependencies, which run at build time and are
-not shipped. It leaves out the crates of this workspace, whose licence is LICENSE, but keeps a
-crate built from a patched copy under vendor/. For every other crate it copies the licence files
-from the crate's source directory, as 'cargo metadata' names it: every file whose name starts
-with LICENSE, LICENCE, COPYING, COPYRIGHT, NOTICE, or UNLICENSE, and every file in a directory
-so named, such as LICENSES/. A crate without such a file is
-refused, so that no crate ships without its notice. Each distinct text is printed once, under the
-list of the crates that carry it.
+not shipped. It leaves out the crates of this workspace under crates/, whose licence is LICENSE,
+but keeps a workspace member outside crates/, such as a copy under vendor/. For every other crate
+it copies the licence files from the crate's source directory, as 'cargo metadata' names it:
+every file whose name starts with LICENSE, LICENCE, COPYING, COPYRIGHT, NOTICE, or UNLICENSE, and
+every file in a directory so named, such as LICENSES/. A crate without such a file is refused, so
+that no crate ships without its notice. Each distinct text is printed once, under the list of the
+crates that carry it.
 
 The Rust standard library is noticed by COPYRIGHT-library.html of the toolchain; the musl C library
 and libunwind, which the musl targets link statically, by musl-COPYRIGHT and libunwind-LICENSE.TXT

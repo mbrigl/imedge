@@ -2175,14 +2175,30 @@ fn protocol_packages() -> Vec<Package> {
     found
 }
 
-/// Whether the section `[patch.crates-io]` of the workspace's manifest names async-snmp.
+/// Whether the workspace's manifest patches async-snmp from crates.io: a key `async-snmp`, quoted
+/// or not, in the section `[patch.crates-io]`, or a section `[patch.crates-io.async-snmp]`.
 fn async_snmp_patched(manifest: &str) -> bool {
     let mut in_patch = false;
     for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {
-            in_patch = line == "[patch.crates-io]";
-        } else if in_patch && line.starts_with("async-snmp") {
-            return true;
+            let section: String = line
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '"')
+                .collect();
+            if section == "[patch.crates-io.async-snmp]" {
+                return true;
+            }
+            in_patch = section == "[patch.crates-io]";
+        } else if in_patch {
+            let key = line
+                .split('=')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_matches('"');
+            if key == "async-snmp" {
+                return true;
+            }
         }
     }
     false
@@ -2311,6 +2327,9 @@ fn a_protocol_crate_without_its_licence_or_notices_is_found() {
     assert!(!async_snmp_patched(
         "[patch.crates-io]\nother = \"1\"\n[dependencies]\nasync-snmp = \"0.18\"\n"
     ));
+    assert!(!async_snmp_patched(
+        "[patch.crates-io]\nasync-snmp-derive = { path = \"x\" }\n"
+    ));
 }
 
 /// The source of async-snmp that OPS-async-snmp-from-its-release §1 asks Cargo.lock to name.
@@ -2343,13 +2362,18 @@ fn locked_async_snmp(lock: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A version `major.minor.patch` as numbers, its pre-release or build part left out; None for
-/// one of another form.
-fn version_numbers(version: &str) -> Option<(u64, u64, u64)> {
-    let plain = version.split(['-', '+']).next()?;
-    let mut parts = plain.split('.').map(str::parse::<u64>);
+/// A version `major.minor.patch` as numbers, its build part left out, and whether it carries a
+/// pre-release part, which comes before the release of its numbers; None for one of another form.
+fn version_numbers(version: &str) -> Option<((u64, u64, u64), bool)> {
+    let plain = version.split('+').next()?;
+    let (numbers, pre) = plain
+        .split_once('-')
+        .map_or((plain, false), |(n, _)| (n, true));
+    let mut parts = numbers.split('.').map(str::parse::<u64>);
     match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch)), None) => Some((major, minor, patch)),
+        (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch)), None) => {
+            Some(((major, minor, patch), pre))
+        }
         _ => None,
     }
 }
@@ -2362,13 +2386,20 @@ fn release_violations(lock: &str, manifest: &str, vendor: bool) -> Vec<String> {
     if locked.is_empty() {
         found.push("Cargo.lock names no async-snmp".to_owned());
     }
+    if locked.len() > 1 {
+        found.push(format!(
+            "Cargo.lock names async-snmp {} times",
+            locked.len()
+        ));
+    }
     for (version, source) in locked {
         if source != CRATES_IO {
             found.push(format!(
                 "Cargo.lock names async-snmp {version} from {source:?}, not from crates.io"
             ));
         }
-        if version_numbers(&version).is_none_or(|v| v < ASYNC_SNMP_FLOOR) {
+        let below = |(v, pre)| v < ASYNC_SNMP_FLOOR || (pre && v == ASYNC_SNMP_FLOOR);
+        if version_numbers(&version).is_none_or(below) {
             found.push(format!(
                 "Cargo.lock names async-snmp {version}, below 0.20.2"
             ));
@@ -2414,7 +2445,7 @@ fn a_copy_a_patch_or_an_older_release_of_async_snmp_is_found() {
         release_violations(&later, manifest, false),
         Vec::<String>::new()
     );
-    let cases: [(String, &str, bool, &[&str]); 6] = [
+    let cases: [(String, &str, bool, &[&str]); 10] = [
         (
             package("0.18.1", None),
             manifest,
@@ -2447,6 +2478,30 @@ fn a_copy_a_patch_or_an_older_release_of_async_snmp_is_found() {
             &["Cargo.toml patches async-snmp under [patch.crates-io]"],
         ),
         (release.clone(), manifest, true, &["vendor/ exists"]),
+        (
+            package("0.20.2-rc.1", Some(CRATES_IO)),
+            manifest,
+            false,
+            &["Cargo.lock names async-snmp 0.20.2-rc.1, below 0.20.2"],
+        ),
+        (
+            format!("{release}{}", package("0.21.0", Some(CRATES_IO))),
+            manifest,
+            false,
+            &["Cargo.lock names async-snmp 2 times"],
+        ),
+        (
+            release.clone(),
+            "[patch.crates-io]\n\"async-snmp\" = { git = \"https://example.com/a\" }\n",
+            false,
+            &["Cargo.toml patches async-snmp under [patch.crates-io]"],
+        ),
+        (
+            release.clone(),
+            "[patch.crates-io.async-snmp]\npath = \"vendor/async-snmp\"\n",
+            false,
+            &["Cargo.toml patches async-snmp under [patch.crates-io]"],
+        ),
         (
             other.to_owned(),
             manifest,

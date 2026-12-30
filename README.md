@@ -97,9 +97,10 @@ included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml
   `HEAD` in the one dependency entry of
   [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md), with no patch entry, and runs
   the tests of `proto-icmp` and `proto-snmp` there, the test of the padding of async-snmp among
-  them (G-13). It runs offline, in about 20 seconds, from the crates
-  the workspace's build put in Cargo's cache, and `nuc gate` runs it. Each run leaves a checkout
-  of the commit, about 33 MB, in `$CARGO_HOME/git`, which Cargo's automatic gc should trim
+  them (G-13). It runs offline, in about 20 seconds, from the crates in Cargo's cache, and
+  `nuc gate` runs it. In a fresh clone, run `cargo fetch --locked` once first, as CI does. Each
+  run leaves a checkout of the commit, about 33 MB, in `$CARGO_HOME/git`, which Cargo's automatic
+  gc should trim.
 - **Mutation testing:** `scripts/sensor-mutants.sh [<base> [<head>]]` runs cargo-mutants
   (`cargo install --locked cargo-mutants`) on the functions the commits from the merge base with
   `main`, or from `<base>`, changed, and lists the mutants that survive; on instruction only.

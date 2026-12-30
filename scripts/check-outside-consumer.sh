@@ -14,18 +14,18 @@
 # README whose entry has another form, or whose section names a patch entry, fails here. It builds
 # HEAD, not the working tree: commit a change first.
 #
-# It needs no network. The registry's crates come from the local cache of Cargo, by --offline,
-# which the workspace's build fills: the outside workspace needs no crate the workspace lacks. So
-# a [[check]] table of nuc.toml declares it (OPS-uncached-crate-check-on-instruction §4), and CI
-# fetches the workspace's crates before nuc gate runs. Cargo refuses to fetch a git dependency in
-# offline mode, even from a file:// URL, unless its cache holds the commit already. So one 'cargo
-# fetch' first copies the commit from the clone into Cargo's git cache, with crates.io replaced
-# by an empty directory, and stops at the first crate of crates.io, as it must. That Cargo copies
-# the git dependency before it reads crates.io is the behaviour of cargo 1.100.0, which
-# rust-toolchain.toml pins, not a documented one. The git cache of CARGO_HOME keeps the commit,
-# as it does for any git dependency. The workspace, its lock file, and its target directory,
-# where the crates and their dependencies build in about 20 seconds in the Dev Container, live in
-# a temporary directory, which the script removes on exit.
+# It needs no network. The registry's crates come from the local cache of Cargo, by --offline, which
+# 'cargo fetch --locked' fills: the outside workspace needs no crate the workspace lacks. So a
+# [[check]] table of nuc.toml declares it (OPS-uncached-crate-check-on-instruction §4). In a fresh
+# clone, run 'cargo fetch --locked' once first, as CI does before nuc gate runs. Cargo refuses to
+# fetch a git dependency in offline mode, even from a file:// URL, unless its cache holds the commit
+# already. So one 'cargo fetch' first copies the commit from the clone into Cargo's git cache, with
+# crates.io replaced by an empty directory, and stops at the first crate of crates.io, as it must.
+# That Cargo copies the git dependency before it reads crates.io is the behaviour of cargo 1.100.0,
+# which rust-toolchain.toml pins, not a documented one. The git cache of CARGO_HOME keeps the
+# commit, as it does for any git dependency. The workspace, its lock file, and its target directory,
+# where the crates and their dependencies build in about 20 seconds in the Dev Container, live in a
+# temporary directory, which the script removes on exit.
 #
 # Verifies: G-13, OPS-async-snmp-from-its-release
 #
