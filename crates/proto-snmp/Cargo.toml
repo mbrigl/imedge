@@ -19,6 +19,9 @@ testing = []
 # The RustCrypto backend, without the mib and crypto-fips features (OPS-one-crate-per-port
 # §1). A workspace that builds this crate patches it (OPS-async-snmp-vendored-and-patched).
 async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
+# The release from crates.io, under a second name while the trap receiver stays on the copy
+# (OPS-async-snmp-from-its-release §1; the second name goes with the copy).
+async-snmp-release = { package = "async-snmp", version = "0.20.2", default-features = false, features = ["crypto-rustcrypto"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 # No dev-dependency: a workspace that builds this crate from a git dependency runs its tests,

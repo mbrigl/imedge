@@ -40,8 +40,8 @@ use async_snmp::{
 };
 use tokio::sync::watch;
 
-use crate::convert;
-use crate::keys::KeyCache;
+use self::copy as convert;
+use self::copy::KeyCache;
 use crate::words::{Oid, Security, Value, VarBind};
 
 /// How often the receiver looks for changed users and takes the counts of async-snmp.
@@ -621,6 +621,155 @@ pub fn des_state(engine: &AuthoritativeEngine) -> io::Result<DesSaltState> {
         None => DesSaltState::install(none).map_err(|e| io::Error::other(e.to_string()))?,
     };
     Ok(state)
+}
+
+/// The conversions and the key cache of the trap receiver in the types of the copy of async-snmp,
+/// while the client side runs on the release; they go when the receiver moves to the release.
+mod copy {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use async_snmp::{MasterKeys, Value};
+    use tokio::sync::OnceCell;
+
+    use crate::lock;
+    use crate::words::VarBind;
+    use crate::words::{AuthProtocol, Oid, PrivProtocol, Secret, Security, Value as SnmpValue};
+
+    pub fn oid_of(oid: &async_snmp::Oid) -> Oid {
+        Oid::new(oid.arcs().to_vec())
+    }
+
+    pub fn varbind(varbind: async_snmp::VarBind) -> VarBind {
+        VarBind {
+            oid: oid_of(&varbind.oid),
+            value: value(varbind.value),
+        }
+    }
+
+    fn value(value: Value) -> SnmpValue {
+        match value {
+            Value::Integer(i) => SnmpValue::Integer(i),
+            Value::OctetString(b) => SnmpValue::OctetString(b.to_vec()),
+            Value::Null => SnmpValue::Null,
+            Value::ObjectIdentifier(o) => SnmpValue::ObjectIdentifier(oid_of(&o)),
+            Value::IpAddress(a) => SnmpValue::IpAddress(a),
+            Value::Counter32(n) => SnmpValue::Counter32(n),
+            // Gauge32 and Unsigned32 share their BER tag (RFC 2578 §7.1.11).
+            Value::Gauge32(n) | Value::UInteger32(n) => SnmpValue::Gauge32(n),
+            Value::TimeTicks(n) => SnmpValue::TimeTicks(n),
+            Value::Opaque(b) => SnmpValue::Opaque(b.to_vec()),
+            Value::Counter64(n) => SnmpValue::Counter64(n),
+            Value::NoSuchObject => SnmpValue::NoSuchObject,
+            Value::NoSuchInstance => SnmpValue::NoSuchInstance,
+            Value::EndOfMibView => SnmpValue::EndOfMibView,
+            Value::Nsap(b) => SnmpValue::Other {
+                tag: 0x45,
+                data: b.to_vec(),
+            },
+            Value::Unknown { tag, data } => SnmpValue::Other {
+                tag,
+                data: data.to_vec(),
+            },
+            other => SnmpValue::Other {
+                tag: 0,
+                data: other.to_string().into_bytes(),
+            },
+        }
+    }
+
+    fn auth(protocol: AuthProtocol) -> async_snmp::AuthProtocol {
+        match protocol {
+            AuthProtocol::Md5 => async_snmp::AuthProtocol::Md5,
+            AuthProtocol::Sha1 => async_snmp::AuthProtocol::Sha1,
+            AuthProtocol::Sha224 => async_snmp::AuthProtocol::Sha224,
+            AuthProtocol::Sha256 => async_snmp::AuthProtocol::Sha256,
+            AuthProtocol::Sha384 => async_snmp::AuthProtocol::Sha384,
+            AuthProtocol::Sha512 => async_snmp::AuthProtocol::Sha512,
+        }
+    }
+
+    fn privacy(protocol: PrivProtocol) -> async_snmp::PrivProtocol {
+        match protocol {
+            PrivProtocol::Des => async_snmp::PrivProtocol::Des,
+            PrivProtocol::TripleDes => async_snmp::PrivProtocol::Des3,
+            PrivProtocol::Aes128 => async_snmp::PrivProtocol::Aes128,
+            PrivProtocol::Aes192 => async_snmp::PrivProtocol::Aes192Blumenthal,
+            PrivProtocol::Aes256 => async_snmp::PrivProtocol::Aes256Blumenthal,
+            PrivProtocol::Aes192C => async_snmp::PrivProtocol::Aes192Reeder,
+            PrivProtocol::Aes256C => async_snmp::PrivProtocol::Aes256Reeder,
+        }
+    }
+
+    /// The most credentials the cache holds; past that it starts again empty.
+    const CAPACITY: usize = 10_000;
+
+    type Key = (AuthProtocol, Secret, Option<(PrivProtocol, Secret)>);
+
+    /// The master keys of each SNMPv3 user of the receiver, derived once, as `crate::keys` does
+    /// for the client.
+    #[derive(Default)]
+    pub struct KeyCache {
+        cells: Mutex<HashMap<Key, Arc<OnceCell<MasterKeys>>>>,
+    }
+
+    impl KeyCache {
+        pub async fn master_keys(
+            &self,
+            security: &Security,
+        ) -> Result<MasterKeys, Box<async_snmp::Error>> {
+            let key: Key = match security {
+                Security::NoAuthNoPriv => {
+                    return Err(async_snmp::Error::Config(
+                        "a user without authentication has no keys".into(),
+                    )
+                    .boxed());
+                }
+                Security::AuthNoPriv {
+                    auth,
+                    auth_password,
+                } => (*auth, auth_password.clone(), None),
+                Security::AuthPriv {
+                    auth,
+                    auth_password,
+                    privacy,
+                    priv_password,
+                } => (
+                    *auth,
+                    auth_password.clone(),
+                    Some((*privacy, priv_password.clone())),
+                ),
+            };
+            let cell = {
+                let mut cells = lock(&self.cells);
+                if cells.len() >= CAPACITY && !cells.contains_key(&key) {
+                    cells.clear();
+                }
+                Arc::clone(cells.entry(key.clone()).or_default())
+            };
+            cell.get_or_try_init(|| async move {
+                tokio::task::spawn_blocking(move || derive(&key))
+                    .await
+                    .map_err(|e| async_snmp::Error::Config(e.to_string().into()).boxed())?
+            })
+            .await
+            .cloned()
+        }
+    }
+
+    fn derive(key: &Key) -> Result<MasterKeys, Box<async_snmp::Error>> {
+        let (protocol, password, privacy_key) = key;
+        let crypto =
+            |e: async_snmp::v3::CryptoError| async_snmp::Error::Config(e.to_string().into());
+        let mut keys =
+            MasterKeys::new(auth(*protocol), password.expose().as_bytes()).map_err(crypto)?;
+        if let Some((protocol, password)) = privacy_key {
+            keys = keys
+                .with_privacy(privacy(*protocol), password.expose().as_bytes())
+                .map_err(crypto)?;
+        }
+        Ok(keys)
+    }
 }
 
 #[cfg(test)]

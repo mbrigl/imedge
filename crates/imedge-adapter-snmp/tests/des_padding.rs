@@ -2,7 +2,7 @@
 //!
 //! pysnmp pads the scoped PDU of DES and 3DES with `8 - len % 8` octets, so a scoped PDU that is a
 //! multiple of 8 octets long gets a whole block. async-snmp 0.18.1 refused more than 7 octets and
-//! dropped such an answer; the vendored copy under `vendor/async-snmp` accepts it. This test pins
+//! dropped such an answer; the release 0.20.2, which the client runs on, accepts it. This test pins
 //! the case that showed the defect: snmpsim with an engine ID of 21 octets answers a get of
 //! sysDescr in context `simulated-device` with a scoped PDU of 88 octets when the request-id is
 //! three octets long in BER. It runs alone in its process, since it moves the request-id counter
@@ -26,13 +26,14 @@ const ENGINE_ID: &[u8] = b"\x80\x00\x4f\xb8\x05padding-pinned16";
 /// The request-ids of three octets in BER, with room for the requests of the test above them.
 const THREE_OCTETS: std::ops::RangeInclusive<i32> = 0x8000..=0x7f_ffff - 10_000;
 
-/// Advances the request-id counter of async-snmp into `THREE_OCTETS`. It rises by one per
+/// Advances the request-id counter of the release of async-snmp, which the client's requests draw
+/// from, into `THREE_OCTETS`. It rises by one per
 /// request-id and wraps, so the loop ends within 2^31 steps. From the random seed that takes
 /// about 12 seconds on average and 25 at most in a debug build, measured at 3 seconds per 2^28
 /// steps; the test starts snmpsim meanwhile.
 fn advance_into_three_octets() -> i32 {
     loop {
-        let id = async_snmp::transport::alloc_request_id();
+        let id = async_snmp_release::transport::alloc_request_id();
         if THREE_OCTETS.contains(&id) {
             return id;
         }
@@ -91,7 +92,7 @@ fn des_and_3des_answers_with_a_whole_padding_block_are_read() {
         })
         .collect();
     let answers = collector.query(&SnmpOperation::Get(vec![oid(SYS_DESCR)]), &targets);
-    let last = async_snmp::transport::alloc_request_id();
+    let last = async_snmp_release::transport::alloc_request_id();
     assert!(
         THREE_OCTETS.contains(&last),
         "the request-ids left three octets: {last:#x}"

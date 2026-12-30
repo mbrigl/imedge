@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use async_snmp::v3::DesSaltState;
 use async_snmp::{Client, UdpHandle};
+use async_snmp_release as async_snmp;
 use tokio::sync::OnceCell;
 
 use crate::lock;

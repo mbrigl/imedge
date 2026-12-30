@@ -4,7 +4,7 @@
 //! async-snmp 0.18.1 binds its client sockets with `SO_REUSEADDR`. On Linux another socket with
 //! that option may then bind the same port, by chance at an ephemeral bind or on purpose, and the
 //! later socket receives every answer to it: the adapter loses its answers, and the other socket
-//! reads them, communities included (Q-4). The vendored copy binds them without the option.
+//! reads them, communities included (Q-4). The release 0.20.2 binds them without the option.
 //!
 //! The test learns the ports of the adapter's sockets from the UDP sockets of its own process, in
 //! `/proc/self/fd` and `/proc/self/net/udp6` and `udp`. It runs alone in its test binary, so that

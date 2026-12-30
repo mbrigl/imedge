@@ -5,8 +5,9 @@ use std::net::SocketAddr;
 use crate::words::{
     AuthProtocol, Error as SnmpError, Oid, PrivProtocol, Value as SnmpValue, VarBind,
 };
-use async_snmp::v3::{PrivacyError, ReportStatus};
-use async_snmp::{Error, Value};
+use async_snmp_release as async_snmp;
+use async_snmp_release::v3::{PrivacyError, ReportStatus};
+use async_snmp_release::{Error, SnmpErrorLocation, Value};
 
 pub fn oid(oid: &Oid) -> async_snmp::Oid {
     async_snmp::Oid::from_slice(oid.arcs())
@@ -103,7 +104,7 @@ pub fn staleness(error: &Error) -> Staleness {
     match error {
         Error::SharedOperation { source } => staleness(source),
         Error::Exchange { source, .. } => staleness(source),
-        Error::Timeout { .. } => Staleness::Timeout,
+        Error::Timeout(_) => Staleness::Timeout,
         Error::Auth { .. } => Staleness::Stale,
         Error::Report { status, .. } => match **status {
             ReportStatus::UnknownEngineId { .. }
@@ -122,7 +123,7 @@ pub fn error(target: SocketAddr, error: &Error) -> SnmpError {
     match error {
         Error::SharedOperation { source } => self::error(target, source),
         Error::Exchange { source, .. } => self::error(target, source),
-        Error::Timeout { .. } => SnmpError::Timeout { target },
+        Error::Timeout(_) => SnmpError::Timeout { target },
         Error::Auth { .. } => credential("the answer failed authentication"),
         Error::Report { status, .. } => match **status {
             ReportStatus::UnknownUserName { .. } => credential("unknown user"),
@@ -133,14 +134,21 @@ pub fn error(target: SocketAddr, error: &Error) -> SnmpError {
             }
             _ => failed(target, error),
         },
-        Error::Snmp { status, index, .. } => SnmpError::Agent {
+        Error::Snmp {
+            status, location, ..
+        } => SnmpError::Agent {
             target,
             status: status.to_string(),
             code: status.as_i32(),
-            index: *index,
+            index: index(location),
         },
         _ => failed(target, error),
     }
+}
+
+/// The index the agent sent, as 0.18 gave it: zero for a negative one.
+fn index(location: &SnmpErrorLocation) -> u32 {
+    location.raw_index().try_into().unwrap_or(0)
 }
 
 fn failed(target: SocketAddr, error: &Error) -> SnmpError {
@@ -186,11 +194,11 @@ mod tests {
             source: std::sync::Arc::new(report(ReportStatus::UnknownEngineId { counter: 1 })),
         };
         assert_eq!(staleness(&wrapped), Staleness::Stale);
-        let timeout = Error::Timeout {
+        let timeout = Error::Timeout(async_snmp::Timeout::new(
             target,
-            elapsed: std::time::Duration::from_secs(1),
-            retries: 0,
-        };
+            std::time::Duration::from_secs(1),
+            0,
+        ));
         assert_eq!(staleness(&timeout), Staleness::Timeout);
         let fresh = [
             report(ReportStatus::UnknownUserName { counter: 1 }),

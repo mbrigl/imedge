@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use async_snmp::message::CommunityMessage;
 use async_snmp::pdu::{PduType, RequestPdu};
 use async_snmp::{DecodeConfig, Version};
+use async_snmp_release as async_snmp;
 
 use crate::convert;
 use crate::words::{Oid, Secret, VarBind};
