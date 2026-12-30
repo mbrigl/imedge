@@ -244,8 +244,8 @@ crates nor the domain and application logic those crates touch depend on them.
 - The scale of Q-6 is the expected size of an installation; the benchmarks use it together with
   the PHP baseline.
 - The Rust crate `async-snmp` stays maintained; it is used behind a port so that it can be
-  replaced. Its local patch reaches a consumer of the SNMP protocol crate only through that
-  consumer's own patch entry, until a release of async-snmp makes the patch unnecessary.
+  replaced. Its releases on crates.io carry what the SNMP protocol crate needs, so that the crate
+  and each of its consumers build on a release without a copy or a patch entry.
 - The discovery solution is written in Rust and can take a crate from a git repository.
 - The PHP project keeps its external interfaces stable while installations move to the Rust
   node and hub.
