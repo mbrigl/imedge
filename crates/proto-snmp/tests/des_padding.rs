@@ -180,7 +180,7 @@ fn start_agent() -> (SocketAddr, JoinHandle<()>) {
     (address, agent)
 }
 
-// Verifies: OPS-async-snmp-vendored-and-patched
+// Verifies: OPS-async-snmp-from-its-release
 #[test]
 fn des_and_3des_answers_with_a_whole_padding_block_are_read() {
     let (address, _agent) = start_agent();

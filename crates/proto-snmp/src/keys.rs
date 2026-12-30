@@ -6,8 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use async_snmp_release as async_snmp;
-use async_snmp_release::MasterKeys;
+use async_snmp::MasterKeys;
 use tokio::sync::OnceCell;
 
 use crate::convert;
@@ -123,7 +122,7 @@ mod tests {
 
     /// The values of each member `name` of the vectors, in their order. The file holds one member
     /// per line, so a line is read without a parser of JSON, which would be a dev-dependency
-    /// (OPS-async-snmp-vendored-and-patched §10).
+    /// (OPS-async-snmp-from-its-release §9).
     fn members<'a>(vectors: &'a str, name: &str) -> Vec<&'a str> {
         let start = format!("\"{name}\": \"");
         vectors

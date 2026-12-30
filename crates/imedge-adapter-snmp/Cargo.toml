@@ -22,12 +22,10 @@ testing = ["proto-snmp/testing"]
 imedge-adapter-snmp = { workspace = true, features = ["testing"] }
 bytes.workspace = true
 uuid.workspace = true
-# OPS-one-crate-per-port §1: the RustCrypto backend, without the mib and crypto-fips features;
-# the tests build the agent and the messages of async-snmp.
-async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto", "agent"] }
-# The release the client of proto-snmp runs on, for the request-id counter its requests draw
-# from (OPS-async-snmp-from-its-release §1); the second name goes with the copy.
-async-snmp-release = { package = "async-snmp", version = "0.20.2", default-features = false, features = ["crypto-rustcrypto"] }
+# The release proto-snmp runs on (OPS-async-snmp-from-its-release §1), with the RustCrypto
+# backend and without the mib and crypto-fips features (OPS-one-crate-per-port §1); the tests
+# build the agent and the messages of async-snmp.
+async-snmp = { version = "0.20.2", default-features = false, features = ["crypto-rustcrypto", "agent"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["fmt", "std"] }

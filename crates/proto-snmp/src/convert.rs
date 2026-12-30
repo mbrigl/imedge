@@ -5,9 +5,8 @@ use std::net::SocketAddr;
 use crate::words::{
     AuthProtocol, Error as SnmpError, Oid, PrivProtocol, Value as SnmpValue, VarBind,
 };
-use async_snmp_release as async_snmp;
-use async_snmp_release::v3::{PrivacyError, ReportStatus};
-use async_snmp_release::{Error, SnmpErrorLocation, Value};
+use async_snmp::v3::{PrivacyError, ReportStatus};
+use async_snmp::{Error, SnmpErrorLocation, Value};
 
 pub fn oid(oid: &Oid) -> async_snmp::Oid {
     async_snmp::Oid::from_slice(oid.arcs())

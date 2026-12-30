@@ -33,7 +33,7 @@ const THREE_OCTETS: std::ops::RangeInclusive<i32> = 0x8000..=0x7f_ffff - 10_000;
 /// steps; the test starts snmpsim meanwhile.
 fn advance_into_three_octets() -> i32 {
     loop {
-        let id = async_snmp_release::transport::alloc_request_id();
+        let id = async_snmp::transport::alloc_request_id();
         if THREE_OCTETS.contains(&id) {
             return id;
         }
@@ -53,7 +53,7 @@ fn answer_length(request_id: i32) -> usize {
         .len()
 }
 
-// Verifies: G-2, OPS-async-snmp-vendored-and-patched
+// Verifies: G-2, OPS-async-snmp-from-its-release
 #[test]
 fn des_and_3des_answers_with_a_whole_padding_block_are_read() {
     let advance = std::thread::spawn(advance_into_three_octets);
@@ -92,7 +92,7 @@ fn des_and_3des_answers_with_a_whole_padding_block_are_read() {
         })
         .collect();
     let answers = collector.query(&SnmpOperation::Get(vec![oid(SYS_DESCR)]), &targets);
-    let last = async_snmp_release::transport::alloc_request_id();
+    let last = async_snmp::transport::alloc_request_id();
     assert!(
         THREE_OCTETS.contains(&last),
         "the request-ids left three octets: {last:#x}"

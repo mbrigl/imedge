@@ -42,9 +42,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use async_snmp_release as async_snmp;
-use async_snmp_release::v3::DesSaltState;
-use async_snmp_release::{
+use async_snmp::v3::DesSaltState;
+use async_snmp::{
     Auth, CommandContext, EngineCache, Retry, RunningUdpEndpoint, TransportKind, UdpEndpoint,
     UdpHandle, UsmConfig, WalkOptions,
 };

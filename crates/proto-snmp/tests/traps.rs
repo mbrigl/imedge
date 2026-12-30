@@ -200,7 +200,7 @@ fn an_inform_the_judgement_takes_is_acknowledged_and_handed_over_in_the_crates_w
     std::fs::remove_dir_all(engine.parent().unwrap()).unwrap();
 }
 
-// Verifies: G-10, Q-4
+// Verifies: G-10, Q-4, OPS-async-snmp-from-its-release
 #[test]
 fn an_inform_the_judgement_refuses_stays_unacknowledged() {
     let (receiver, judge, engine, reported) = receiver("refuses", false);

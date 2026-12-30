@@ -68,36 +68,6 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "async-snmp"
-version = "0.18.1"
-dependencies = [
- "aes",
- "bytes",
- "cbc",
- "cfb-mode",
- "des",
- "digest",
- "futures-core",
- "futures-util",
- "getrandom 0.4.3",
- "hmac",
- "libc",
- "md-5",
- "nix",
- "sha1",
- "sha2",
- "smallvec",
- "socket2",
- "subtle",
- "thiserror",
- "tokio",
- "tokio-util",
- "tracing",
- "windows-sys 0.61.2",
- "zeroize",
-]
-
-[[package]]
-name = "async-snmp"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e834663bb1d226390a17d393630f0194bcf50546e49a138c3ed46af16764e2a"
@@ -109,6 +79,7 @@ dependencies = [
  "des",
  "digest",
  "futures-core",
+ "futures-util",
  "getrandom 0.4.3",
  "hmac",
  "libc",
@@ -1329,8 +1300,7 @@ dependencies = [
 name = "imedge-adapter-snmp"
 version = "0.1.0"
 dependencies = [
- "async-snmp 0.18.1",
- "async-snmp 0.20.2",
+ "async-snmp",
  "bytes",
  "imedge-adapter-snmp",
  "imedge-app",
@@ -2101,8 +2071,7 @@ dependencies = [
 name = "proto-snmp"
 version = "0.1.0"
 dependencies = [
- "async-snmp 0.18.1",
- "async-snmp 0.20.2",
+ "async-snmp",
  "nix",
  "tokio",
 ]

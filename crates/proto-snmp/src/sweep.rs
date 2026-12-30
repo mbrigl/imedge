@@ -15,10 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use async_snmp_release as async_snmp;
-use async_snmp_release::message::CommunityMessage;
-use async_snmp_release::pdu::{PduType, RequestPdu};
-use async_snmp_release::{DecodeConfig, Version};
+use async_snmp::message::CommunityMessage;
+use async_snmp::pdu::{PduType, RequestPdu};
+use async_snmp::{DecodeConfig, Version};
 
 use crate::convert;
 use crate::words::{Oid, Secret, VarBind};

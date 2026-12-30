@@ -39,9 +39,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use async_snmp_release as async_snmp;
-use async_snmp_release::v3::{DesSaltState, PersistedDesSaltState};
-use async_snmp_release::{
+use async_snmp::v3::{DesSaltState, PersistedDesSaltState};
+use async_snmp::{
     AuthoritativeEngine, EndpointId, ErrorKind, LocalEngine, Notification,
     NotificationProcessResult, NotificationProcessor, PersistedAuthoritativeEngine,
     ProcessingInput, ProcessingLimits, ReceiveCapacityRegistration, ReceivedMessageInfo,
