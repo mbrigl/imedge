@@ -7,7 +7,7 @@ use crate::words::{
 };
 use async_snmp_release as async_snmp;
 use async_snmp_release::v3::{PrivacyError, ReportStatus};
-use async_snmp_release::{Error, SnmpErrorLocation, Value};
+use async_snmp_release::{Error, RejectionReason, SnmpErrorLocation, Value};
 
 pub fn oid(oid: &Oid) -> async_snmp::Oid {
     async_snmp::Oid::from_slice(oid.arcs())
@@ -93,7 +93,10 @@ pub fn salts_exhausted(error: &Error) -> bool {
 /// What an error says about the client that met it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Staleness {
-    /// The engine changed, or the keys no longer fit: the device may have been replaced.
+    /// The engine changed, or the keys no longer fit, as a Report or an answer the client could
+    /// verify says: the device may have been replaced. A Report without authentication to a
+    /// request with authentication ends as a timeout instead, so that no forged Report drops the
+    /// client and its engine.
     Stale,
     /// No answer: suspect after several in a row.
     Timeout,
@@ -123,7 +126,23 @@ pub fn error(target: SocketAddr, error: &Error) -> SnmpError {
     match error {
         Error::SharedOperation { source } => self::error(target, source),
         Error::Exchange { source, .. } => self::error(target, source),
-        Error::Timeout(_) => SnmpError::Timeout { target },
+        // async-snmp 0.20 waits for a verified answer after a Report without authentication and
+        // after an answer that fails its digest or its decryption, and keeps what it met as the
+        // timeout's hint; 0.18 ended the request with it at once.
+        Error::Timeout(timeout) => {
+            match timeout.rejections().map(|r| r.representative().reason()) {
+                Some(RejectionReason::UnverifiedUnknownUserName { .. }) => {
+                    credential("unknown user")
+                }
+                Some(RejectionReason::UnverifiedWrongDigest { .. }) => credential("wrong digest"),
+                Some(RejectionReason::HmacMismatch) => {
+                    credential("the answer failed authentication")
+                }
+                Some(RejectionReason::DecryptionFailed) => credential("decryption failed"),
+                _ => SnmpError::Timeout { target },
+            }
+        }
+        // A verified answer whose engine time lies outside the window.
         Error::Auth { .. } => credential("the answer failed authentication"),
         Error::Report { status, .. } => match **status {
             ReportStatus::UnknownUserName { .. } => credential("unknown user"),
@@ -173,6 +192,8 @@ mod tests {
         assert!(!salts_exhausted(&Error::Config("x".into())));
     }
 
+    /// Reports the client can trust: authenticated ones, and those to a request without
+    /// authentication; and `Error::Auth`, a verified answer outside the time window.
     #[test]
     fn a_changed_engine_or_wrong_keys_make_a_client_stale() {
         let target: SocketAddr = ([192, 0, 2, 1], 161).into();

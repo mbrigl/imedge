@@ -7,10 +7,10 @@
 //! of each credential, so that the password-to-key expansion of a megabyte runs once per
 //! credential; the client cache keeps a client per target, so that the localized keys, which
 //! the key extension of Reeder (AES-192C, AES-256C, 3DES) derives with further expansions, are
-//! derived once per target, not per request. A client that meets a changed engine, a wrong
-//! digest, or several timeouts in a row is dropped with its engine, so that a replaced device
-//! recovers on the next request. A tokio runtime of its own drives the requests; `Client::query`
-//! blocks its caller.
+//! derived once per target, not per request. A client that meets a changed engine or a wrong
+//! digest in a Report it can trust, or several timeouts in a row, is dropped with its engine, so
+//! that a replaced device recovers on the next request. A tokio runtime of its own drives the
+//! requests; `Client::query` blocks its caller.
 //!
 //! `Sweep` sends one SNMPv2c get of the objects its caller names to each address the caller hands
 //! it, at the caller's pacing, from a UDP socket of its own that hears every answer, and hands each

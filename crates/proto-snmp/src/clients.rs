@@ -10,9 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use async_snmp::v3::DesSaltState;
-use async_snmp::{Client, UdpHandle};
-use async_snmp_release as async_snmp;
+use async_snmp_release::v3::DesSaltState;
+use async_snmp_release::{Client, UdpHandle};
 use tokio::sync::OnceCell;
 
 use crate::lock;

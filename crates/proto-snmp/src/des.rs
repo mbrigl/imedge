@@ -9,8 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use async_snmp::v3::{DesSaltState, PersistedDesSaltState};
-use async_snmp_release as async_snmp;
+use async_snmp_release::v3::{DesSaltState, PersistedDesSaltState};
 
 use crate::lock;
 

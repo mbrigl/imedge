@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use async_snmp::MasterKeys;
 use async_snmp_release as async_snmp;
+use async_snmp_release::MasterKeys;
 use tokio::sync::OnceCell;
 
 use crate::convert;
