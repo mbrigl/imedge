@@ -6,7 +6,8 @@
 //! and reads each datagram itself (OPS-async-snmp-from-its-release §7). It hands the datagram to
 //! the notification processor of async-snmp and sends on that socket what the processor answers:
 //! a Report, such as one of the discovery of an SNMPv3 inform's sender, at once; the response to
-//! an inform only once the caller's [`Judgement`] has taken its trap. The receiver asks the
+//! an inform only once the caller's [`Judgement`] has taken its trap, and none to an inform whose
+//! response would exceed what its sender accepts. The receiver asks the
 //! judgement for each trap the processor let through: the caller judges it by its source and what
 //! it claims, and takes it. A trap the caller refuses is dropped, and an inform it refuses stays
 //! unacknowledged. A receiver stopped between the take and the send may at worst leave an inform
@@ -41,8 +42,8 @@ use async_snmp_release::{
     AuthoritativeEngine, EndpointId, ErrorKind, LocalEngine, Notification,
     NotificationProcessResult, NotificationProcessor, PersistedAuthoritativeEngine,
     ProcessingInput, ProcessingLimits, ReceiveCapacityRegistration, ReceivedMessageInfo,
-    ReceivedPacket, SecurityLevel, UDP_RECEIVE_BUFFER_SIZE, UsmSecurityContext, UsmUser,
-    UsmUserEntry,
+    ReceivedPacket, SecurityLevel, UDP_RECEIVE_BUFFER_SIZE, UsmFailure, UsmSecurityContext,
+    UsmUser, UsmUserEntry,
 };
 use tokio::sync::watch;
 
@@ -330,8 +331,9 @@ impl<J: Judgement> Receiving<J> {
                 users.unchecked.join(", ")
             ));
         }
-        let failed =
-            |e: Box<async_snmp::Error>| io::Error::other(format!("cannot receive traps: {e}"));
+        let failed = |e: Box<async_snmp::Error>| {
+            io::Error::other(format!("cannot receive traps: {}", e.kind()))
+        };
         let unusable = || io::Error::other("an SNMPv3 credential cannot be used");
         let engine = LocalEngine::new(self.engine.clone()).map_err(failed)?;
         engine
@@ -423,7 +425,10 @@ impl<J: Judgement> Receiving<J> {
                         Err(e) => {
                             // A failed receive is told at most once a minute.
                             reports.receive(&*self.report, &format!("a receive of traps failed: {e}"));
-                            tokio::time::sleep(PAUSE_AFTER_FAILURE).await;
+                            tokio::select! {
+                                _ = stopped.changed() => break,
+                                () = tokio::time::sleep(PAUSE_AFTER_FAILURE) => {}
+                            }
                         }
                     }
                 }
@@ -507,7 +512,7 @@ impl<J: Judgement> Receiving<J> {
                         Err(e) => {
                             reports.receive(
                                 &*self.report,
-                                &format!("the response to an inform cannot be built: {e}"),
+                                &format!("the response to an inform cannot be built: {}", e.kind()),
                             );
                             None
                         }
@@ -516,17 +521,36 @@ impl<J: Judgement> Receiving<J> {
                     None
                 }
             }
-            Ok(
-                NotificationProcessResult::InformTooBig { response: reply }
-                | NotificationProcessResult::UnknownPduHandler { report: reply }
-                | NotificationProcessResult::UsmFailed { report: reply, .. },
-            ) => reply.map(|reply| reply.bytes),
+            // The tooBig response would acknowledge an inform the caller never judged, so the
+            // receiver sends none.
+            Ok(NotificationProcessResult::InformTooBig { .. }) => None,
+            Ok(NotificationProcessResult::UnknownPduHandler { report }) => {
+                report.map(|report| report.bytes)
+            }
+            Ok(NotificationProcessResult::UsmFailed { failure, report }) => {
+                if matches!(
+                    failure,
+                    UsmFailure::WrongDigests
+                        | UsmFailure::NotInTimeWindows
+                        | UsmFailure::DecryptionErrors
+                ) {
+                    reports.receive(&*self.report, &authentication_failed(peer));
+                }
+                report.map(|report| report.bytes)
+            }
+            Ok(NotificationProcessResult::RemoteNotInTimeWindow) => {
+                reports.receive(&*self.report, &authentication_failed(peer));
+                None
+            }
             Ok(_) => None,
             Err(e) => {
                 // async-snmp tells a datagram it cannot read itself; the engine's file is the
                 // operator's.
                 if e.kind() == ErrorKind::AuthoritativeEnginePersistence {
-                    reports.receive(&*self.report, &format!("a receive of traps failed: {e}"));
+                    reports.engine(
+                        &*self.report,
+                        &format!("a receive of traps failed: {}", e.kind()),
+                    );
                 }
                 None
             }
@@ -567,15 +591,25 @@ impl<J: Judgement> Receiving<J> {
     }
 }
 
-/// When a lasting failure of a receive or of a build was told last; each is told at most once a
-/// minute.
+/// What the receiver says of a message from `peer` that failed authentication, as 0.18 said it.
+fn authentication_failed(peer: SocketAddr) -> String {
+    format!("a receive of traps failed: authentication failed for {peer}")
+}
+
+/// When a lasting failure of a receive, of a build, or of the engine's file was told last; each is
+/// told at most once a minute, so that one cannot hide another.
 #[derive(Default)]
 struct Reports {
     receive: Option<Instant>,
     build: Option<Instant>,
+    engine: Option<Instant>,
 }
 
 impl Reports {
+    fn engine(&mut self, report: &(dyn Fn(&str) + Send + Sync), line: &str) {
+        Self::tell(&mut self.engine, report, line);
+    }
+
     fn receive(&mut self, report: &(dyn Fn(&str) + Send + Sync), line: &str) {
         Self::tell(&mut self.receive, report, line);
     }

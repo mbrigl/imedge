@@ -12,9 +12,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use async_snmp::message::CommunityMessage;
+use async_snmp::message::{CommunityMessage, MsgFlags, MsgGlobalData, ScopedPdu, V3Message};
 use async_snmp::pdu::NotificationPdu;
-use async_snmp::{DecodeConfig, Version};
+use async_snmp::v3::auth::authenticate_message;
+use async_snmp::v3::{LocalizedKey, UsmSecurityParams};
+use async_snmp::{DecodeConfig, MessageSize, SecurityLevel, Version};
 use proto_snmp::{
     AuthProtocol, Claim, Judgement, Oid, PrivProtocol, Secret, Security, Trap, TrapKind,
     TrapReceiver, TrapVersion, User, Users, Value, VarBind,
@@ -29,6 +31,8 @@ const LINK_DOWN: [u32; 10] = [1, 3, 6, 1, 6, 3, 1, 1, 5, 3];
 /// ifDescr.7.
 const IF_DESCR: [u32; 11] = [1, 3, 6, 1, 2, 1, 2, 2, 1, 2, 7];
 const REQUEST_ID: i32 = 4711;
+/// The engine of the sender of an SNMPv3 trap, which is authoritative for it.
+const SENDER_ENGINE: &[u8] = b"\x80\x00\x1f\x88\x04trap-sender";
 
 /// A judgement that takes every trap or none, and keeps what it was asked and what it took.
 struct Judge {
@@ -195,5 +199,88 @@ fn an_inform_the_judgement_refuses_stays_unacknowledged() {
     );
     assert!(judge.taken.lock().unwrap().is_empty());
     assert_reported_no_secret(&reported);
+    std::fs::remove_dir_all(engine.parent().unwrap()).unwrap();
+}
+
+/// Sends an SNMPv3 trap of the receiver's user at authNoPriv to `to`, authenticated with the keys
+/// of `auth_password`, from `from`.
+fn v3_trap(from: &UdpSocket, to: SocketAddr, auth_password: &str) {
+    let pdu = NotificationPdu::trap_v2(
+        Version::V3,
+        REQUEST_ID,
+        42,
+        &async_snmp::Oid::from_slice(&LINK_DOWN),
+        Vec::new(),
+    )
+    .unwrap();
+    let key = LocalizedKey::from_password(
+        async_snmp::AuthProtocol::Sha256,
+        auth_password.as_bytes(),
+        SENDER_ENGINE,
+    )
+    .unwrap();
+    let usm = UsmSecurityParams::new(SENDER_ENGINE, 1, 100, USER.as_bytes().to_vec())
+        .unwrap()
+        .with_auth_placeholder(key.mac_len())
+        .unwrap();
+    let global = MsgGlobalData::new(
+        7,
+        MessageSize::new(65_507).unwrap(),
+        MsgFlags::new(SecurityLevel::AuthNoPriv, false),
+    )
+    .unwrap();
+    let scoped = ScopedPdu::new(SENDER_ENGINE, Vec::new(), pdu);
+    let mut encoded = V3Message::new(global, usm.encode().unwrap(), scoped)
+        .unwrap()
+        .encode()
+        .unwrap()
+        .to_vec();
+    let (offset, length) = UsmSecurityParams::find_auth_params_offset(&encoded).unwrap();
+    authenticate_message(&key, &mut encoded, offset, length).unwrap();
+    from.send_to(&encoded, to).unwrap();
+}
+
+// The review of ticket 02 of async-snmp-from-its-release, finding 3: the receiver tells the
+// operator of a failed authentication by the sender's address, as on 0.18, and the judgement is
+// not asked.
+// Verifies: G-10, Q-4
+#[test]
+fn an_snmpv3_trap_with_a_wrong_key_is_told_by_its_sender_and_not_judged() {
+    let (receiver, judge, engine, reported) = receiver("wrong-key", true);
+    let to = SocketAddr::from(([127, 0, 0, 1], receiver.local_addr().port()));
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    v3_trap(&sender, to, "Wrong-crate-pass-Secret");
+    let line = format!(
+        "a receive of traps failed: authentication failed for {}",
+        sender.local_addr().unwrap()
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !reported.lock().unwrap().contains(&line) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{:?}",
+            reported.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The right key passes, so that the trap of the wrong one reached the processor.
+    v3_trap(&sender, to, AUTH_PASSWORD);
+    while judge.taken.lock().unwrap().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the right key was refused"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    receiver.stop();
+    assert_eq!(judge.taken.lock().unwrap().len(), 1);
+    assert_reported_no_secret(&reported);
+    assert!(
+        !reported
+            .lock()
+            .unwrap()
+            .join("\n")
+            .contains("Wrong-crate-pass-Secret")
+    );
     std::fs::remove_dir_all(engine.parent().unwrap()).unwrap();
 }
