@@ -3,7 +3,8 @@
 # oldest first. Its commit 1058b715 first carried the message of 65d608f8, the commit before it,
 # and the maintainer had it reworded before the merge. Two lines name the template's ADR on the
 # checks, which template release v0.17.0 removed, by a description in place of its identifier.
-# Eight lines name the ADR on the patched copy of async-snmp so, as its successor superseded it.
+# Eight lines name the ADR on the patched copy of async-snmp by a description too, since its
+# successor supersedes it.
 #
 # The lines that start with '#' before the first message are comments. Each message follows a
 # line '=== <commit>', the commit's abbreviated hash, and runs to the next such line or the end of
