@@ -171,6 +171,14 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
 - Negative / trade-offs: 0.20 changes behaviour beyond the interface: it hears replies during the
   backoff of a retry and honours a smaller `msgMaxSize` of a target. The throughput of Q-1 is
   measured again on the maintainer's instruction before the move merges.
+- Negative / trade-offs: 0.20 rejects an answer with an INTEGER or Unsigned32 out of its range,
+  which 0.18 truncated. A walk rejects a NULL and an SNMPv1 Counter64 that 0.18 passed on. A device
+  that sends them loses the answer, and `proto-snmp` cannot translate it back.
+- Negative / trade-offs:
+  [OPS-trap-socket-passed-by-systemd §4](OPS-trap-socket-passed-by-systemd.md) asks that each
+  notification receiver be built on a duplicate of the one socket. Under clause 7 the release
+  builds no notification receiver, so that bullet binds nothing. The receiver still keeps one
+  socket and binds no other, as that clause asks.
 - Negative / trade-offs: async-snmp is before 1.0. A later move may break the interface again.
 - Follow-ups: the move of the protocol crates to a repository of their own; the discovery
   solution's move off the patch entry.
