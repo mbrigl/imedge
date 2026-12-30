@@ -51,8 +51,8 @@ throughput. The discovery solution can take the new revision without a change to
 
 - G-2, G-10, G-12, G-13: held through the move, and G-13 without a patch entry.
 - Q-1, Q-4: held through the move.
-- The move ends the copy that OPS-async-snmp-vendored-and-patched set up, and so serves the move
-  of the protocol crates to a repository of their own, which the maintainer plans next.
+- The move ends the patched copy of async-snmp, and so serves the move of the protocol crates to a
+  repository of their own, which the maintainer plans next.
 
 ## User stories
 
@@ -71,17 +71,18 @@ throughput. The discovery solution can take the new revision without a change to
 
 ## Implementation decisions
 
-- The move follows the proposed ADR OPS-async-snmp-from-its-release, which supersedes
-  OPS-async-snmp-vendored-and-patched.
+- The move follows the proposed ADR OPS-async-snmp-from-its-release, which supersedes the ADR
+  on the patched copy.
 - `proto-snmp` keeps every public item and its meaning. Where the release changed a type that a
   public item names, `proto-snmp` translates; it does not pass the change on.
 - While the move is under way, `proto-snmp` names the release under a second dependency name
   beside the copy. The client side moves first, the trap receiver second. Until the trap receiver
   moves, it keeps its own conversions and key cache in the copy's types. The last ticket drops the
   copy and the second name.
-- The trap receiver hands the one socket it keeps to the release as a configured socket. It builds
-  each notification receiver on a duplicate of that socket, as
-  OPS-trap-socket-passed-by-systemd asks.
+- The trap receiver keeps its one socket and reads each datagram itself, as
+  OPS-trap-socket-passed-by-systemd asks. It hands each datagram to the socketless notification
+  processor of the release, and sends the response to an Inform only once the caller has taken
+  its trap. When the users change, it builds a new processor, not a new receiver on a duplicate.
 - `proto-snmp` decodes with a configuration that accepts a whole block of DES and 3DES padding,
   the release's default.
 - Where the release now does what `proto-snmp` does itself, such as the cache of engines or the
@@ -90,7 +91,7 @@ throughput. The discovery solution can take the new revision without a change to
 - The outside consumer check builds without a patch entry. Since it then needs no crate that the
   build lacks, it is declared as a check and runs in `nuc gate`, as
   OPS-uncached-crate-check-on-instruction asks once its exception ends.
-- The tests and the script that cite OPS-async-snmp-vendored-and-patched move their citations to
+- The tests and the script that cite the ADR on the patched copy move their citations to
   OPS-async-snmp-from-its-release in the last ticket, so that the flip of the status leaves
   `nuc check` green.
 - The test agents of the adapter's tests move to the agent of the release.
@@ -122,10 +123,10 @@ throughput. The discovery solution can take the new revision without a change to
   OPS-protocol-crates-here-under-mit, OPS-trap-socket-passed-by-systemd,
   OPS-uncached-crate-check-on-instruction, OPS-baseline-benchmark-on-instruction,
   SEC-collectors-only-read, and the `NUC-` ADRs.
-- New: OPS-async-snmp-from-its-release, proposed in the same change as this plan. It supersedes
-  OPS-async-snmp-vendored-and-patched. The tickets start once the maintainer has reviewed it
-  (NUC-decisions-are-proposed-then-accepted §4). The maintainer flips it to accepted, and
-  OPS-async-snmp-vendored-and-patched to superseded, in the pull request of the `feat/` branch,
-  after ticket 03.
+- New: OPS-async-snmp-from-its-release, proposed in the same change as this plan.
+  OPS-async-snmp-from-its-release supersedes OPS-async-snmp-vendored-and-patched. The tickets
+  start once the maintainer has reviewed it (NUC-decisions-are-proposed-then-accepted §4). The
+  maintainer flips it to accepted, and the ADR on the patched copy to superseded, in the pull
+  request of the `feat/` branch, after ticket 03.
 - OPS-trap-socket-passed-by-systemd §5 ends by its own terms: the release takes a socket the
   caller bound.

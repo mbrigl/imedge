@@ -1,26 +1,33 @@
-//! The receiver of SNMP traps and informs of v1, v2c, and v3, on the notification receiver of
-//! async-snmp. It only listens and answers an inform it took with the response the protocol asks
-//! for; it sends no request to a device.
+//! The receiver of SNMP traps and informs of v1, v2c, and v3, on the socketless notification
+//! processor of async-snmp. It only listens and answers what the protocol asks for; it sends no
+//! request to a device.
 //!
-//! The receiver asks the caller's [`Judgement`] for each trap the protocol let through, from
-//! within the acceptance policy of async-snmp: the caller judges it by its source and what it
-//! claims, and takes it. A trap the caller refuses is dropped, and an inform it refuses stays
-//! unacknowledged. The policy hands the trap over itself, so that no trap the receiver
-//! acknowledged is lost when a receive is cancelled after the policy; a cancelled receive may at
-//! worst leave an inform the caller took unacknowledged, which its sender then sends again.
+//! The receiver keeps one UDP socket for its whole life, the one its caller bound or was passed,
+//! and reads each datagram itself (OPS-async-snmp-from-its-release §7). It hands the datagram to
+//! the notification processor of async-snmp and sends on that socket what the processor answers:
+//! a Report, such as one of the discovery of an SNMPv3 inform's sender, at once; the response to
+//! an inform only once the caller's [`Judgement`] has taken its trap, and none to an inform whose
+//! response would exceed what its sender accepts. Each answer leaves from the address the
+//! datagram reached, where the platform names it (on Linux, by `IP_PKTINFO` and
+//! `IPV6_RECVPKTINFO`), so that a receiver on a wildcard address answers from the address its
+//! sender sent to. The receiver asks the
+//! judgement for each trap the processor let through: the caller judges it by its source and what
+//! it claims, and takes it. A trap the caller refuses is dropped, and an inform it refuses stays
+//! unacknowledged. A receiver stopped between the take and the send may at worst leave an inform
+//! the caller took unacknowledged, which its sender then sends again.
 //!
-//! The receiver keeps one UDP socket for its whole life, the one its caller bound or was passed.
-//! For SNMPv3, async-snmp checks a message with the keys of its user, which it holds by user name.
-//! Whenever the caller's users change, the notification receiver of async-snmp is therefore built
-//! anew on a duplicate of that socket, never on a new bind (the local patch of async-snmp,
-//! `NotificationReceiverBuilder::socket`). The datagrams that arrive while it is built wait in the
-//! socket's buffer. The receiver is authoritative for an SNMPv3 inform: its engine ID and boots
+//! For SNMPv3, async-snmp checks a message with the keys of its user, which it holds by user name:
+//! the master keys for a trap, whose sender's engine is authoritative, and the keys localized to
+//! the receiver's engine for an inform. Whenever the caller's users change, the receiver builds a
+//! new processor; it binds no socket for it. The datagrams that arrive while it is built wait in
+//! the socket's buffer. The receiver is authoritative for an SNMPv3 inform: its engine ID and boots
 //! live in the file its caller names, and the boots grow with every start and every new build
-//! after a receiver was built, so that the engine's time never goes back within one boots value
+//! after a processor was built, so that the engine's time never goes back within one boots value
 //! (RFC 3414 §2.2); a build that keeps failing raises them once. async-snmp counts the SNMPv3
-//! messages it refuses before the policy, such as one whose digest the user's keys do not match;
-//! the receiver hands them to the caller's count. No line the receiver reports names a community,
-//! a user, or a key, save what the caller hands it as the names of credentials it cannot check.
+//! messages it refuses before the receiver can ask, such as one whose digest the user's keys do not
+//! match; the receiver hands them to the caller's count. No line the receiver reports names a
+//! community, a user, or a key, save what the caller hands it as the names of credentials it
+//! cannot check.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -32,11 +39,13 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use async_snmp::notification::NotificationAcceptance;
 use async_snmp::v3::{DesSaltState, PersistedDesSaltState};
 use async_snmp::{
-    AuthoritativeEngine, Notification, NotificationEnvelope, NotificationPduClass,
-    NotificationReceiver, PersistedAuthoritativeEngine, SecurityLevel, UsmUser, Version,
+    AuthoritativeEngine, EndpointId, ErrorKind, LocalEngine, Notification,
+    NotificationProcessResult, NotificationProcessor, PersistedAuthoritativeEngine,
+    ProcessingInput, ProcessingLimits, ReceiveCapacityRegistration, ReceivedMessageInfo,
+    ReceivedPacket, SecurityLevel, UDP_RECEIVE_BUFFER_SIZE, UsmFailure, UsmSecurityContext,
+    UsmUser, UsmUserEntry,
 };
 use tokio::sync::watch;
 
@@ -166,8 +175,8 @@ impl<C: PartialEq> Users<C> {
     }
 }
 
-/// The caller's judgement of each trap, which the receiver asks from within the acceptance policy
-/// of async-snmp.
+/// The caller's judgement of each trap, which the receiver asks for each trap the notification
+/// processor of async-snmp let through.
 pub trait Judgement: Send + Sync + 'static {
     /// What the caller knows an SNMPv3 user by.
     type Credential: Clone + PartialEq + Send + Sync + 'static;
@@ -191,6 +200,10 @@ pub trait Judgement: Send + Sync + 'static {
     /// of a wrong digest, that it could not decrypt, or below the level of their user.
     fn refused(&self, n: u64);
 }
+
+/// The most engines of trap senders whose time the receiver keeps; past that the one updated last
+/// goes. A sender with the keys of one user may claim any number of engines.
+const TRAP_ENGINES: usize = 8192;
 
 /// The running receiver: a thread with a runtime of its own.
 pub struct TrapReceiver {
@@ -218,10 +231,30 @@ impl TrapReceiver {
             .enable_io()
             .enable_time()
             .build()?;
+        let socket = {
+            let _context = runtime.enter();
+            socket.set_nonblocking(true)?;
+            tokio::net::UdpSocket::from_std(socket)?
+        };
+        // Without packet information the kernel picks the source of each answer, as elsewhere.
+        let packet_info = match arrival::enable(&socket) {
+            Ok(()) => true,
+            Err(e) => {
+                report(&format!(
+                    "the trap socket names no address a datagram reached, so the kernel picks the \
+                     source of each answer: {e}"
+                ));
+                false
+            }
+        };
+        let local = socket.local_addr()?;
         let engine = open_engine(engine_file)?;
         let des = des_state(&engine)?;
         let mut receiver = Receiving {
             socket,
+            packet_info,
+            local,
+            endpoint: EndpointId::new(),
             engine_file: engine_file.to_path_buf(),
             engine,
             des,
@@ -230,13 +263,14 @@ impl TrapReceiver {
             judgement,
             report,
             users: None,
+            current: None,
             counted: 0,
         };
-        let (local, current) = runtime.block_on(receiver.build())?;
+        runtime.block_on(receiver.build())?;
         let (stop, stopped) = watch::channel(false);
         let thread = std::thread::Builder::new()
             .name("proto-snmp-trap".into())
-            .spawn(move || runtime.block_on(receiver.run(current, stopped)))?;
+            .spawn(move || runtime.block_on(receiver.run(stopped)))?;
         Ok(TrapReceiver {
             local,
             stop,
@@ -268,28 +302,43 @@ impl Drop for TrapReceiver {
     }
 }
 
+/// The processor of one generation of the caller's users, with the engine it answers by.
+struct Processing<C> {
+    processor: NotificationProcessor,
+    engine: LocalEngine,
+    /// The caller's credential the processor checks each SNMPv3 user with.
+    checked: HashMap<Vec<u8>, C>,
+    /// The receive capacity of the socket, which the engine advertises while it holds it.
+    _capacity: ReceiveCapacityRegistration,
+}
+
 /// The state of the receiving thread.
 struct Receiving<J: Judgement> {
-    /// The socket of the receiver's life; each notification receiver gets a duplicate of it.
-    socket: UdpSocket,
+    /// The socket of the receiver's life.
+    socket: tokio::net::UdpSocket,
+    /// Whether the socket names the address each datagram reached.
+    packet_info: bool,
+    local: SocketAddr,
+    endpoint: EndpointId,
     engine_file: PathBuf,
     engine: AuthoritativeEngine,
     des: DesSaltState,
-    /// Whether no receiver was built with the engine yet, so that a build may still use it.
+    /// Whether no processor was built with the engine yet, so that a build may still use it.
     engine_unused: bool,
     keys: KeyCache,
     judgement: Arc<J>,
     report: Arc<dyn Fn(&str) + Send + Sync>,
-    /// The users the current receiver checks SNMPv3 with.
+    /// The users the current processor checks SNMPv3 with.
     users: Option<Users<J::Credential>>,
-    /// The refusals of async-snmp already handed to the caller's count, of the receivers before
-    /// the current one and of it.
+    /// The current processor; none while a build fails, so that the datagrams wait in the socket.
+    current: Option<Processing<J::Credential>>,
+    /// The refusals of async-snmp already handed to the caller's count, of the current engine.
     counted: u64,
 }
 
 impl<J: Judgement> Receiving<J> {
-    /// Builds a receiver for the caller's users now, on a duplicate of the socket.
-    async fn build(&mut self) -> io::Result<(SocketAddr, NotificationReceiver)> {
+    /// Builds a processor for the caller's users now, with the engine as it stands.
+    async fn build(&mut self) -> io::Result<()> {
         let users = self.judgement.users();
         if !users.unchecked.is_empty() {
             (self.report)(&format!(
@@ -298,10 +347,16 @@ impl<J: Judgement> Receiving<J> {
                 users.unchecked.join(", ")
             ));
         }
-        let mut builder = NotificationReceiver::builder()
-            .socket(self.socket.try_clone()?)
-            .authoritative_engine(self.engine.clone())
-            .des_salt_state(self.des.clone());
+        let failed = |e: Box<async_snmp::Error>| {
+            io::Error::other(format!("cannot receive traps: {}", e.kind()))
+        };
+        let unusable = || io::Error::other("an SNMPv3 credential cannot be used");
+        let engine = LocalEngine::new(self.engine.clone()).map_err(failed)?;
+        engine
+            .set_des_salt_state(Some(self.des.clone()))
+            .map_err(failed)?;
+        let engine_id = engine.engine_id().to_vec();
+        let mut entries = Vec::with_capacity(users.users.len().saturating_mul(2));
         let mut checked: HashMap<Vec<u8>, J::Credential> = HashMap::new();
         for user in &users.users {
             let usm = match &user.security {
@@ -310,38 +365,53 @@ impl<J: Judgement> Receiving<J> {
                     let keys = self.keys.master_keys(keyed).await.map_err(|_| {
                         io::Error::other("the keys of an SNMPv3 credential cannot be derived")
                     })?;
-                    UsmUser::new(user.name.clone())
+                    let usm = UsmUser::new(user.name.clone())
                         .with_master_keys(keys)
-                        .map_err(|_| io::Error::other("an SNMPv3 credential cannot be used"))?
+                        .map_err(|_| unusable())?;
+                    // An inform names the receiver's engine, and needs the keys localized to it.
+                    let localized = usm
+                        .clone()
+                        .localize(engine_id.clone())
+                        .map_err(|_| unusable())?;
+                    entries.push(
+                        UsmUserEntry::for_engine(engine_id.clone(), localized)
+                            .map_err(|_| unusable())?,
+                    );
+                    usm
                 }
             };
-            builder = builder
-                .usm_user(user.name.clone(), |_| Ok(usm))
-                .map_err(|_| io::Error::other("an SNMPv3 credential cannot be used"))?;
+            // A trap names its sender's engine, whichever it is.
+            entries.push(UsmUserEntry::new(usm));
             checked.insert(user.name.clone().into_bytes(), user.credential.clone());
         }
-        let judgement = self.judgement.clone();
-        let builder = builder.acceptance_policy(move |envelope| {
-            if take(&*judgement, &checked, envelope) {
-                NotificationAcceptance::Accept
-            } else {
-                NotificationAcceptance::Reject
-            }
-        });
-        let receiver = builder
+        let context = UsmSecurityContext::with_trap_engine_discovery(entries, TRAP_ENGINES)
+            .map_err(|_| unusable())?;
+        // The caller judges each trap once the processor let it through.
+        let processor = NotificationProcessor::builder()
+            .local_engine(engine.clone())
+            .security_context(context)
+            .admit_all_notifications()
             .build()
-            .await
-            .map_err(|e| io::Error::other(format!("cannot receive traps: {e}")))?;
+            .map_err(failed)?;
+        let capacity =
+            engine.register_receive_capacity(ProcessingLimits::UDP.receive().advertised());
+        self.current = Some(Processing {
+            processor,
+            engine,
+            checked,
+            _capacity: capacity,
+        });
         self.users = Some(users);
         self.engine_unused = false;
-        // A new receiver counts from zero.
+        // A new engine counts from zero.
         self.counted = 0;
-        Ok((receiver.local_addr(), receiver))
+        Ok(())
     }
 
-    /// Restarts the engine with the next boots, before a receiver of other users is built: a
-    /// new receiver counts the engine's time from zero. An engine that no receiver was built with
-    /// yet stays, so that a build that keeps failing raises the boots and writes the file once.
+    /// Restarts the engine with the next boots, before a processor of other users is built: a
+    /// new processor counts the engine's time from zero. An engine that no processor was built
+    /// with yet stays, so that a build that keeps failing raises the boots and writes the file
+    /// once.
     fn restart_engine(&mut self) -> io::Result<()> {
         if self.engine_unused {
             return Ok(());
@@ -353,63 +423,167 @@ impl<J: Judgement> Receiving<J> {
         Ok(())
     }
 
-    /// Receives until `stopped`, building the receiver anew where the users change.
-    async fn run(mut self, first: NotificationReceiver, mut stopped: watch::Receiver<bool>) {
-        let mut last_report: Option<Instant> = None;
-        let mut current = Some(first);
-        let mut receiving = current
-            .clone()
-            .map(|r| tokio::spawn(receive(r, self.report.clone())));
+    /// Receives until `stopped`, building the processor anew where the users change.
+    async fn run(mut self, mut stopped: watch::Receiver<bool>) {
+        let mut buffer = vec![0u8; UDP_RECEIVE_BUFFER_SIZE];
+        let mut reports = Reports::default();
+        let look = tokio::time::sleep(LOOK_EVERY);
+        tokio::pin!(look);
         loop {
             tokio::select! {
                 _ = stopped.changed() => break,
-                () = tokio::time::sleep(LOOK_EVERY) => {}
-            }
-            if let Some(receiver) = &current {
-                self.count(receiver);
-            }
-            let generation = self.judgement.generation();
-            if current.is_some() {
-                if self
-                    .users
-                    .as_ref()
-                    .is_some_and(|u| u.generation == generation)
-                {
-                    continue;
-                }
-                let now = self.judgement.users();
-                if self.users.as_ref().is_some_and(|held| now.same_as(held)) {
-                    self.users = Some(now);
-                    continue;
-                }
-            }
-            if let Some(task) = receiving.take() {
-                task.abort();
-                let _ = task.await;
-            }
-            current = None;
-            let built = match self.restart_engine() {
-                Ok(()) => self.build().await,
-                Err(e) => Err(e),
-            };
-            match built {
-                Ok((_, receiver)) => {
-                    receiving = Some(tokio::spawn(receive(receiver.clone(), self.report.clone())));
-                    current = Some(receiver);
-                }
-                Err(e) => {
-                    // A lasting failure is told at most once a minute.
-                    if last_report.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
-                        (self.report)(&e.to_string());
-                        last_report = Some(Instant::now());
+                received = arrival::receive(&self.socket, &mut buffer, self.packet_info), if self.current.is_some() => {
+                    match received {
+                        Ok((length, peer, reached)) => {
+                            let datagram = buffer.get(..length).unwrap_or_default();
+                            self.answer(datagram, peer, reached, &mut reports).await;
+                        }
+                        Err(e) => {
+                            // A failed receive is told at most once a minute.
+                            reports.receive(&*self.report, &format!("a receive of traps failed: {e}"));
+                            tokio::select! {
+                                _ = stopped.changed() => break,
+                                () = tokio::time::sleep(PAUSE_AFTER_FAILURE) => {}
+                            }
+                        }
                     }
-                    tokio::time::sleep(PAUSE_AFTER_FAILURE).await;
+                }
+                () = &mut look => {
+                    self.look(&mut reports).await;
+                    look.as_mut().reset(tokio::time::Instant::now() + LOOK_EVERY);
                 }
             }
         }
-        if let Some(task) = receiving.take() {
-            task.abort();
-            let _ = task.await;
+    }
+
+    /// Takes the counts of async-snmp, and builds the processor anew where the users changed or
+    /// the last build failed.
+    async fn look(&mut self, reports: &mut Reports) {
+        self.count();
+        let generation = self.judgement.generation();
+        if self.current.is_some() {
+            if self
+                .users
+                .as_ref()
+                .is_some_and(|u| u.generation == generation)
+            {
+                return;
+            }
+            let now = self.judgement.users();
+            if self.users.as_ref().is_some_and(|held| now.same_as(held)) {
+                self.users = Some(now);
+                return;
+            }
+        }
+        self.current = None;
+        let built = match self.restart_engine() {
+            Ok(()) => self.build().await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = built {
+            // A lasting failure is told at most once a minute.
+            reports.build(&*self.report, &e.to_string());
+            tokio::time::sleep(PAUSE_AFTER_FAILURE).await;
+        }
+    }
+
+    /// Hands the datagram from `peer` to the processor, and sends what it answers on the socket:
+    /// a Report at once, the response to an inform only where the caller took its trap.
+    async fn answer(
+        &self,
+        datagram: &[u8],
+        peer: SocketAddr,
+        reached: Option<arrival::Arrival>,
+        reports: &mut Reports,
+    ) {
+        let Some(current) = &self.current else {
+            return;
+        };
+        let info = ReceivedMessageInfo::udp(
+            self.endpoint,
+            self.local,
+            peer,
+            reached.and_then(arrival::Arrival::unicast),
+            tokio::time::Instant::now(),
+            datagram.len(),
+        );
+        let packet = ReceivedPacket::new(datagram.to_vec().into(), info);
+        let Ok(input) = ProcessingInput::new(packet, ProcessingLimits::UDP) else {
+            return;
+        };
+        let reply = match current.processor.process(input) {
+            Ok(NotificationProcessResult::Trap(event)) => {
+                take(
+                    &*self.judgement,
+                    &current.checked,
+                    &event.notification,
+                    peer,
+                );
+                None
+            }
+            Ok(NotificationProcessResult::Inform(inform)) => {
+                // An inform is acknowledged only where the caller took its trap.
+                if take(
+                    &*self.judgement,
+                    &current.checked,
+                    &inform.event.notification,
+                    peer,
+                ) {
+                    match inform.response.encode() {
+                        Ok(response) => response.into_bytes(),
+                        Err(e) => {
+                            reports.receive(
+                                &*self.report,
+                                &format!("the response to an inform cannot be built: {}", e.kind()),
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    None
+                }
+            }
+            // The tooBig response would acknowledge an inform the caller never judged, so the
+            // receiver sends none.
+            Ok(NotificationProcessResult::InformTooBig { .. }) => None,
+            Ok(NotificationProcessResult::UnknownPduHandler { report }) => {
+                report.map(|report| report.bytes)
+            }
+            Ok(NotificationProcessResult::UsmFailed { failure, report }) => {
+                if matches!(
+                    failure,
+                    UsmFailure::WrongDigests
+                        | UsmFailure::NotInTimeWindows
+                        | UsmFailure::DecryptionErrors
+                ) {
+                    reports.receive(&*self.report, &authentication_failed(peer));
+                }
+                report.map(|report| report.bytes)
+            }
+            Ok(NotificationProcessResult::RemoteNotInTimeWindow) => {
+                reports.receive(&*self.report, &authentication_failed(peer));
+                None
+            }
+            Ok(_) => None,
+            Err(e) => {
+                // async-snmp tells a datagram it cannot read itself; the engine's file is the
+                // operator's.
+                if e.kind() == ErrorKind::AuthoritativeEnginePersistence {
+                    reports.engine(
+                        &*self.report,
+                        &format!("a receive of traps failed: {}", e.kind()),
+                    );
+                }
+                None
+            }
+        };
+        if let Some(reply) = reply
+            && let Err(e) = arrival::send(&self.socket, &reply, peer, reached).await
+        {
+            reports.receive(
+                &*self.report,
+                &format!("an answer to a trap cannot be sent: {e}"),
+            );
         }
     }
 
@@ -417,12 +591,16 @@ impl<J: Judgement> Receiving<J> {
     /// messages of an unknown user, of a wrong digest, that it could not decrypt, or below the
     /// level of their user. An unknown engine ID and a message outside the time window are the
     /// steps of an inform's discovery, not refusals.
-    fn count(&mut self, receiver: &NotificationReceiver) {
+    fn count(&mut self) {
+        let Some(current) = &self.current else {
+            return;
+        };
+        let stats = current.engine.usm_stats();
         let refused = [
-            receiver.usm_unknown_usernames(),
-            receiver.usm_wrong_digests(),
-            receiver.usm_decryption_errors(),
-            receiver.usm_unsupported_sec_levels(),
+            stats.unknown_usernames,
+            stats.wrong_digests,
+            stats.decryption_errors,
+            stats.unsupported_sec_levels,
         ]
         .iter()
         .map(|n| u64::from(*n))
@@ -435,48 +613,92 @@ impl<J: Judgement> Receiving<J> {
     }
 }
 
-/// Receives on `receiver` until the task is aborted; the policy has taken each trap already.
-async fn receive(receiver: NotificationReceiver, report: Arc<dyn Fn(&str) + Send + Sync>) {
-    let mut last_report: Option<Instant> = None;
-    loop {
-        if let Err(e) = receiver.recv().await {
-            // A failed receive is told at most once a minute.
-            if last_report.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
-                report(&format!("a receive of traps failed: {e}"));
-                last_report = Some(Instant::now());
-            }
-            tokio::time::sleep(PAUSE_AFTER_FAILURE).await;
+/// What the receiver says of a message from `peer` that failed authentication, as 0.18 said it.
+fn authentication_failed(peer: SocketAddr) -> String {
+    format!("a receive of traps failed: authentication failed for {peer}")
+}
+
+/// When a lasting failure of a receive, of a build, or of the engine's file was told last; each is
+/// told at most once a minute, so that one cannot hide another.
+#[derive(Default)]
+struct Reports {
+    receive: Option<Instant>,
+    build: Option<Instant>,
+    engine: Option<Instant>,
+}
+
+impl Reports {
+    fn engine(&mut self, report: &(dyn Fn(&str) + Send + Sync), line: &str) {
+        Self::tell(&mut self.engine, report, line);
+    }
+
+    fn receive(&mut self, report: &(dyn Fn(&str) + Send + Sync), line: &str) {
+        Self::tell(&mut self.receive, report, line);
+    }
+
+    fn build(&mut self, report: &(dyn Fn(&str) + Send + Sync), line: &str) {
+        Self::tell(&mut self.build, report, line);
+    }
+
+    fn tell(last: &mut Option<Instant>, report: &(dyn Fn(&str) + Send + Sync), line: &str) {
+        if last.is_none_or(|at| at.elapsed() >= REPORT_EVERY) {
+            report(line);
+            *last = Some(Instant::now());
         }
     }
 }
 
-/// Asks the caller's judgement of the notification of `envelope`, which takes it where it
-/// accepts it; whether it did. `checked` holds the caller's credential the receiver checks each
-/// SNMPv3 user with.
+/// Asks the caller's judgement of `notification` from `peer`, which takes it where it accepts
+/// it; whether it did. `checked` holds the caller's credential the receiver checks each SNMPv3
+/// user with.
 fn take<J: Judgement>(
     judgement: &J,
     checked: &HashMap<Vec<u8>, J::Credential>,
-    envelope: &NotificationEnvelope<'_>,
+    notification: &Notification,
+    peer: SocketAddr,
 ) -> bool {
-    let (version, claim) = match (envelope.version, envelope.community, envelope.username) {
-        (Version::V1 | Version::V2c, Some(community), _) => {
-            let version = if envelope.version == Version::V1 {
-                TrapVersion::V1
+    let (version, kind, claim) = match notification {
+        Notification::TrapV1 { community, .. } => (
+            TrapVersion::V1,
+            TrapKind::Trap,
+            Claim::Community {
+                version: TrapVersion::V1,
+                community: community.as_bytes(),
+            },
+        ),
+        Notification::TrapV2c { community, .. } | Notification::InformV2c { community, .. } => {
+            let kind = if matches!(notification, Notification::InformV2c { .. }) {
+                TrapKind::Inform
             } else {
-                TrapVersion::V2c
+                TrapKind::Trap
             };
             let claim = Claim::Community {
-                version,
+                version: TrapVersion::V2c,
                 community: community.as_bytes(),
             };
-            (version, claim)
+            (TrapVersion::V2c, kind, claim)
         }
-        (Version::V3, _, Some(user)) => {
-            let level = match envelope.security_level {
-                Some(SecurityLevel::AuthPriv) => Level::AuthPriv,
-                Some(SecurityLevel::AuthNoPriv) => Level::AuthNoPriv,
-                _ => Level::NoAuthNoPriv,
+        Notification::TrapV3 {
+            username,
+            security_level,
+            ..
+        }
+        | Notification::InformV3 {
+            username,
+            security_level,
+            ..
+        } => {
+            let kind = if matches!(notification, Notification::InformV3 { .. }) {
+                TrapKind::Inform
+            } else {
+                TrapKind::Trap
             };
+            let level = match security_level {
+                SecurityLevel::AuthPriv => Level::AuthPriv,
+                SecurityLevel::AuthNoPriv => Level::AuthNoPriv,
+                SecurityLevel::NoAuthNoPriv => Level::NoAuthNoPriv,
+            };
+            let user: &[u8] = username;
             let checked_with = (level > Level::NoAuthNoPriv)
                 .then(|| checked.get(user))
                 .flatten();
@@ -485,22 +707,15 @@ fn take<J: Judgement>(
                 level,
                 checked_with,
             };
-            (TrapVersion::V3, claim)
+            (TrapVersion::V3, kind, claim)
         }
-        _ => return false,
     };
-    let source = envelope.source.ip();
-    // An inform is acknowledged only where the caller took its trap.
-    judgement.take(source, &claim, || trap(version, source, envelope))
+    let source = peer.ip();
+    judgement.take(source, &claim, || trap(version, kind, source, notification))
 }
 
-/// The trap of `envelope` in the words of the crate.
-fn trap(version: TrapVersion, source: IpAddr, envelope: &NotificationEnvelope<'_>) -> Trap {
-    let notification = envelope.notification();
-    let kind = match envelope.pdu_class {
-        NotificationPduClass::Inform => TrapKind::Inform,
-        NotificationPduClass::Trap => TrapKind::Trap,
-    };
+/// The trap of `notification` in the words of the crate.
+fn trap(version: TrapVersion, kind: TrapKind, source: IpAddr, notification: &Notification) -> Trap {
     let mut bindings: Vec<VarBind> = notification
         .varbinds()
         .iter()
@@ -531,8 +746,218 @@ fn trap(version: TrapVersion, source: IpAddr, envelope: &NotificationEnvelope<'_
         version,
         kind,
         trap_oid,
-        uptime: notification.uptime(),
+        // An SNMPv2 trap without a usable sysUpTime.0, which 0.18 refused, counts from zero.
+        uptime: notification.uptime().unwrap_or(0),
         bindings,
+    }
+}
+
+/// The address each datagram reached, which the receiver answers from
+/// (OPS-async-snmp-from-its-release §7): on Linux, the packet information of `IP_PKTINFO` and
+/// `IPV6_RECVPKTINFO`, which each answer carries back as its source, so that a receiver on a
+/// wildcard address answers from the address the sender sent to, not from one the kernel picks.
+#[cfg(target_os = "linux")]
+mod arrival {
+    use std::io::{self, IoSlice, IoSliceMut};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+    use std::os::fd::AsRawFd;
+
+    use nix::libc;
+    use nix::sys::socket::{
+        self, ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, sockopt,
+    };
+    use tokio::io::Interest;
+    use tokio::net::UdpSocket;
+
+    /// The packet information of a datagram: the address it reached and its interface. For IPv4
+    /// the kernel also names the local unicast address of the interface, which is the address
+    /// reached where the datagram was unicast.
+    #[derive(Clone, Copy)]
+    pub enum Arrival {
+        V4(libc::in_pktinfo),
+        V6(libc::in6_pktinfo),
+    }
+
+    impl Arrival {
+        /// The address the datagram reached, where it was unicast.
+        pub fn unicast(self) -> Option<IpAddr> {
+            match self {
+                Arrival::V4(info) => (info.ipi_addr.s_addr == info.ipi_spec_dst.s_addr)
+                    .then(|| IpAddr::V4(Ipv4Addr::from(info.ipi_addr.s_addr.to_ne_bytes()))),
+                Arrival::V6(info) => {
+                    let address = Ipv6Addr::from(info.ipi6_addr.s6_addr);
+                    unicast_v6(address).then_some(IpAddr::V6(address))
+                }
+            }
+        }
+    }
+
+    /// Whether an IPv6 address names one local address: not a group, not the unspecified
+    /// address, and not an IPv4 address, whose kind its IPv6 form does not tell.
+    fn unicast_v6(address: Ipv6Addr) -> bool {
+        !address.is_multicast() && !address.is_unspecified() && address.to_ipv4_mapped().is_none()
+    }
+
+    /// Asks the kernel for the packet information of each datagram: `IP_PKTINFO` on an IPv4
+    /// socket, `IPV6_RECVPKTINFO` on an IPv6 one. A dual-stack socket also asks `IP_PKTINFO`
+    /// where the kernel allows it, which names the kind of an IPv4 datagram's address.
+    pub fn enable(socket: &UdpSocket) -> io::Result<()> {
+        if socket.local_addr()?.is_ipv4() {
+            socket::setsockopt(socket, sockopt::Ipv4PacketInfo, &true)?;
+        } else {
+            socket::setsockopt(socket, sockopt::Ipv6RecvPacketInfo, &true)?;
+            let _ = socket::setsockopt(socket, sockopt::Ipv4PacketInfo, &true);
+        }
+        Ok(())
+    }
+
+    /// Receives a datagram into `buffer`: its length, its sender, and where it arrived, where
+    /// the socket asks `packet_info`.
+    pub async fn receive(
+        socket: &UdpSocket,
+        buffer: &mut [u8],
+        packet_info: bool,
+    ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
+        if !packet_info {
+            let (length, peer) = socket.recv_from(buffer).await?;
+            return Ok((length, peer, None));
+        }
+        socket
+            .async_io(Interest::READABLE, || receive_now(socket, buffer))
+            .await
+    }
+
+    fn receive_now(
+        socket: &UdpSocket,
+        buffer: &mut [u8],
+    ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
+        let mut space = nix::cmsg_space!(libc::in_pktinfo, libc::in6_pktinfo);
+        let mut iov = [IoSliceMut::new(buffer)];
+        let message = socket::recvmsg::<SockaddrStorage>(
+            socket.as_raw_fd(),
+            &mut iov,
+            Some(&mut space),
+            MsgFlags::empty(),
+        )?;
+        let peer = message
+            .address
+            .as_ref()
+            .and_then(peer_of)
+            .ok_or_else(|| io::Error::other("a datagram without its sender"))?;
+        // The information of IPv4, where both come, names the kind of the address.
+        let (mut v4, mut v6) = (None, None);
+        if let Ok(messages) = message.cmsgs() {
+            for control in messages {
+                match control {
+                    ControlMessageOwned::Ipv4PacketInfo(info) => v4 = Some(Arrival::V4(info)),
+                    ControlMessageOwned::Ipv6PacketInfo(info) => v6 = Some(Arrival::V6(info)),
+                    _ => {}
+                }
+            }
+        }
+        Ok((message.bytes, peer, v4.or(v6)))
+    }
+
+    fn peer_of(address: &SockaddrStorage) -> Option<SocketAddr> {
+        if let Some(v4) = address.as_sockaddr_in() {
+            return Some(SocketAddr::V4(SocketAddrV4::from(*v4)));
+        }
+        address
+            .as_sockaddr_in6()
+            .map(|v6| SocketAddr::V6(SocketAddrV6::from(*v6)))
+    }
+
+    /// Sends `bytes` to `peer` from the address the datagram it answers `reached`, where that was
+    /// unicast; else from the address the kernel picks on the interface it came in on.
+    pub async fn send(
+        socket: &UdpSocket,
+        bytes: &[u8],
+        peer: SocketAddr,
+        reached: Option<Arrival>,
+    ) -> io::Result<()> {
+        let to = SockaddrStorage::from(peer);
+        socket
+            .async_io(Interest::WRITABLE, || {
+                let iov = [IoSlice::new(bytes)];
+                let (source_v4, source_v6);
+                let control: &[ControlMessage<'_>] = match &reached {
+                    Some(Arrival::V4(info)) => {
+                        // The kernel names the local unicast address in `ipi_spec_dst`, the
+                        // address reached where the datagram was unicast.
+                        source_v4 = libc::in_pktinfo {
+                            ipi_ifindex: info.ipi_ifindex,
+                            ipi_spec_dst: info.ipi_spec_dst,
+                            ipi_addr: libc::in_addr { s_addr: 0 },
+                        };
+                        &[ControlMessage::Ipv4PacketInfo(&source_v4)]
+                    }
+                    Some(Arrival::V6(info)) => {
+                        let reached = Ipv6Addr::from(info.ipi6_addr.s6_addr);
+                        source_v6 = libc::in6_pktinfo {
+                            ipi6_ifindex: info.ipi6_ifindex,
+                            ipi6_addr: libc::in6_addr {
+                                s6_addr: if unicast_v6(reached) {
+                                    reached.octets()
+                                } else {
+                                    Ipv6Addr::UNSPECIFIED.octets()
+                                },
+                            },
+                        };
+                        &[ControlMessage::Ipv6PacketInfo(&source_v6)]
+                    }
+                    None => &[],
+                };
+                socket::sendmsg(
+                    socket.as_raw_fd(),
+                    &iov,
+                    control,
+                    MsgFlags::empty(),
+                    Some(&to),
+                )?;
+                Ok(())
+            })
+            .await
+    }
+}
+
+/// Elsewhere the kernel picks the source of each answer.
+#[cfg(not(target_os = "linux"))]
+mod arrival {
+    use std::io;
+    use std::net::{IpAddr, SocketAddr};
+
+    use tokio::net::UdpSocket;
+
+    /// No packet information.
+    #[derive(Clone, Copy)]
+    pub enum Arrival {}
+
+    impl Arrival {
+        pub fn unicast(self) -> Option<IpAddr> {
+            match self {}
+        }
+    }
+
+    pub fn enable(_: &UdpSocket) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub async fn receive(
+        socket: &UdpSocket,
+        buffer: &mut [u8],
+        _: bool,
+    ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
+        let (length, peer) = socket.recv_from(buffer).await?;
+        Ok((length, peer, None))
+    }
+
+    pub async fn send(
+        socket: &UdpSocket,
+        bytes: &[u8],
+        peer: SocketAddr,
+        _: Option<Arrival>,
+    ) -> io::Result<()> {
+        socket.send_to(bytes, peer).await.map(|_| ())
     }
 }
 

@@ -16,13 +16,19 @@ publish = false
 testing = []
 
 [dependencies]
-# The RustCrypto backend, without the mib and crypto-fips features (OPS-one-crate-per-port
-# §1). A workspace that builds this crate patches it (OPS-async-snmp-vendored-and-patched).
-async-snmp = { version = "0.18.1", default-features = false, features = ["crypto-rustcrypto"] }
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
+# The release from crates.io, with the RustCrypto backend and without the mib and crypto-fips
+# features (OPS-async-snmp-from-its-release §1, OPS-one-crate-per-port §1).
+async-snmp = { version = "0.20.2", default-features = false, features = ["crypto-rustcrypto"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+
+# The trap receiver answers from the address each datagram reached, by the packet information
+# of IP_PKTINFO and IPV6_RECVPKTINFO, through the safe interface of nix
+# (OPS-async-snmp-from-its-release §7).
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["net", "socket", "uio"] }
 
 # No dev-dependency: a workspace that builds this crate from a git dependency runs its tests,
-# the padding test of OPS-async-snmp-vendored-and-patched §10 among them, with `cargo test -p`.
+# the padding test of OPS-async-snmp-from-its-release §9 among them, with `cargo test -p`.
 
 [lints]
 workspace = true

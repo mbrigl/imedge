@@ -2,9 +2,8 @@
 //!
 //! pysnmp pads the scoped PDU of DES and 3DES with `8 - len % 8` octets, so a scoped PDU that is a
 //! multiple of 8 octets long gets a whole block. async-snmp 0.18.1 refuses more than 7 octets and
-//! drops such an answer; the copy under `vendor/async-snmp` of the repository of this crate
-//! accepts it. A workspace that builds this crate without that copy as its patch of async-snmp
-//! fails this test (OPS-async-snmp-vendored-and-patched §10).
+//! drops such an answer; the release 0.20.2, which the client runs on, accepts it by its default
+//! decoding. A workspace that builds this crate on an async-snmp that refuses it fails this test.
 //!
 //! A stand-in agent on a UDP socket of the test answers the discovery of its engine with a report
 //! and the get of the client with a response padded by a whole block. It builds both with the
@@ -181,7 +180,7 @@ fn start_agent() -> (SocketAddr, JoinHandle<()>) {
     (address, agent)
 }
 
-// Verifies: OPS-async-snmp-vendored-and-patched
+// Verifies: OPS-async-snmp-from-its-release
 #[test]
 fn des_and_3des_answers_with_a_whole_padding_block_are_read() {
     let (address, _agent) = start_agent();

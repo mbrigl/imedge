@@ -516,7 +516,7 @@ fn an_snmpv3_trap_with_a_wrong_key_is_dropped_and_counted_and_no_key_reaches_a_l
 // the intake queued its trap. The writer stops and drops the queue's end, so the intake judges the
 // inform of the target and its credential right but cannot queue it, and counts it on a closed
 // queue, not a full one (the third review, nit 5).
-// Verifies: G-10
+// Verifies: G-10, OPS-async-snmp-from-its-release
 #[test]
 fn an_inform_the_intake_cannot_queue_is_not_acknowledged() {
     let Some(mut rig) = Rig::start("not-queued") else {

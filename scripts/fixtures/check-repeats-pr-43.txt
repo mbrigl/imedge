@@ -3,6 +3,8 @@
 # oldest first. Its commit 1058b715 first carried the message of 65d608f8, the commit before it,
 # and the maintainer had it reworded before the merge. Two lines name the template's ADR on the
 # checks, which template release v0.17.0 removed, by a description in place of its identifier.
+# Eight lines name the ADR on the patched copy of async-snmp by a description too, since its
+# successor supersedes it.
 #
 # The lines that start with '#' before the first message are comments. Each message follows a
 # line '=== <commit>', the commit's abbreviated hash, and runs to the next such line or the end of
@@ -131,7 +133,7 @@ and 05.
 Lands ticket 03 of docs/plan/protocol-crates and deletes it.
 
 Implements ARC-roles-and-protocol-crates
-Implements OPS-async-snmp-vendored-and-patched
+Implements the ADR on the patched copy of async-snmp
 Implements OPS-protocol-crates-here-under-mit
 Implements OPS-protocol-crates-here-under-mit
 
@@ -141,13 +143,13 @@ fix(proto-snmp): take the findings of the review of 72eab66d
 - NOTICE.md and README.md of proto-snmp name both changes of the
   patched async-snmp the crate rests on: the limit of DES and 3DES
   padding and the client sockets bound without SO_REUSEADDR
-  (OPS-async-snmp-vendored-and-patched).
+  (the ADR on the patched copy of async-snmp).
 - The doc of the module testing names no consumer.
 - The adapter's clients.rs and des.rs, which hold only their unit
   tests, are declared #[cfg(test)] in lib.rs instead of each import;
   the test bodies stay byte-identical.
 
-Implements OPS-async-snmp-vendored-and-patched
+Implements the ADR on the patched copy of async-snmp
 Implements OPS-protocol-crates-here-under-mit
 
 === 1058b715
@@ -229,7 +231,7 @@ community, the user, or a password.
 Lands ticket 05 of docs/plan/protocol-crates and deletes it.
 
 Implements ARC-roles-and-protocol-crates, OPS-protocol-crates-here-under-mit,
-OPS-protocol-crates-here-under-mit, OPS-async-snmp-vendored-and-patched
+OPS-protocol-crates-here-under-mit, the ADR on the patched copy of async-snmp
 
 === 4db21c6f
 fix(proto-snmp): take the findings of the review of 1f82eacf
@@ -246,7 +248,7 @@ Implements ARC-roles-and-protocol-crates
 docs(adr): say that a build without the async-snmp patch now fails
 
 The trap receiver of proto-snmp needs change 2 of the patched copy, so
-the Context of OPS-async-snmp-vendored-and-patched no longer holds that
+the Context of the ADR on the patched copy of async-snmp no longer holds that
 nothing fails at build time (review of 1f82eacf).
 
 === 53a0f588
@@ -271,7 +273,7 @@ neither this workspace's build nor CI downloads, so it runs on
 instruction; its self-test runs in check-all.sh.
 
 Lands docs/plan/protocol-crates/06-outside-consumer.md.
-Implements OPS-async-snmp-vendored-and-patched
+Implements the ADR on the patched copy of async-snmp
 
 === cdeb169e
 fix(scripts): wrap the lines of the outside consumer check at 100 columns
@@ -322,7 +324,7 @@ without it (G-13).
 
 - Ticket: docs/plan/protocol-crates/01 to 06, each deleted by the commit that lands it
 - Implements: ARC-roles-and-protocol-crates, ARC-icinga-stays-at-the-edge,
-  OPS-protocol-crates-here-under-mit, OPS-async-snmp-vendored-and-patched,
+  OPS-protocol-crates-here-under-mit, the ADR on the patched copy of async-snmp,
   OPS-protocol-crates-here-under-mit, ARC-scenarios-neutral-in-domain,
   OPS-pki-stays-until-mesh-ends (all proposed)
 - ADRs reviewed at: aa6a3c0d with its revisions, merged in pull request 42; revised here in
@@ -366,7 +368,7 @@ without it (G-13).
 
 ## Documents and decisions
 
-- ADR: OPS-async-snmp-vendored-and-patched amended in a3587875 (the build now fails without the
+- ADR: the ADR on the patched copy of async-snmp amended in a3587875 (the build now fails without the
   patch); no new ADR
 - ARCHITECTURE.md: the protocol crates and the outside consumer check
 - Glossary: none

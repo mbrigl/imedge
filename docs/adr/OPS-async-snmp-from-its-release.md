@@ -1,6 +1,6 @@
 # OPS-async-snmp-from-its-release: async-snmp is built from its release on crates.io, and the SNMP sockets keep SO_REUSEADDR off
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-30
 - **Deciders:** Project maintainer
 - **Applies to:** `vendor/`, which goes, the `[patch.crates-io]` and `exclude` entries of `Cargo.toml`, the async-snmp entry of `Cargo.lock`, the SNMP protocol crate `crates/proto-snmp/` with its README and its test of the padding, the dependency entry by which a workspace outside this repository builds it, `scripts/check-outside-consumer.sh`, every UDP socket that `proto-snmp` or `imedge-adapter-snmp` binds or takes, and the option `SO_REUSEADDR` on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
@@ -34,7 +34,11 @@ the tag `v0.20.2` (`49026fb`), shows:
   (`src/transport/udp.rs`). The changelog of 0.20.2 says the same of every UDP polling endpoint,
   and that "caller-supplied sockets retain their options".
 - **The trap socket.** A standalone notification receiver takes a configured socket by
-  `ListenerSource::udp_socket` (`src/notification/mod.rs`, `src/transport/listener.rs`).
+  `ListenerSource::udp_socket` (`src/notification/mod.rs`, `src/transport/listener.rs`). It
+  sends the response to an Inform before it delivers the Inform, and its admission policy sees no
+  bindings. The socketless `NotificationProcessor` (`src/notification/processor.rs`) hands back
+  the Inform and its response apart. The caller then sends the response only once it has taken
+  the trap, as the receiver of the copy let it.
 
 The cost: the releases 0.19 and 0.20 change the interface in 39 places that the changelog marks
 as breaking. A trial build of `proto-snmp` against 0.20.2 on 2026-12-29 failed with 12 errors in
@@ -85,8 +89,12 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
    - A failure to clear the option must fail the take, as a socket of the wrong type does.
    - The socket the node binds itself for `[traps] listen` binds without the option, as clause 5
      asks.
-7. **The trap receiver** must hand the socket it keeps to async-snmp as a configured socket of
-   the release. It must bind no socket of its own for that purpose.
+7. **The trap receiver** must keep its socket and read each datagram itself. It must hand each
+   datagram to the socketless notification processor of the release. It must send the response
+   to an Inform only once the caller has taken its trap. It must bind no socket of its own.
+   - On Linux it must send each answer to a unicast datagram from the address the datagram
+     reached, as the copy did by `IP_PKTINFO` and `IPV6_RECVPKTINFO`. Elsewhere the kernel picks
+     the source.
 
 **The consumers**
 
@@ -115,6 +123,10 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
   ADR, as long as it needs no dev-dependency.
 
 ## Alternatives considered
+
+- **Hand the trap socket to the managed notification receiver of the release.** It holds the
+  socket and answers each Inform itself. Rejected: it acknowledges an Inform before the caller
+  takes its trap. An Inform the intake refuses or cannot queue would be acknowledged and lost.
 
 - **Keep the copy and move it to 0.20.2 with no change.** It keeps `vendor/` and the patch entry
   for every consumer, and holds nothing the release lacks. Rejected: the copy costs 107,000 lines
@@ -162,6 +174,25 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
 - Negative / trade-offs: 0.20 changes behaviour beyond the interface: it hears replies during the
   backoff of a retry and honours a smaller `msgMaxSize` of a target. The throughput of Q-1 is
   measured again on the maintainer's instruction before the move merges.
+- Negative / trade-offs: 0.20 rejects an answer with an INTEGER or Unsigned32 out of its range,
+  which 0.18 truncated. A walk rejects a NULL and an SNMPv1 Counter64 that 0.18 passed on. A device
+  that sends them loses the answer, and `proto-snmp` cannot translate it back.
+- Negative / trade-offs:
+  [OPS-trap-socket-passed-by-systemd §4](OPS-trap-socket-passed-by-systemd.md) asks that each
+  notification receiver be built on a duplicate of the one socket. Under clause 7 the release
+  builds no notification receiver, so that bullet binds nothing. The receiver still keeps one
+  socket and binds no other, as that clause asks.
+- Negative / trade-offs: the socketless processor leaves the source of an answer to its caller.
+  `proto-snmp` therefore depends on `nix` for the packet information of the trap socket, on Linux.
+  The discovery solution inherits that dependency.
+- Negative / trade-offs: on platforms other than Linux, the trap receiver answers from the source
+  the kernel picks, where the copy answered from the address the datagram reached.
+- Negative / trade-offs: an Inform whose response exceeds the `msgMaxSize` of its sender is not
+  taken and not answered, where 0.18 took it.
+- Negative / trade-offs: 0.20 has no tolerant check of a notification's first two bindings. A v2c
+  or v3 trap that carries its uptime and trap OID under other names, with no snmpTrapOID.0 among
+  its bindings, is dropped, where 0.18 took it. A trap without a usable sysUpTime.0, which 0.18
+  dropped, is taken with uptime 0.
 - Negative / trade-offs: async-snmp is before 1.0. A later move may break the interface again.
 - Follow-ups: the move of the protocol crates to a repository of their own; the discovery
   solution's move off the patch entry.
@@ -187,12 +218,17 @@ We will build `proto-snmp` on the crates.io release of async-snmp, with no copy 
   `crates/imedge-adapter-systemd/tests/activation.rs` holds clause 6. A stand-in for systemd
   passes a UDP socket named `traps` bound with `SO_REUSEADDR`. After the take, the test requires
   the option off and a dual-stack bind with the option on the port to fail with `EADDRINUSE`.
-- The tests of the trap receiver in `crates/imedge-adapter-snmp/tests/traps.rs` hold clause 7:
-  they receive on the socket they hand the receiver.
+- The tests of the trap receiver in `crates/imedge-adapter-snmp/tests/traps.rs` and
+  `crates/proto-snmp/tests/traps.rs` hold clause 7. They receive on the socket they hand the
+  receiver, and an Inform the caller refuses or cannot queue stays unacknowledged.
+- Two tests in `crates/proto-snmp/tests/traps.rs` hold the reply source of clause 7 on Linux:
+  `a_receiver_on_the_ipv4_wildcard_answers_from_the_address_the_inform_reached` and
+  `a_receiver_on_the_dual_stack_wildcard_answers_from_the_address_the_inform_reached`. An Inform
+  to 127.0.0.2 is answered from it, and one to the broadcast address from a unicast address.
 
 Each of these tests and the script cites this ADR with `Verifies:`.
 
-**Not mechanically decidable:**
+**Not mechanically decidable:** these parts, since no test of this workspace can reach them:
 
 - a failure to clear the option on the trap socket cannot be caused from outside the process. The
   review checks that path of clause 6 by reading;
