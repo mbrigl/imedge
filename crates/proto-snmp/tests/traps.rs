@@ -95,6 +95,15 @@ fn receiver(
     name: &str,
     takes: bool,
 ) -> (TrapReceiver, Arc<Judge>, PathBuf, Arc<Mutex<Vec<String>>>) {
+    receiver_on(name, takes, UdpSocket::bind("127.0.0.1:0").unwrap())
+}
+
+/// A receiver on `socket`, as [`receiver`] says.
+fn receiver_on(
+    name: &str,
+    takes: bool,
+    socket: UdpSocket,
+) -> (TrapReceiver, Arc<Judge>, PathBuf, Arc<Mutex<Vec<String>>>) {
     let judge = Arc::new(Judge {
         takes,
         asked: Mutex::default(),
@@ -106,7 +115,6 @@ fn receiver(
         Arc::new(move |line: &str| reported.lock().unwrap().push(line.to_owned()))
     };
     let engine = scratch(name).join("engine");
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
     let receiver = TrapReceiver::start(socket, &engine, judge.clone(), report).unwrap();
     (receiver, judge, engine, reported)
 }
@@ -114,6 +122,12 @@ fn receiver(
 /// Sends an SNMPv2c inform with the community to `to`, and returns the request ID of the answer
 /// heard within three seconds, if any.
 fn inform(to: SocketAddr) -> Option<i32> {
+    inform_answered_from(to).map(|(request_id, _)| request_id)
+}
+
+/// Sends an SNMPv2c inform as [`inform`] does, and returns the request ID of the answer and the
+/// address it came from.
+fn inform_answered_from(to: SocketAddr) -> Option<(i32, SocketAddr)> {
     let binding = async_snmp::VarBind::new(
         async_snmp::Oid::from_slice(&IF_DESCR),
         async_snmp::Value::OctetString("eth7".into()),
@@ -133,11 +147,11 @@ fn inform(to: SocketAddr) -> Option<i32> {
         .unwrap();
     socket.send_to(&message.encode().unwrap(), to).unwrap();
     let mut buffer = vec![0u8; 65_507];
-    let (length, _) = socket.recv_from(&mut buffer).ok()?;
+    let (length, from) = socket.recv_from(&mut buffer).ok()?;
     let answer =
         CommunityMessage::decode(buffer[..length].to_vec().into(), DecodeConfig::default())
             .unwrap();
-    Some(answer.value.into_pdu().unwrap().request_id())
+    Some((answer.value.into_pdu().unwrap().request_id(), from))
 }
 
 /// Asserts that no reported line names the community, the user, or a password, and that the
@@ -283,4 +297,35 @@ fn an_snmpv3_trap_with_a_wrong_key_is_told_by_its_sender_and_not_judged() {
             .contains("Wrong-crate-pass-Secret")
     );
     std::fs::remove_dir_all(engine.parent().unwrap()).unwrap();
+}
+
+// The review of ticket 02 of async-snmp-from-its-release, finding 1: a receiver on a wildcard
+// address answers from the address the inform reached, as the copy did by IP_PKTINFO and
+// IPV6_RECVPKTINFO, so that a sender that checks the source takes the acknowledgement. Linux
+// routes all of 127.0.0.0/8 to the loopback, so the inform goes to 127.0.0.2 from 127.0.0.1, and
+// the kernel alone would answer from 127.0.0.1. The dual-stack wildcard runs where the host has
+// IPv6.
+// Verifies: G-10, OPS-async-snmp-from-its-release
+#[cfg(target_os = "linux")]
+#[test]
+fn a_receiver_on_a_wildcard_answers_from_the_address_the_inform_reached() {
+    let mut listens = vec![("wildcard-v4", "0.0.0.0:0")];
+    if UdpSocket::bind("[::1]:0").is_ok() {
+        listens.push(("wildcard-v6", "[::]:0"));
+    } else {
+        eprintln!("this host has no IPv6 loopback: the dual-stack wildcard is not checked");
+    }
+    for (name, listen) in listens {
+        let (receiver, _, engine, _) = receiver_on(name, true, UdpSocket::bind(listen).unwrap());
+        let to = SocketAddr::from(([127, 0, 0, 2], receiver.local_addr().port()));
+        let answer = inform_answered_from(to);
+        receiver.stop();
+        let (request_id, from) = answer.unwrap_or_else(|| panic!("{listen}: no acknowledgement"));
+        assert_eq!(request_id, REQUEST_ID, "{listen}");
+        assert_eq!(
+            from, to,
+            "{listen}: the acknowledgement came from elsewhere"
+        );
+        std::fs::remove_dir_all(engine.parent().unwrap()).unwrap();
+    }
 }

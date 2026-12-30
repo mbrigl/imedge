@@ -2103,6 +2103,7 @@ version = "0.1.0"
 dependencies = [
  "async-snmp 0.18.1",
  "async-snmp 0.20.2",
+ "nix",
  "tokio",
 ]
 

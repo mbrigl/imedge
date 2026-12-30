@@ -7,7 +7,10 @@
 //! the notification processor of async-snmp and sends on that socket what the processor answers:
 //! a Report, such as one of the discovery of an SNMPv3 inform's sender, at once; the response to
 //! an inform only once the caller's [`Judgement`] has taken its trap, and none to an inform whose
-//! response would exceed what its sender accepts. The receiver asks the
+//! response would exceed what its sender accepts. Each answer leaves from the address the
+//! datagram reached, where the platform names it (on Linux, by `IP_PKTINFO` and
+//! `IPV6_RECVPKTINFO`), so that a receiver on a wildcard address answers from the address its
+//! sender sent to. The receiver asks the
 //! judgement for each trap the processor let through: the caller judges it by its source and what
 //! it claims, and takes it. A trap the caller refuses is dropped, and an inform it refuses stays
 //! unacknowledged. A receiver stopped between the take and the send may at worst leave an inform
@@ -234,6 +237,7 @@ impl TrapReceiver {
             socket.set_nonblocking(true)?;
             tokio::net::UdpSocket::from_std(socket)?
         };
+        arrival::enable(&socket)?;
         let local = socket.local_addr()?;
         let engine = open_engine(engine_file)?;
         let des = des_state(&engine)?;
@@ -416,11 +420,11 @@ impl<J: Judgement> Receiving<J> {
         loop {
             tokio::select! {
                 _ = stopped.changed() => break,
-                received = self.socket.recv_from(&mut buffer), if self.current.is_some() => {
+                received = arrival::receive(&self.socket, &mut buffer), if self.current.is_some() => {
                     match received {
-                        Ok((length, peer)) => {
+                        Ok((length, peer, reached)) => {
                             let datagram = buffer.get(..length).unwrap_or_default();
-                            self.answer(datagram, peer, &mut reports).await;
+                            self.answer(datagram, peer, reached, &mut reports).await;
                         }
                         Err(e) => {
                             // A failed receive is told at most once a minute.
@@ -473,7 +477,13 @@ impl<J: Judgement> Receiving<J> {
 
     /// Hands the datagram from `peer` to the processor, and sends what it answers on the socket:
     /// a Report at once, the response to an inform only where the caller took its trap.
-    async fn answer(&self, datagram: &[u8], peer: SocketAddr, reports: &mut Reports) {
+    async fn answer(
+        &self,
+        datagram: &[u8],
+        peer: SocketAddr,
+        reached: Option<arrival::Arrival>,
+        reports: &mut Reports,
+    ) {
         let Some(current) = &self.current else {
             return;
         };
@@ -481,7 +491,7 @@ impl<J: Judgement> Receiving<J> {
             self.endpoint,
             self.local,
             peer,
-            None,
+            reached.map(arrival::Arrival::address),
             tokio::time::Instant::now(),
             datagram.len(),
         );
@@ -556,7 +566,7 @@ impl<J: Judgement> Receiving<J> {
             }
         };
         if let Some(reply) = reply
-            && let Err(e) = self.socket.send_to(&reply, peer).await
+            && let Err(e) = arrival::send(&self.socket, &reply, peer, reached).await
         {
             reports.receive(
                 &*self.report,
@@ -727,6 +737,177 @@ fn trap(version: TrapVersion, kind: TrapKind, source: IpAddr, notification: &Not
         // An SNMPv2 trap without a usable sysUpTime.0, which 0.18 refused, counts from zero.
         uptime: notification.uptime().unwrap_or(0),
         bindings,
+    }
+}
+
+/// The address each datagram reached, which the receiver answers from
+/// (OPS-async-snmp-from-its-release §7): on Linux, the packet information of `IP_PKTINFO` and
+/// `IPV6_RECVPKTINFO`, which each answer carries back as its source, so that a receiver on a
+/// wildcard address answers from the address the sender sent to, not from one the kernel picks.
+#[cfg(target_os = "linux")]
+mod arrival {
+    use std::io::{self, IoSlice, IoSliceMut};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
+    use std::os::fd::AsRawFd;
+
+    use nix::libc;
+    use nix::sys::socket::{
+        self, ControlMessage, ControlMessageOwned, MsgFlags, SockaddrStorage, sockopt,
+    };
+    use tokio::io::Interest;
+    use tokio::net::UdpSocket;
+
+    /// The packet information of a datagram: the address it reached and its interface.
+    #[derive(Clone, Copy)]
+    pub enum Arrival {
+        V4(libc::in_pktinfo),
+        V6(libc::in6_pktinfo),
+    }
+
+    impl Arrival {
+        pub fn address(self) -> IpAddr {
+            match self {
+                Arrival::V4(info) => IpAddr::V4(Ipv4Addr::from(info.ipi_addr.s_addr.to_ne_bytes())),
+                Arrival::V6(info) => IpAddr::V6(Ipv6Addr::from(info.ipi6_addr.s6_addr)),
+            }
+        }
+    }
+
+    /// Asks the kernel for the packet information of each datagram: `IP_PKTINFO` on an IPv4
+    /// socket, `IPV6_RECVPKTINFO` on an IPv6 one, which also gives it for an IPv4 datagram that
+    /// reaches a dual-stack socket.
+    pub fn enable(socket: &UdpSocket) -> io::Result<()> {
+        if socket.local_addr()?.is_ipv4() {
+            socket::setsockopt(socket, sockopt::Ipv4PacketInfo, &true)?;
+        } else {
+            socket::setsockopt(socket, sockopt::Ipv6RecvPacketInfo, &true)?;
+        }
+        Ok(())
+    }
+
+    /// Receives a datagram into `buffer`: its length, its sender, and where it arrived.
+    pub async fn receive(
+        socket: &UdpSocket,
+        buffer: &mut [u8],
+    ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
+        socket
+            .async_io(Interest::READABLE, || receive_now(socket, buffer))
+            .await
+    }
+
+    fn receive_now(
+        socket: &UdpSocket,
+        buffer: &mut [u8],
+    ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
+        let mut space = nix::cmsg_space!(libc::in_pktinfo, libc::in6_pktinfo);
+        let mut iov = [IoSliceMut::new(buffer)];
+        let message = socket::recvmsg::<SockaddrStorage>(
+            socket.as_raw_fd(),
+            &mut iov,
+            Some(&mut space),
+            MsgFlags::empty(),
+        )?;
+        let peer = message
+            .address
+            .as_ref()
+            .and_then(peer_of)
+            .ok_or_else(|| io::Error::other("a datagram without its sender"))?;
+        let mut reached = None;
+        if let Ok(messages) = message.cmsgs() {
+            for control in messages {
+                match control {
+                    ControlMessageOwned::Ipv4PacketInfo(info) => reached = Some(Arrival::V4(info)),
+                    ControlMessageOwned::Ipv6PacketInfo(info) => reached = Some(Arrival::V6(info)),
+                    _ => {}
+                }
+            }
+        }
+        Ok((message.bytes, peer, reached))
+    }
+
+    fn peer_of(address: &SockaddrStorage) -> Option<SocketAddr> {
+        if let Some(v4) = address.as_sockaddr_in() {
+            return Some(SocketAddr::V4(SocketAddrV4::from(*v4)));
+        }
+        address
+            .as_sockaddr_in6()
+            .map(|v6| SocketAddr::V6(SocketAddrV6::from(*v6)))
+    }
+
+    /// Sends `bytes` to `peer` from the address the datagram it answers `reached`.
+    pub async fn send(
+        socket: &UdpSocket,
+        bytes: &[u8],
+        peer: SocketAddr,
+        reached: Option<Arrival>,
+    ) -> io::Result<()> {
+        let to = SockaddrStorage::from(peer);
+        socket
+            .async_io(Interest::WRITABLE, || {
+                let iov = [IoSlice::new(bytes)];
+                let source_v4;
+                let control: &[ControlMessage<'_>] = match &reached {
+                    Some(Arrival::V4(info)) => {
+                        source_v4 = libc::in_pktinfo {
+                            ipi_ifindex: info.ipi_ifindex,
+                            ipi_spec_dst: info.ipi_addr,
+                            ipi_addr: libc::in_addr { s_addr: 0 },
+                        };
+                        &[ControlMessage::Ipv4PacketInfo(&source_v4)]
+                    }
+                    Some(Arrival::V6(info)) => &[ControlMessage::Ipv6PacketInfo(info)],
+                    None => &[],
+                };
+                socket::sendmsg(
+                    socket.as_raw_fd(),
+                    &iov,
+                    control,
+                    MsgFlags::empty(),
+                    Some(&to),
+                )?;
+                Ok(())
+            })
+            .await
+    }
+}
+
+/// Elsewhere the kernel picks the source of each answer.
+#[cfg(not(target_os = "linux"))]
+mod arrival {
+    use std::io;
+    use std::net::{IpAddr, SocketAddr};
+
+    use tokio::net::UdpSocket;
+
+    /// No packet information.
+    #[derive(Clone, Copy)]
+    pub enum Arrival {}
+
+    impl Arrival {
+        pub fn address(self) -> IpAddr {
+            match self {}
+        }
+    }
+
+    pub fn enable(_: &UdpSocket) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub async fn receive(
+        socket: &UdpSocket,
+        buffer: &mut [u8],
+    ) -> io::Result<(usize, SocketAddr, Option<Arrival>)> {
+        let (length, peer) = socket.recv_from(buffer).await?;
+        Ok((length, peer, None))
+    }
+
+    pub async fn send(
+        socket: &UdpSocket,
+        bytes: &[u8],
+        peer: SocketAddr,
+        _: Option<Arrival>,
+    ) -> io::Result<()> {
+        socket.send_to(bytes, peer).await.map(|_| ())
     }
 }
 
