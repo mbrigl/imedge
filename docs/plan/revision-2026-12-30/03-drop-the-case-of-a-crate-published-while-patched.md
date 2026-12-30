@@ -6,7 +6,8 @@
 be published while `[patch.crates-io]` names async-snmp. The test
 `each_protocol_crate_carries_its_licence_and_notices` hands it `async_snmp_patched` of the
 workspace's manifest. Since the move to the release,
-`async_snmp_is_built_from_its_release_on_crates_io` fails on any patch entry of async-snmp. So the
+`async_snmp_is_built_from_its_release_on_crates_io` fails on every patch entry of async-snmp that
+`async_snmp_patched` reads. So the
 case cannot fire on a tree whose structural tests pass, and it prevented nothing since the
 revision of 2026-12-22: no crate was ever made publishable.
 

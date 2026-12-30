@@ -78,9 +78,9 @@ none. Few entries that hold beat many that are skimmed; which go is
   criterion enforces the rules of the real one that the criterion rests on, and a fixture holds
   the real case. In the hub plan the fake hub of ticket 27 renewed any certificate, and the fake
   store and static RRD files of ticket 21 never reached the real path.
-- **A move pins what the old code does at the boundary** — before a dependency or an
-  implementation is replaced, the work reads the old code where it meets the network, the
-  operator, or the caller. It lists in the spec's *What must stay* what that code does there, such
+- **A move pins what the old code does at the boundary** — before a dependency or an implementation
+  is replaced, the work reads the old code where it meets the network, the operator, or the caller.
+  It lists under *What must stay* of the spec's *Existing behaviour* what that code does there, such
   as the source address of an answer, a socket option, a line it reports, or a count it keeps. A
   test pins each item before the move, since the old suite holds only what someone once asked for.
   In ticket 02 of the spec `async-snmp-from-its-release`, the trap receiver lost three such items

@@ -22,11 +22,14 @@ holds true elsewhere, but these clauses no longer match the system:
     The crate now has none.
   - The *Out of scope* list and the *Enforcement* name the patch. The *Enforcement* bullet "a
     protocol crate may be published while `[patch.crates-io]` names async-snmp" cannot fire now:
-    the release test fails first on any patch entry (ticket 03 of this revision).
+    the release test fails first on every patch entry that `async_snmp_patched` reads (ticket 03
+    of this revision).
 - [OPS-uncached-crate-check-on-instruction](../../adr/OPS-uncached-crate-check-on-instruction.md):
   - Its clause 3 names `scripts/check-outside-consumer.sh` as such a check. The check needs no
     uncached crate now, and a `[[check]]` table declares it, as its clause 4 asked.
   - The exception of its clause 1 covers no check of this project today.
+  - Its *Out of scope* names the end of the patch, which the superseded ADR on the copy decided
+    (its clause 14).
 
 OPS-async-snmp-from-its-release §5 and OPS-async-snmp-from-its-release §6 also say again what
 OPS-trap-socket-passed-by-systemd §3 says about `SO_REUSEADDR` on the taken socket.

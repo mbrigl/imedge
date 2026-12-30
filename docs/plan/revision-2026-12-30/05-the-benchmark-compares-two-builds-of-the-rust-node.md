@@ -39,8 +39,8 @@ string of the build, a sidecar file, or an option of the wrapper.
 
 ## Read first
 
-- Touches: `bench/baseline.py` (`run`, `report`, `compare_reports`), `bench/analysis.py`
-  (`compare`, `verdict`, `missing_figures`), `bench/test_analysis.py`,
+- Touches: `bench/baseline.py` (`run` and the report it builds, `compare_reports`),
+  `bench/analysis.py` (`compare`, `verdict`, `missing_figures`), `bench/test_analysis.py`,
   `scripts/bench-baseline.sh` and `scripts/test-bench-baseline.sh` where an option changes.
 - [OPS-baseline-benchmark-on-instruction](../../adr/OPS-baseline-benchmark-on-instruction.md).
 - The hand-off commit of pull request #78: its table, its *Doubts*, and its last note on the
