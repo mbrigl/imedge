@@ -7,7 +7,7 @@ use crate::words::{
 };
 use async_snmp_release as async_snmp;
 use async_snmp_release::v3::{PrivacyError, ReportStatus};
-use async_snmp_release::{Error, RejectionReason, SnmpErrorLocation, Value};
+use async_snmp_release::{Error, SnmpErrorLocation, Value};
 
 pub fn oid(oid: &Oid) -> async_snmp::Oid {
     async_snmp::Oid::from_slice(oid.arcs())
@@ -126,22 +126,7 @@ pub fn error(target: SocketAddr, error: &Error) -> SnmpError {
     match error {
         Error::SharedOperation { source } => self::error(target, source),
         Error::Exchange { source, .. } => self::error(target, source),
-        // async-snmp 0.20 waits for a verified answer after a Report without authentication and
-        // after an answer that fails its digest or its decryption, and keeps what it met as the
-        // timeout's hint; 0.18 ended the request with it at once.
-        Error::Timeout(timeout) => {
-            match timeout.rejections().map(|r| r.representative().reason()) {
-                Some(RejectionReason::UnverifiedUnknownUserName { .. }) => {
-                    credential("unknown user")
-                }
-                Some(RejectionReason::UnverifiedWrongDigest { .. }) => credential("wrong digest"),
-                Some(RejectionReason::HmacMismatch) => {
-                    credential("the answer failed authentication")
-                }
-                Some(RejectionReason::DecryptionFailed) => credential("decryption failed"),
-                _ => SnmpError::Timeout { target },
-            }
-        }
+        Error::Timeout(_) => SnmpError::Timeout { target },
         // A verified answer whose engine time lies outside the window.
         Error::Auth { .. } => credential("the answer failed authentication"),
         Error::Report { status, .. } => match **status {
