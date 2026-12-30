@@ -1,0 +1,51 @@
+# Ticket: Drop the case of a protocol crate that may be published while async-snmp is patched
+
+## What to build
+
+`package_violations` in `crates/imedge-node/tests/architecture.rs` fails where a protocol crate may
+be published while `[patch.crates-io]` names async-snmp. The test
+`each_protocol_crate_carries_its_licence_and_notices` hands it `async_snmp_patched` of the
+workspace's manifest. Since the move to the release,
+`async_snmp_is_built_from_its_release_on_crates_io` fails on any patch entry of async-snmp. So the
+case cannot fire on a tree whose structural tests pass, and it prevented nothing since the
+revision of 2026-12-22: no crate was ever made publishable.
+
+The *Enforcement* of OPS-protocol-crates-here-under-mit lists the case, so it stays until ticket 02
+of this revision restates that ADR (NUC-decisions-cite-tests §2). This ticket then removes the
+parameter `patched`, the case, and its fixture in
+`a_protocol_crate_without_its_licence_or_notices_is_found`.
+If the restated ADR keeps a rule on publication, this ticket instead holds that rule as the ADR
+words it.
+
+## Acceptance criteria
+
+- [ ] Given the tree after the change, when the structural tests run, then they pass, and
+      `package_violations` reads no manifest.
+- [ ] Given the restated ADR, when its *Enforcement* is set against the cases of
+      `a_protocol_crate_without_its_licence_or_notices_is_found`, then each case it lists has a
+      case in the test, and the test has no case that the ADR does not list.
+
+## Read first
+
+- Touches: `crates/imedge-node/tests/architecture.rs` (`package_violations`,
+  `each_protocol_crate_carries_its_licence_and_notices`,
+  `a_protocol_crate_without_its_licence_or_notices_is_found`).
+- OPS-protocol-crates-here-under-mit as ticket 02 leaves it, its clause 3 and its *Enforcement*.
+
+## Blocked by
+
+- docs/plan/revision-2026-12-30/02-the-adrs-the-copy-ended-are-restated.md
+
+## Mode
+
+unattended
+
+Review: shared. It touches none of the parts OPS-claude-code-splits-reviews §8 names.
+
+- **A test decides it:** the structural tests, held against the restated *Enforcement*.
+- **Isolated:** one structural test. A wrong result costs one revert.
+- **The harness:** it touches nothing the maintainer keeps, and it is one ticket of the cap.
+- **Noticed and undone:** a case that the ADR lists and the test lacks shows in the review against
+  the *Enforcement*; the revert undoes it.
+- **The stop:** the session hands off when the restated ADR leaves open whether a rule on
+  publication stays.
