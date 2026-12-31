@@ -117,7 +117,7 @@ other_boot_is_flagged_when_asked() {
 }
 
 # shellcheck disable=SC2317,SC2329 # run by check
-build_worse_fails_better_passes() {
+build_worse_fails_better_is_reported() {
   report "$work/a.json" 100 boot-a && report "$work/b.json" 120 boot-a || return 1
   if python3 -B "$ROOT/bench/baseline.py" compare-build "$work/a.json" "$work/b.json" \
     > "$work/build.out" 2>&1; then
@@ -140,7 +140,7 @@ check "two reports of different boots are refused" other_boot_is_refused
 check "--across-boots compares them without deciding criterion 2" \
   other_boot_is_flagged_when_asked
 check "a build worse beyond 10 percent fails, one that got better is reported" \
-  build_worse_fails_better_passes
+  build_worse_fails_better_is_reported
 check "the clock module answers the wall clock in milliseconds" clock_answers_milliseconds
 check "an unknown option is refused" refuses --fast
 check "an option without its value is refused" refuses --steps

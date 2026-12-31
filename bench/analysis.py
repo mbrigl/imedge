@@ -418,11 +418,9 @@ def undecided(first, second, quiet_cores, tolerance=None):
 
 
 def verdict(first, second, rows, quiet_cores, tolerance=None):
-    """Whether two reports decide criterion 2: (decided, met, reasons). Runs of different boots,
-    an aborted report, which is never judged, a run that processes outside the benchmark
-    disturbed, or a capacity search that ended with a bracket wider than the tolerance, such as
-    one that failed at a fixed step, do not decide it (`undecided`). `met` covers the decisive
-    figures only; an informative figure is compared but not judged."""
+    """Whether two reports decide criterion 2: (decided, met, reasons). `undecided` gives the
+    reasons why they do not decide it. `met` covers the decisive figures only; an informative
+    figure is compared but not judged."""
     reasons = undecided(first, second, quiet_cores, tolerance)
     met = all(row[4] for row in rows if not is_informative(row[0]))
     return not reasons, met, reasons

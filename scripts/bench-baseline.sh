@@ -95,8 +95,8 @@
 # Exit code 0 when every figure the node measures was measured, every comparison decides
 # criterion 2 as met, --compare-build decides and finds no figure worse beyond 10 percent and
 # none it cannot compare, and for the hub when it held the scale of Q-6. Exit code 1 otherwise,
-# also when a check refuses the run; 2 on an unknown argument. --rust-commit and --compare-build
-# are refused without --node rust.
+# also when a check refuses the run. Exit code 2 on an unknown argument, and on --rust-commit or
+# --compare-build without --node rust.
 
 set -uo pipefail
 

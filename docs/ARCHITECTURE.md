@@ -1969,14 +1969,17 @@ golden path and the test pattern an agent copies from are named here.
   its `[bench]` and restarts it, its stats line in the log stands in for the PHP node's Redis
   (polls, drops, the queue), and it measures no discovery, ingest, scenario latency, or
   end-to-end latency, which the Rust node does not offer yet. Its report lists the figures it
-  measures, and a comparison judges only the figures both reports measured. The report names the
+  measures, as a report of the hub or of `--only ingest` does. A comparison, `--compare` and that of
+  the runs of a series included, judges only the figures both reports measured. The report names the
   commit of the binary by `--rust-commit`, or names it unknown; the checkout the harness ran in
   stands apart. `--compare-build <report>` holds the last run against a report of another build,
-  apart from criterion 2. It judges each figure only in the direction that is worse: worse beyond
-  10 percent fails, and better is reported and never fails. Reports of two kinds of node, or that
-  measured other figures, decide neither comparison. `baseline.py versus <php> <rust>`
-  sets a PHP run and a Rust run of one quiet window side by side and decides the figures a ticket
-  holds the Rust node to; so far stored measurements per second. With `--node hub` it drives the
+  apart from criterion 2. It judges each figure only in the direction that is worse: worse beyond 10
+  percent fails, and better is reported and never fails. Reports of two kinds of node, or that
+  measured other figures, decide neither comparison. The option takes the Rust node alone, while
+  `baseline.py compare-build <base> <new>` takes two reports of any one node.
+  `baseline.py versus <php> <rust>` sets a PHP run and a Rust run of one quiet window side by side
+  and decides the figures a ticket holds the Rust node to; so far stored measurements per second.
+  With `--node hub` it drives the
   Rust hub of `--hub-binary` in SQLite mode as it ships, its writing connection's settings read
   from the hub's log and recorded with the figure: the backlog of `measure_ingest`, the health of
   1,000 synthetic targets, reaches the hub as the change stream of one node over the hub link,

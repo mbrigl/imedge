@@ -3,7 +3,8 @@
     python3 bench/baseline.py run [options]      two runs back to back, each with a JSON and a
                                                  Markdown report, and their comparison
     python3 bench/baseline.py compare A B        the deviation of each figure of B from A
-    python3 bench/baseline.py compare-build A B  build B against build A, judged where worse
+    python3 bench/baseline.py compare-build A B  build B against build A, judged where worse,
+                                                 for reports of any one node
 
 `scripts/bench-baseline.sh` is the one command an operator runs. A run, all inside the Dev
 Container as processes (OPS-devcontainer-carries-arm64-musl-headers §4, §6):
@@ -2581,8 +2582,8 @@ def build_parser():
     versus_parser.add_argument("rust")
     versus_parser.add_argument("--markdown")
     builds_parser = sub.add_parser(
-        "compare-build", help="a new build against a base build, each figure judged only in the "
-                              "direction that is worse")
+        "compare-build", help="a new build against a base build of any one node, each figure "
+                              "judged only in the direction that is worse")
     builds_parser.add_argument("base")
     builds_parser.add_argument("new")
     builds_parser.add_argument("--tolerance", type=float, default=0.10)

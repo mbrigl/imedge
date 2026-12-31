@@ -1392,6 +1392,22 @@ class TwoBuilds(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 2)
                 self.assertIn("--node rust", err.getvalue())
 
+    def test_two_hub_runs_or_two_runs_of_the_ingest_alone_meet_criterion_2(self):
+        # The maintainer kept the filter for every node: a pair is judged on what both measured.
+        hub = {"node": "hub", "hardware": BASE_2["hardware"], "other_load_max_cores": 0.01,
+               "measured": ["central_db_changes_per_s"],
+               "figures": {"central_db_changes_per_s": {"value": 37595.3, "limited_by": "cpu"}}}
+        ingest = dict(RECORDED_PHP, hardware=BASE_2["hardware"])
+        for first in (hub, ingest):
+            second = json.loads(json.dumps(first))
+            second["figures"]["central_db_changes_per_s"]["value"] *= 1.05
+            with tempfile.TemporaryDirectory() as work:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    status = baseline.compare_reports(*self.write(work, first, second), 0.10)
+            self.assertEqual(status, 0, out.getvalue())
+            self.assertIn("criterion 2: met", out.getvalue())
+            self.assertIn("| central_db_changes_per_s |", out.getvalue())
+
     def test_the_options_of_the_two_builds(self):
         args = baseline.build_parser().parse_args(
             ["run", "--node", "rust", "--compare-build", "base.json", "--rust-commit", "abc"])
