@@ -699,7 +699,7 @@ fn a_build_that_keeps_failing_raises_the_engines_boots_once() {
     let probe = rig.v2c("127.0.0.1", COMMUNITY, &[], "built");
     assert!(succeeded(&probe), "{}", stderr(&probe));
     rig.counted(|c| c.kept == 1);
-    let inform = rig.v3("127.0.0.2", AUTH_PASSWORD, &["-Ci"], "v3 inform");
+    let inform = rig.v3("127.0.0.2", AUTH_PASSWORD, &["-Ci", "-t", "5"], "v3 inform");
     assert!(succeeded(&inform), "{}", stderr(&inform));
     rig.counted(|c| c.kept == 2);
     assert_eq!(
@@ -720,6 +720,17 @@ fn a_build_that_keeps_failing_raises_the_engines_boots_once() {
         ]
     );
     assert_eq!(engine_boots(&rig.dir), 2);
+    // The clash and the failed builds are logged without a secret of either credential.
+    let text = rig.log.text();
+    for secret in [
+        WRONG_PASSWORD,
+        AUTH_PASSWORD,
+        PRIV_PASSWORD,
+        COMMUNITY,
+        USER,
+    ] {
+        assert!(!text.contains(secret), "a log holds a secret:\n{text}");
+    }
 }
 
 // The second review of ticket 12 of the hub, nit 3: a receiver that binds an IPv6 address itself
