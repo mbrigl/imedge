@@ -78,6 +78,5 @@ The stop fired on 2026-12-31, and the session handed off without landing the sen
 - **The decision left.** The maintainer weighs whether the rule is worth that noise, and in which
   form. A sensor that skips the header fields and the lines wholly in bold still names about 130
   lines. A sensor that reads paragraphs alone, and no list item, misses the bullet of criterion 1.
-- **The draft.** The script, its self-test, its table, and the copy of the README of e91a0330
-  wait under `.scratch/revision-06-sensor/` of the checkout that worked the ticket. They are not
-  on the branch.
+- **The draft.** The script, its self-test, and its table are not on the branch. A session that
+  takes the ticket up again rebuilds them from *What to build* and the kinds above.
