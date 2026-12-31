@@ -57,4 +57,8 @@ with the human: whether the comparison of two builds judges in one direction is 
 rule, so far written only in the closed spec's *Testing decisions*, and the maintainer decides
 whether it becomes a mode of the harness or stays a judgement of each hand-off.
 
+Decided by the maintainer on 2026-12-31: the comparison of two builds is a mode of its own of the
+harness, apart from criterion 2. It judges each figure only in the direction that is worse: a
+figure worse beyond the tolerance fails, and one that got better is reported, never failed.
+
 Review: shared. It touches none of the parts OPS-claude-code-splits-reviews §8 names.
