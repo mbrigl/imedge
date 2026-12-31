@@ -119,6 +119,8 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
 .gitignore            # what git leaves out, .scratch/ for session artifacts among it
 .agents/skills/       # the procedures of AGENTS.md as Agent Skills, one directory each,
                       # with their templates (ticket.md)
+.agents/lib/          # bash.sh, the bash floor the project's scripts of .github/scripts/ source
+                      # first; the template deleted it in v0.19.0, and the project keeps it
 .claude/CLAUDE.md     # pointer for Claude Code to read AGENTS.md
 .claude/skills/       # pointers (one symlink per skill) for Claude Code to read .agents/skills/
 .claude/settings.json # Claude Code permissions: deny reading .env files (see SECURITY.md)

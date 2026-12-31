@@ -254,8 +254,9 @@ label = "Shell rules"
 run = ["bash", "scripts/check-shell-rules.sh", "--adapter", ".github/scripts"]
 
 # ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
-# v0.14.5; the template's table ShellCheck above covers the template's. The script reads the
-# project's own scripts from git, as the shell rules do, so a new one needs no line here.
+# v0.14.5; the table ShellCheck of the bash floor above lints .agents/lib/bash.sh, which
+# scripts/lib/own.sh does not select. The script reads the project's own scripts from git, as the
+# shell rules do, so a new one needs no line here.
 [[check]]
 label = "Project ShellCheck self-test"
 run = ["bash", "scripts/test-check-shellcheck.sh"]
