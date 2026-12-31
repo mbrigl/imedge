@@ -45,6 +45,29 @@ The maintainer chooses the vehicle:
 The revision drafts no ADR, since which of these comes first is the maintainer's choice. Whatever
 the vehicle, the maintainer must say whether `publish = false` stays until the move.
 
+## The maintainer's decisions (2026-12-31)
+
+- **The vehicle:** one superseding ADR per ADR, through `propose-adr`. Neither a normalization nor
+  the ADR of the move of the protocol crates.
+- [OPS-systemd-passes-one-trap-socket](../../adr/OPS-systemd-passes-one-trap-socket.md)
+  supersedes OPS-trap-socket-passed-by-systemd. It drops the grounding of clause 3's last bullet
+  in the ADR on the copy, the third bullet of clause 4, and clause 5.
+  OPS-async-snmp-from-its-release §6 decides the clear of `SO_REUSEADDR` on the taken socket.
+- [OPS-protocol-crates-here-unpublished](../../adr/OPS-protocol-crates-here-unpublished.md)
+  supersedes OPS-protocol-crates-here-under-mit. `publish = false` stays until the protocol crates
+  move to a repository of their own, and the reason is no longer the patch. It drops the copy from
+  clause 7's third bullet, from the *Out of scope*, and from the *Enforcement*. Its *Enforcement*
+  lists the case "a protocol crate may be published" in place of the case of the patch, which
+  ticket 03 of this revision holds in the test.
+- [OPS-uncached-crate-check-runs-offline](../../adr/OPS-uncached-crate-check-runs-offline.md)
+  supersedes OPS-uncached-crate-check-on-instruction. It keeps the exception for a later check
+  that needs a crate no build of the workspace fetches. It names neither
+  `scripts/check-outside-consumer.sh` as such a check nor the end of the patch. The old clause 4
+  is its clause 3.
+- No other decision changes. Every other clause carries over unchanged in meaning.
+- The three successors are proposed. The maintainer flips the three old ADRs on acceptance and
+  moves their citations by `nuc remap` in the same change; this ticket lands with that change.
+
 ## Acceptance criteria
 
 - [ ] Given the restated record, when `nuc check` runs, then it passes, and no ADR in force cites
