@@ -85,6 +85,8 @@ included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml
   figure, in about 3–4 hours and with about 930 GiB free under `/var/tmp`, or under the directory
   `--workdir <dir>` names.
   `--compare <report>` holds the last run against an earlier report of the same boot. With
+  `--node rust --compare-build <report>` it holds a build of the Rust node against another
+  build. A figure worse beyond 10 percent fails, and one that got better is reported. With
   `--node hub` it measures the Rust hub's changes per second and its scale of 100 edge nodes
   instead, against a run of the PHP node's ingest alone (`--only ingest`), in about 10 minutes a
   run: about 20 minutes for the default two runs, about 10 with `--runs 1`. `--hub-store mysql`

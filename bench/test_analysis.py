@@ -1169,5 +1169,252 @@ class RustHub(unittest.TestCase):
                          "ingest")
 
 
+# The runs of ticket 04 of the spec async-snmp-from-its-release (2026-12-30, one boot), trimmed to
+# the figures the Rust node measures at the reference load of 1,000 targets: base-2, the build of
+# 59ecdc39, and main-2, the build of 5f64ce79. The memory fell 23 %, the CPU rose 37 %.
+def rust_report(stored, polled, cpu, memory, measured=True):
+    report = {"node": "rust", "hardware": {"boot_id": "boot-04", "kernel": "k"},
+              "other_load_max_cores": 0.014, "figures": {
+                  "stored_measurements_per_s": {"value": stored, "limited_by": "not saturated",
+                                                "targets": 1250, "bound": "maximum"},
+                  "polled_targets_per_s": {"value": polled, "limited_by": "not saturated",
+                                           "targets": 1250, "bound": "maximum"},
+                  "cpu_cores_per_1000_targets": {"value": cpu, "limited_by": "not saturated",
+                                                 "targets": 1000},
+                  "memory_mib_per_1000_targets": {"value": memory, "limited_by": "not saturated",
+                                                  "targets": 1000}}}
+    for figure in analysis.FIGURES:
+        report["figures"].setdefault(figure["key"], {"value": None, "limited_by": "not saturated"})
+    if measured:
+        report["measured"] = list(analysis.RUST_NODE_MEASURED)
+    return report
+
+
+BASE_2 = rust_report(1016.3, 278.2, 0.035, 183.1)
+MAIN_2 = rust_report(1017.1, 280.8, 0.048, 141.4)
+
+
+class TwoBuilds(unittest.TestCase):
+    """Ticket 05 of the revision of 2026-12-30: two builds of the Rust node, each report naming
+    the commit of its binary and the figures it measures, compared in the direction that is
+    worse."""
+
+    def write(self, work, *reports):
+        paths = []
+        for index, report in enumerate(reports):
+            paths.append(os.path.join(work, f"r{index}.json"))
+            with open(paths[-1], "w", encoding="utf-8") as handle:
+                json.dump(report, handle)
+        return paths
+
+    def test_the_rust_node_names_the_commit_of_its_binary_or_unknown(self):
+        head = baseline.first_line(["git", "-C", REPO, "rev-parse", "HEAD"])
+        args = baseline.build_parser().parse_args(
+            ["run", "--node", "rust", "--rust-commit", "59ecdc39"])
+        software = baseline.rust_node_software(args)
+        self.assertEqual(software["commit"], "59ecdc39")
+        self.assertEqual(software["checkout"], head)
+        args = baseline.build_parser().parse_args(["run", "--node", "rust"])
+        software = baseline.rust_node_software(args)
+        self.assertEqual(software["commit"], "unknown")
+        self.assertNotEqual(software["commit"], head)
+
+    def test_the_report_of_the_rust_node_lists_what_it_measures(self):
+        with tempfile.TemporaryDirectory() as work:
+            args = baseline.build_parser().parse_args(["run", "--node", "rust"])
+            out = os.path.join(work, "r.json")
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                baseline.write_report(args, out, work, "now", {}, [], [], None, None, {})
+            with open(out, encoding="utf-8") as handle:
+                report = json.load(handle)
+        self.assertEqual(report["measured"], list(analysis.RUST_NODE_MEASURED))
+        self.assertEqual(analysis.missing_figures(report), list(analysis.RUST_NODE_MEASURED))
+
+    def test_compare_judges_only_the_figures_the_rust_node_measures(self):
+        # The reports of ticket 04 list no figures they measured; their node names them.
+        for first, second in ((BASE_2, rust_report(1016.7, 278.1, 0.034, 182.5)),
+                              (rust_report(1016.3, 278.2, 0.035, 183.1, measured=False),
+                               rust_report(1016.7, 278.1, 0.034, 182.5, measured=False))):
+            rows = analysis.compare(first, second)
+            self.assertEqual([row[0] for row in rows], list(analysis.RUST_NODE_MEASURED))
+            self.assertEqual(analysis.verdict(first, second, rows, baseline.QUIET_CORES)[:2],
+                             (True, True))
+            with tempfile.TemporaryDirectory() as work:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    status = baseline.compare_reports(*self.write(work, first, second), 0.10)
+            self.assertEqual(status, 0, out.getvalue())
+            self.assertIn("criterion 2: met", out.getvalue())
+            self.assertNotIn("| discovered_addresses_per_s |", out.getvalue())
+
+    def test_the_memory_that_fell_is_better_and_the_cpu_that_rose_is_worse(self):
+        rows = {row[0]: row for row in analysis.compare_builds(BASE_2, MAIN_2)}
+        self.assertEqual(list(rows), list(analysis.RUST_NODE_MEASURED))
+        self.assertEqual(rows["memory_mib_per_1000_targets"][4], "better")
+        self.assertAlmostEqual(rows["memory_mib_per_1000_targets"][3], -0.228, places=3)
+        self.assertEqual(rows["cpu_cores_per_1000_targets"][4], "worse")
+        self.assertAlmostEqual(rows["cpu_cores_per_1000_targets"][3], 0.371, places=3)
+        self.assertEqual(rows["stored_measurements_per_s"][4], "within")
+        self.assertEqual(rows["polled_targets_per_s"][4], "within")
+        with tempfile.TemporaryDirectory() as work:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                status = baseline.compare_build_reports(*self.write(work, BASE_2, MAIN_2), 0.10)
+        text = out.getvalue()
+        self.assertEqual(status, 1, text)
+        self.assertIn("| memory_mib_per_1000_targets | 183.1 | 141.4 | -22.8% | better |", text)
+        self.assertIn("| cpu_cores_per_1000_targets | 0.035 | 0.048 | +37.1% | WORSE |", text)
+        self.assertIn("each figure judged only in the direction that is worse", text)
+        self.assertIn("Base unknown binary of an unknown commit", text)
+        self.assertIn("two builds: worse beyond 10%: cpu_cores_per_1000_targets", text)
+        self.assertNotIn("criterion 2:", text)
+
+    def test_a_figure_that_got_better_never_fails(self):
+        better = rust_report(1500.0, 400.0, 0.020, 100.0)
+        rows = analysis.compare_builds(BASE_2, better)
+        self.assertEqual({row[4] for row in rows}, {"better"})
+        with tempfile.TemporaryDirectory() as work:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                status = baseline.compare_build_reports(*self.write(work, BASE_2, better), 0.10)
+        self.assertEqual(status, 0, out.getvalue())
+        self.assertIn("two builds: no figure got worse beyond 10%", out.getvalue())
+
+    def test_a_missing_value_or_another_load_fails_the_builds(self):
+        missing = rust_report(1017.1, 280.8, None, 141.4)
+        moved = rust_report(1017.1, 280.8, 0.035, 141.4)
+        moved["figures"]["cpu_cores_per_1000_targets"]["targets"] = 500
+        for second in (missing, moved):
+            rows = {row[0]: row for row in analysis.compare_builds(BASE_2, second)}
+            self.assertEqual(rows["cpu_cores_per_1000_targets"][4], "not comparable")
+
+    def run_rust(self, *options):
+        """The software a run of the Rust node hands to its report, with the node, the
+        simulators, and the search left out."""
+        written = {}
+
+        class Quiet(baseline.RustBench):
+            def start_simulators(self, endpoints):
+                return []
+
+            def configure_node(self):
+                pass
+
+        class Stream:
+            stopping = False
+
+            def __init__(self, bench):
+                pass
+
+            def start(self):
+                pass
+
+        def write_report(args, out, workdir, started, php, *rest):
+            written["php"] = php
+            return 0
+
+        names = ("RustBench", "RustStream", "write_report", "fetch_php_node",
+                 "scenario_intervals", "search_capacity")
+        saved = {name: getattr(baseline, name) for name in names}
+        try:
+            baseline.RustBench, baseline.RustStream = Quiet, Stream
+            baseline.write_report = write_report
+            baseline.fetch_php_node = lambda: {}
+            baseline.scenario_intervals = lambda: [{"interval": 10}]
+            baseline.search_capacity = lambda *args: None
+            with tempfile.TemporaryDirectory() as work:
+                args = baseline.build_parser().parse_args(["run", "--node", "rust", *options])
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    baseline.run(args, os.path.join(work, "r.json"), os.path.join(work, "run-1"))
+        finally:
+            for name, value in saved.items():
+                setattr(baseline, name, value)
+        return written["php"]["rust_node"]
+
+    def test_a_run_of_the_rust_node_writes_the_commit_of_its_binary(self):
+        head = baseline.first_line(["git", "-C", REPO, "rev-parse", "HEAD"])
+        self.assertEqual(self.run_rust("--rust-commit", "59ecdc39")["commit"], "59ecdc39")
+        software = self.run_rust()
+        self.assertEqual((software["commit"], software["checkout"]), ("unknown", head))
+
+    def test_the_comparison_of_two_builds_names_the_commit_of_each_binary(self):
+        base, new = json.loads(json.dumps(BASE_2)), json.loads(json.dumps(MAIN_2))
+        for report, binary, commit in ((base, "imedge-base", "59ecdc39"),
+                                       (new, "imedge-main", "5f64ce79")):
+            report["software"] = {"php_node": {"rust_node": {
+                "binary": binary, "commit": commit, "checkout": "5f64ce79"}}}
+        with tempfile.TemporaryDirectory() as work:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                baseline.compare_build_reports(*self.write(work, base, new), 0.10)
+        self.assertIn("Base imedge-base of commit 59ecdc39, the harness in 5f64ce79, new "
+                      "imedge-main of commit 5f64ce79", out.getvalue())
+
+    def test_reports_of_two_kinds_decide_nothing(self):
+        # A Rust node against the Rust hub shares no figure; against the PHP node it shares four.
+        hub = {"node": "hub", "hardware": BASE_2["hardware"], "other_load_max_cores": 0.01,
+               "measured": ["central_db_changes_per_s"],
+               "figures": {"central_db_changes_per_s": {"value": 1.0, "limited_by": "cpu"}}}
+        php = dict(full_report(100.0), hardware=BASE_2["hardware"], other_load_max_cores=0.01)
+        for other in (hub, php):
+            reasons = analysis.undecided(BASE_2, other, baseline.QUIET_CORES)
+            self.assertTrue(any("measured other figures" in r for r in reasons), reasons)
+            with tempfile.TemporaryDirectory() as work:
+                paths = self.write(work, BASE_2, other)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(baseline.compare_reports(*paths, 0.10), 1)
+                    self.assertEqual(baseline.compare_build_reports(*paths, 0.10), 1)
+            self.assertIn("criterion 2: NOT DECIDED", out.getvalue())
+            self.assertIn("two builds: NOT DECIDED", out.getvalue())
+
+    def test_an_informative_figure_never_fails_two_builds(self):
+        base, new = full_report(100.0), full_report(100.0)
+        new["figures"]["end_to_end_latency_p99_ms"]["value"] = None
+        new["figures"]["end_to_end_latency_p50_ms"]["targets"] = 500
+        base["figures"]["end_to_end_latency_p50_ms"]["targets"] = 1000
+        rows = {row[0]: row for row in analysis.compare_builds(base, new)}
+        self.assertEqual(rows["end_to_end_latency_p99_ms"][4], "informative")
+        self.assertEqual(rows["end_to_end_latency_p50_ms"][4], "informative")
+        self.assertIn("different loads", rows["end_to_end_latency_p50_ms"][5])
+
+    def test_worse_and_not_comparable_are_named_apart(self):
+        new = rust_report(1017.1, 280.8, 0.048, None)
+        with tempfile.TemporaryDirectory() as work:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                baseline.compare_build_reports(*self.write(work, BASE_2, new), 0.10)
+        self.assertIn("two builds: worse beyond 10%: cpu_cores_per_1000_targets", out.getvalue())
+        self.assertIn("two builds: not comparable: memory_mib_per_1000_targets", out.getvalue())
+
+    def test_the_options_of_two_builds_belong_to_the_rust_node(self):
+        for option in (["--rust-commit", "abc"], ["--compare-build", "base.json"]):
+            for node in ("php", "hub"):
+                with contextlib.redirect_stderr(io.StringIO()) as err, \
+                        self.assertRaises(SystemExit) as raised:
+                    baseline.main(["run", "--node", node, *option])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("--node rust", err.getvalue())
+
+    def test_two_hub_runs_or_two_runs_of_the_ingest_alone_meet_criterion_2(self):
+        # The maintainer kept the filter for every node: a pair is judged on what both measured.
+        hub = {"node": "hub", "hardware": BASE_2["hardware"], "other_load_max_cores": 0.01,
+               "measured": ["central_db_changes_per_s"],
+               "figures": {"central_db_changes_per_s": {"value": 37595.3, "limited_by": "cpu"}}}
+        ingest = dict(RECORDED_PHP, hardware=BASE_2["hardware"])
+        for first in (hub, ingest):
+            second = json.loads(json.dumps(first))
+            second["figures"]["central_db_changes_per_s"]["value"] *= 1.05
+            with tempfile.TemporaryDirectory() as work:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    status = baseline.compare_reports(*self.write(work, first, second), 0.10)
+            self.assertEqual(status, 0, out.getvalue())
+            self.assertIn("criterion 2: met", out.getvalue())
+            self.assertIn("| central_db_changes_per_s |", out.getvalue())
+
+    def test_the_options_of_the_two_builds(self):
+        args = baseline.build_parser().parse_args(
+            ["run", "--node", "rust", "--compare-build", "base.json", "--rust-commit", "abc"])
+        self.assertEqual((args.compare_build, args.rust_commit), ("base.json", "abc"))
+        args = baseline.build_parser().parse_args(["compare-build", "a.json", "b.json"])
+        self.assertEqual((args.command, args.base, args.new), ("compare-build", "a.json", "b.json"))
+
+
 if __name__ == "__main__":
     unittest.main()
