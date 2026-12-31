@@ -50,3 +50,34 @@ Review: shared. It touches none of the parts OPS-claude-code-splits-reviews §8 
   revert undoes the sensor.
 - **The stop:** the session hands off when the sensor names more than 50 lines of today's tree
   that end no sentence by design, since a rule with that much noise is the maintainer's to weigh.
+
+## Where it stands
+
+The stop fired on 2026-12-31, and the session handed off without landing the sensor.
+
+- **The sensor.** A draft `scripts/sensor-sentence-ends.sh` reads the rule of *What to build* as
+  written. Its self-test reads a table of 32 cases, each of the ticket's among them, and every case
+  gives its expected key. On a copy of the README of e91a0330, it names the bullet of the outside
+  consumer check as `README.md:102` (criterion 1), and 12 other lines of that README.
+- **Today's tree.** At 008ed741, the sensor names 431 lines of 148 Markdown files. None of them
+  is prose cut short. Each ends no sentence by design:
+  - 262 fields of an ADR's header: *Status*, *Date*, *Deciders*, *Applies to*, *Supersedes*,
+    *Narrows*, and *Role*. 93 of them stand in the template's `NUC-` ADRs and in
+    `docs/adr/template.md`.
+  - 64 items of a list of sources or references, a link or an address with a caption.
+  - 36 lines in bold that head a part of an ADR's *Context* or *Decision*.
+  - 28 placeholders and fields of the template's forms under `.agents/skills/`: the hand-off, the
+    ticket, and the feature spec.
+  - 9 items of the README's lists of the prerequisites and of *Build, Test & Run*, which end
+    without a full stop by their style.
+  - 6 fields of the tickets under `docs/plan/`, such as *None (can start immediately)* and
+    *unattended*.
+  - 26 others: the captions of the mirrors under `schema/php-hub/`, the legends of the status
+    marks, the headers of the German references, the contact of `CODE_OF_CONDUCT.md`, and the lists
+    of source paths in the ADRs.
+- **The decision left.** The maintainer weighs whether the rule is worth that noise, and in which
+  form. A sensor that skips the header fields and the lines wholly in bold still names about 130
+  lines. A sensor that reads paragraphs alone, and no list item, misses the bullet of criterion 1.
+- **The draft.** The script, its self-test, its table, and the copy of the README of e91a0330
+  wait under `.scratch/revision-06-sensor/` of the checkout that worked the ticket. They are not
+  on the branch.
