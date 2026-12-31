@@ -12,7 +12,24 @@ This ticket adds a sensor of the project. It names each paragraph and each list 
 Markdown file whose last line does not end a sentence. Such a line ends in neither `.`, `?`, `!`,
 `:`, `;`, nor in one of them followed by a closing `)`, `*`, `` ` ``, `"`, or `]`. The sensor
 skips fenced code, tables, headings, HTML comments, link definitions, and the block quotes of a
-draft. Like every sensor, it reports and fails nothing (NUC-checks-run-by-nuc §4). Whether it
+draft.
+
+The maintainer decided on 2026-12-31 to pursue the sensor, with the kinds of noise its first run
+counted skipped: the fields of an ADR's header, paragraphs wholly in bold, items of lists of
+sources and references, placeholders of forms, and other kinds the session judges noise by
+design. The sensor also skips:
+
+- a field of an ADR's header, a list item `- **Field:** …` above the file's first heading of
+  level 2;
+- a paragraph wholly in bold, such as a line that heads a part of an ADR's *Decision*;
+- an item of a list of sources or references: each item under a heading that names *Sources*,
+  *References*, *Prior art*, or *Quellen*, and anywhere an item or a paragraph that is only links,
+  addresses, or paths, each with a caption ending in `:` at most;
+- a placeholder of a form, a last line that holds `<…>` or `…`;
+- an item that names a revision alone, a name and a commit hash. The session judged this kind
+  noise by design; the maintainer did not name it.
+
+Like every sensor, it reports and fails nothing (NUC-checks-run-by-nuc §4). Whether it
 becomes a check is the maintainer's to decide, once its count of findings on the tree shows its
 noise.
 
@@ -21,8 +38,9 @@ noise.
 - [ ] Given the README of e91a0330, when the sensor runs on it, then it names the bullet of the
       outside consumer check, with its file and line.
 - [ ] Given the cases of the sensor's table (a paragraph cut short, a list item ending in `:`, a
-      fenced block, a table row, a heading, a sentence ending in `` `x`. ``), when its self-test
-      runs, then each case gives the expected key.
+      fenced block, a table row, a heading, a sentence ending in `` `x`. ``, and each skip, both
+      the line it skips and the like line it names), when its self-test runs, then each case
+      gives the expected key.
 - [ ] Given today's tree, when the sensor runs, then the hand-off names its count of findings, and
       the tree's prose that it names is fixed in the same change or listed as noise with its reason.
 
@@ -48,8 +66,10 @@ Review: shared. It touches none of the parts OPS-claude-code-splits-reviews §8 
 - **The harness:** it touches nothing the maintainer keeps, and it is one ticket of the cap.
 - **Noticed and undone:** a case of the table that gives another key fails the self-test; the
   revert undoes the sensor.
-- **The stop:** the session hands off when the sensor names more than 50 lines of today's tree
-  that end no sentence by design, since a rule with that much noise is the maintainer's to weigh.
+- **The stop:** the session hands off when, after the skips of *What to build*, the sensor still
+  names more than 50 lines of today's tree that end no sentence by design, since a rule with that
+  much noise is the maintainer's to weigh. It then writes the new count and its kinds below and
+  does not land the sensor.
 
 ## Where it stands
 
@@ -75,8 +95,11 @@ The stop fired on 2026-12-31, and the session handed off without landing the sen
   - 26 others: the captions of the mirrors under `schema/php-hub/`, the legends of the status
     marks, the headers of the German references, the contact of `CODE_OF_CONDUCT.md`, and the lists
     of source paths in the ADRs.
-- **The decision left.** The maintainer weighs whether the rule is worth that noise, and in which
-  form. A sensor that skips the header fields and the lines wholly in bold still names about 130
-  lines. A sensor that reads paragraphs alone, and no list item, misses the bullet of criterion 1.
+- **The decision taken.** On 2026-12-31 the maintainer decided to pursue the sensor with the
+  skips of *What to build*, and to measure the noise again.
+- **The decision then left.** The maintainer weighed whether the rule is worth that noise, and in
+  which form. A sensor that skips the header fields and the lines wholly in bold still names about
+  130 lines. A sensor that reads paragraphs alone, and no list item, misses the bullet of criterion
+  1.
 - **The draft.** The script, its self-test, and its table are not on the branch. A session that
   takes the ticket up again rebuilds them from *What to build* and the kinds above.
