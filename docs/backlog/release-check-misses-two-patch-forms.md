@@ -14,7 +14,8 @@ other key forms of the same entry.
 
 **Where.** `async_snmp_patched` and the table of cases of
 `a_copy_a_patch_or_an_older_release_of_async_snmp_is_found`, in
-`crates/imedge-node/tests/architecture.rs`.
+`crates/imedge-node/tests/architecture.rs`. Its second caller, `package_violations`, which holds
+that no protocol crate may be published while async-snmp is patched, misses the same two forms.
 
 **What decides it.** OPS-async-snmp-from-its-release §2 forbids a patch entry of async-snmp. A
 patch in force also changes the source that `Cargo.lock` names for async-snmp, so the check of

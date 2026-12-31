@@ -81,14 +81,17 @@ fi
 cd "$ROOT" && LC_ALL=C awk '
   # skipped(s) — whether the block open, of the last line s, ends no sentence by design, by a
   # skip of the header.
-  function skipped(s,    t) {
+  function skipped(s,    t, u) {
     if (item && header && first ~ /^[ \t]*[-*+][ \t]+\*\*[^*]+:\*\*/) return 1
     t = text; if (item) sub(/^[ \t]*([-*+]|[0-9]+[.)])([ \t]+\[[ xX]\])?([ \t]|$)/, "", t); gsub(/[ \t]+/, " ", t)
     sub(/^ /, "", t); sub(/ $/, "", t)
     if (t ~ /^\*\*[^*]+\*\*$/) return 1
     if (item && refs) return 1
-    if (item && t ~ /^[A-Za-z0-9_.-]+ [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+$/) return 1
-    if (index(s, "\342\200\246") || s ~ /<[a-z][^>:@]*>/) return 1
+    if (item && t ~ /^[A-Za-z0-9_.-]+ [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]+$/ \
+        && t ~ / [0-9a-f]*[a-f][0-9a-f]*$/) return 1
+    # A placeholder outside a code span: `<file>` in code is a command, not a form.
+    u = s; gsub(/`[^`]*`/, "", u)
+    if (index(u, "\342\200\246") || u ~ /<[a-z][^>:@]*>/) return 1
     gsub(/\[!\[[^]]*\]\([^)]*\)\]\([^)]*\)/, "", t)
     gsub(/\[[^]]*\]\([^)]*\)/, "", t)
     gsub(/<[a-z]+:[^>]*>|<[^ >]+@[^ >]+>|`[^`]*`|https?:\/\/[^ ]+/, "", t)
@@ -134,7 +137,7 @@ cd "$ROOT" && LC_ALL=C awk '
   /^[ \t]*#/ {
     close_block()
     if ($0 ~ /^[ \t]*##[ \t]/) header = 0
-    refs = ($0 ~ /^[ \t]*#+[ \t].*(Sources|References|Prior art|Quellen)/)
+    refs = ($0 ~ /^[ \t]*#+[ \t]+(Sources|References|Prior art|Quellen)/)
     next
   }
   /^[ \t]*(\||>|<\/?[A-Za-z][A-Za-z0-9-]*([ \t>\/]|$)|\[[^]]+\]:)/ { close_block(); next }
