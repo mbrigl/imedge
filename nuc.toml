@@ -195,7 +195,7 @@ run = ["bash", "scripts/test-release.sh"]
 # A workspace outside this repository builds the protocol crates at HEAD by the dependency entry
 # of crates/proto-snmp/README.md, with no patch entry, offline from Cargo's cache, and runs the
 # padding test there (G-13, OPS-async-snmp-from-its-release §10). It needs no crate the
-# workspace's build lacks, so it runs here (OPS-uncached-crate-check-on-instruction §4); CI fetches
+# workspace's build lacks, so it runs here (OPS-uncached-crate-check-runs-offline §3); CI fetches
 # the workspace's crates before nuc gate.
 [[check]]
 label = "Outside consumer self-test"

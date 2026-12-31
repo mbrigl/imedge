@@ -1,6 +1,6 @@
 # OPS-protocol-crates-here-under-mit: The protocol crates start in this workspace, MIT-licensed with their notices
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by OPS-protocol-crates-here-unpublished
 - **Date:** 2026-12-23
 - **Deciders:** Project maintainer
 - **Applies to:** the protocol crates under `crates/`, their entries in `Cargo.toml` and `deny.toml`, their release, the `LICENSE`, `NOTICE.md`, and `license` field of each, and `THIRD-PARTY-NOTICES.md` where it names them

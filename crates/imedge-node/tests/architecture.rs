@@ -47,10 +47,10 @@
 //!   calls by their names as whole words; a call reached by another name escapes it.
 //! - The protocol crates, `proto-<name>`, are members of the workspace and depend on no other
 //!   crate of it than a protocol crate, and reach no crate of Icinga
-//!   (ARC-roles-and-protocol-crates §18, OPS-protocol-crates-here-under-mit §1); each carries
+//!   (ARC-roles-and-protocol-crates §18, OPS-protocol-crates-here-unpublished §1); each carries
 //!   `license = "MIT"`, `LICENSE`, `README.md`, and a `NOTICE.md` that names the repository of
-//!   each of its markers of im-edge, and stays unpublished while async-snmp is patched
-//!   (OPS-protocol-crates-here-under-mit §2, §3, §6 to §8);
+//!   each of its markers of im-edge, and keeps `publish = false`
+//!   (OPS-protocol-crates-here-unpublished §2, §3, §6 to §8);
 //!   none names an SNMP set request (ARC-roles-and-protocol-crates §20) or holds a scenario,
 //!   a device profile, a reader of recorded walks, or a recorded walk
 //!   (ARC-scenarios-neutral-in-domain §6, §7), and no string of the `src/` of one names `imedge` or
@@ -1896,7 +1896,7 @@ fn sorted_packages(graph: &Graph) -> Vec<&str> {
 }
 
 /// Each dependency of a protocol crate against ARC-roles-and-protocol-crates §18 and
-/// OPS-protocol-crates-here-under-mit §1, as a sentence: a protocol crate outside the workspace,
+/// OPS-protocol-crates-here-unpublished §1, as a sentence: a protocol crate outside the workspace,
 /// one that depends on another crate of the workspace than a protocol crate, and one that reaches a
 /// crate of Icinga, directly or through another crate.
 fn protocol_violations(graph: &Graph) -> Vec<String> {
@@ -1930,7 +1930,7 @@ fn protocol_violations(graph: &Graph) -> Vec<String> {
     found
 }
 
-// Verifies: ARC-roles-and-protocol-crates, OPS-protocol-crates-here-under-mit, G-12
+// Verifies: ARC-roles-and-protocol-crates, OPS-protocol-crates-here-unpublished, G-12
 #[test]
 fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     let graph = graph_with_dev();
@@ -1941,7 +1941,7 @@ fn the_protocol_crates_depend_on_no_crate_of_the_core_or_icinga() {
     assert_eq!(protocol_violations(&graph), Vec::<String>::new());
 }
 
-// Verifies: ARC-roles-and-protocol-crates, OPS-protocol-crates-here-under-mit, G-12
+// Verifies: ARC-roles-and-protocol-crates, OPS-protocol-crates-here-unpublished, G-12
 #[test]
 fn a_protocol_crate_on_the_core_or_icinga_or_outside_the_workspace_is_found() {
     assert_eq!(
@@ -2202,11 +2202,11 @@ fn im_edge_sources(text: &str) -> BTreeSet<String> {
     repos
 }
 
-/// Each file of a protocol crate against OPS-protocol-crates-here-under-mit §2, §3 and
-/// OPS-protocol-crates-here-under-mit §6 to §8, as a sentence: a licence other than MIT, a
-/// crate that may be published while async-snmp is patched, a missing `LICENSE`, `README.md`, or
-/// `NOTICE.md`, and a marker of im-edge whose repository the `NOTICE.md` does not name.
-fn package_violations(package: &Package, patched: bool) -> Vec<String> {
+/// Each file of a protocol crate against OPS-protocol-crates-here-unpublished §2, §3 and
+/// OPS-protocol-crates-here-unpublished §6 to §8, as a sentence: a licence other than MIT, a
+/// crate that may be published, a missing `LICENSE`, `README.md`, or `NOTICE.md`, and a marker of
+/// im-edge whose repository the `NOTICE.md` does not name.
+fn package_violations(package: &Package) -> Vec<String> {
     let name = &package.name;
     let mut found = Vec::new();
     if package.license.as_deref() != Some("MIT") {
@@ -2215,10 +2215,8 @@ fn package_violations(package: &Package, patched: bool) -> Vec<String> {
             package.license
         ));
     }
-    if package.publishable && patched {
-        found.push(format!(
-            "{name} may be published while [patch.crates-io] names async-snmp"
-        ));
+    if package.publishable {
+        found.push(format!("{name} may be published"));
     }
     let file = |wanted: &str| {
         package
@@ -2245,16 +2243,11 @@ fn package_violations(package: &Package, patched: bool) -> Vec<String> {
     found
 }
 
-// Verifies: OPS-protocol-crates-here-under-mit
+// Verifies: OPS-protocol-crates-here-unpublished
 #[test]
 fn each_protocol_crate_carries_its_licence_and_notices() {
-    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
-    let patched = async_snmp_patched(&std::fs::read_to_string(manifest).unwrap());
     let packages = protocol_packages();
-    let found: Vec<String> = packages
-        .iter()
-        .flat_map(|p| package_violations(p, patched))
-        .collect();
+    let found: Vec<String> = packages.iter().flat_map(package_violations).collect();
     assert_eq!(found, Vec::<String>::new());
     let tcp = packages.iter().find(|p| p.name == "proto-tcp").unwrap();
     let sources: BTreeSet<String> = tcp
@@ -2268,7 +2261,7 @@ fn each_protocol_crate_carries_its_licence_and_notices() {
     );
 }
 
-// Verifies: OPS-protocol-crates-here-under-mit
+// Verifies: OPS-protocol-crates-here-unpublished
 #[test]
 fn a_protocol_crate_without_its_licence_or_notices_is_found() {
     let package = Package {
@@ -2289,29 +2282,26 @@ fn a_protocol_crate_without_its_licence_or_notices_is_found() {
         ],
     };
     assert_eq!(
-        package_violations(&package, true),
+        package_violations(&package),
         [
             "proto-x declares the licence Some(\"MIT OR Apache-2.0\"), not MIT",
-            "proto-x may be published while [patch.crates-io] names async-snmp",
+            "proto-x may be published",
             "proto-x lacks LICENSE",
             "proto-x lacks README.md",
             "proto-x: src/lib.rs rests on im-edge/snmp-feature, which its NOTICE.md does not name",
         ]
     );
-    assert!(
-        !package_violations(&package, false)
-            .iter()
-            .any(|v| v.contains("published"))
-    );
-    assert!(async_snmp_patched(
-        "[workspace]\n[patch.crates-io]\nasync-snmp = { path = \"vendor/async-snmp\" }\n"
-    ));
-    assert!(!async_snmp_patched(
-        "[patch.crates-io]\nother = \"1\"\n[dependencies]\nasync-snmp = \"0.18\"\n"
-    ));
-    assert!(!async_snmp_patched(
-        "[patch.crates-io]\nasync-snmp-derive = { path = \"x\" }\n"
-    ));
+    let package = Package {
+        name: "proto-y".into(),
+        license: Some("MIT".into()),
+        publishable: false,
+        files: vec![
+            ("LICENSE".into(), "MIT License".into()),
+            ("README.md".into(), "# proto-y".into()),
+            ("src/lib.rs".into(), "//! A protocol".into()),
+        ],
+    };
+    assert_eq!(package_violations(&package), ["proto-y lacks NOTICE.md"]);
 }
 
 /// The source of async-snmp that OPS-async-snmp-from-its-release §1 asks Cargo.lock to name.
@@ -2425,7 +2415,7 @@ fn a_copy_a_patch_or_an_older_release_of_async_snmp_is_found() {
         release_violations(&later, manifest, false),
         Vec::<String>::new()
     );
-    let cases: [(String, &str, bool, &[&str]); 12] = [
+    let cases: [(String, &str, bool, &[&str]); 14] = [
         (
             package("0.18.1", None),
             manifest,
@@ -2499,6 +2489,18 @@ fn a_copy_a_patch_or_an_older_release_of_async_snmp_is_found() {
             manifest,
             false,
             &["Cargo.lock names no async-snmp"],
+        ),
+        (
+            release.clone(),
+            "[patch.crates-io]\nother = \"1\"\n[dependencies]\nasync-snmp = \"0.18\"\n",
+            false,
+            &[],
+        ),
+        (
+            release.clone(),
+            "[patch.crates-io]\nasync-snmp-derive = { path = \"x\" }\n",
+            false,
+            &[],
         ),
     ];
     for (lock, manifest, vendor, expected) in cases {

@@ -376,7 +376,7 @@ golden path and the test pattern an agent copies from are named here.
   (`sd_listen_fds(3)`) by its name, through the crate `listenfd`, only where `LISTEN_PID` names
   the node, close-on-exec, and before any thread starts, since it removes `LISTEN_PID` and
   `LISTEN_FDS` from the environment
-  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). It clears
+  ([OPS-systemd-passes-one-trap-socket](adr/OPS-systemd-passes-one-trap-socket.md)). It clears
   `SO_REUSEADDR`, which systemd sets on every socket it binds, on the socket it takes, and fails
   the take where it cannot, so that no later socket binds the trap port beside it
   ([OPS-async-snmp-from-its-release §6](adr/OPS-async-snmp-from-its-release.md)).
@@ -402,9 +402,9 @@ golden path and the test pattern an agent copies from are named here.
   [ARC-icinga-stays-at-the-edge](adr/ARC-icinga-stays-at-the-edge.md),
   [ARC-scenarios-neutral-in-domain](adr/ARC-scenarios-neutral-in-domain.md)). Each stands
   under `crates/` as a member of this workspace with `publish = false`
-  ([OPS-protocol-crates-here-under-mit](adr/OPS-protocol-crates-here-under-mit.md)), and carries
+  ([OPS-protocol-crates-here-unpublished](adr/OPS-protocol-crates-here-unpublished.md)), and carries
   `license = "MIT"`, its `LICENSE`, a `README.md`, and a `NOTICE.md` of what it rests on
-  ([OPS-protocol-crates-here-under-mit](adr/OPS-protocol-crates-here-under-mit.md)).
+  ([OPS-protocol-crates-here-unpublished](adr/OPS-protocol-crates-here-unpublished.md)).
   The structural test `crates/imedge-node/tests/architecture.rs` knows a protocol crate
   by its prefix `proto-` and holds these rules. The crates `imedge-wire` and `imedge-link` depend
   on no crate of the core either, but serve the mesh and the hub link, not a monitored device, and
@@ -505,7 +505,7 @@ golden path and the test pattern an agent copies from are named here.
   `net.ipv6.bindv6only` says. async-snmp checks an SNMPv3 message with the keys of its user, which
   it holds by user name, so the crate builds a new notification processor when the SNMPv3 users
   of the targets change. It never binds again, and a datagram sent meanwhile waits in the socket
-  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md),
+  ([OPS-systemd-passes-one-trap-socket](adr/OPS-systemd-passes-one-trap-socket.md),
   [OPS-async-snmp-from-its-release §7](adr/OPS-async-snmp-from-its-release.md)). A lasting
   failure of that build is logged once a minute.
   Where two credentials share a user name with other keys, the credential of the lowest UUID is
@@ -1140,7 +1140,7 @@ golden path and the test pattern an agent copies from are named here.
   it. Port 162 comes from the socket unit `packaging/imedge-traps.socket`, which systemd binds and
   passes to the service by the name `traps`; the installation leaves it disabled, and the operator
   moves the port by a drop-in of the socket unit
-  ([OPS-trap-socket-passed-by-systemd](adr/OPS-trap-socket-passed-by-systemd.md)). While it
+  ([OPS-systemd-passes-one-trap-socket](adr/OPS-systemd-passes-one-trap-socket.md)). While it
   listens, a trap starts the service again, so the node stops only with the socket unit first.
   `peer_links.rs` joins the PKI adapter to the PHP-hub adapter's mesh from `[mesh]`: the trusted
   CAs, the PHP hub's CA among them (`transition-ca`, or the only trusted CA; several CAs without it,
@@ -1934,7 +1934,7 @@ golden path and the test pattern an agent copies from are named here.
   ([OPS-async-snmp-from-its-release](adr/OPS-async-snmp-from-its-release.md), G-13). It needs
   no crate that the workspace's build lacks, so `nuc gate` runs it and its self-test, each by its
   `[[check]]` table in `nuc.toml`
-  ([OPS-uncached-crate-check-on-instruction §4](adr/OPS-uncached-crate-check-on-instruction.md));
+  ([OPS-uncached-crate-check-runs-offline §3](adr/OPS-uncached-crate-check-runs-offline.md));
   CI fetches the workspace's crates before `nuc gate` runs.
 - **Repeated messages** — [`scripts/check-repeats.sh`](../scripts/check-repeats.sh) fails on a
   commit of a branch whose subject and body equal those of an earlier commit of it, as a retry that
