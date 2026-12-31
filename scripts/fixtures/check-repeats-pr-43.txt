@@ -4,7 +4,7 @@
 # and the maintainer had it reworded before the merge. Two lines name the template's ADR on the
 # checks, which template release v0.17.0 removed, by a description in place of its identifier.
 # Eight lines name the ADR on the patched copy of async-snmp by a description too, since its
-# successor supersedes it, and fifteen name the ADR on the protocol crates under MIT so, for the
+# successor supersedes it, and fourteen name the ADR on the protocol crates under MIT so, for the
 # same reason.
 #
 # The lines that start with '#' before the first message are comments. Each message follows a

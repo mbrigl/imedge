@@ -20,7 +20,8 @@
 # scripts/sensor-sentence-ends.sh.
 
 # Criterion 1 of ticket 06 of revision-2026-12-30: the README of e91a0330, whose bullet of the
-# outside consumer check lost the end of its sentence, and that bullet alone.
+# outside consumer check lost the end of its sentence, and that bullet alone. Its copy differs from
+# e91a0330 on line 282 alone, which cites the successor of a superseded ADR, as the docs check asks.
 pass | prose/sentence-end:missing @ README.md:102 | the README of e91a0330 names the bullet of the outside consumer check | fixture sensor-sentence-ends-readme-e91a0330.txt README.md
 pass | prose/sensor:counted @ 11 @ 1 | the README of e91a0330 names 11 lines, a pin of the count the sensor gave at its landing | fixture sensor-sentence-ends-readme-e91a0330.txt README.md
 
