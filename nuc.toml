@@ -1,8 +1,9 @@
 # The nuc the git hooks hand their work to (NUC-hooks-and-index-run-nuc §3): the minimum release,
 # at least the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of
-# it, none of which a project removes, and each rule of the list nuc carries for the template
-# release.
-minimum = "0.16.2"
+# it, none of which a project removes, each rule of the list nuc carries for the template release,
+# and the rules shell/grep-q-pipefail and shell/sed-in-place, which that list leaves off until
+# nuc.toml names them.
+minimum = "0.16.10"
 rules = [
   "boundary/core",
   "budget/list",
@@ -80,21 +81,12 @@ risky = [
   "crates/imedge-wire/",
 ]
 
-# The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
-# under .agents/ and .github/scripts/, and ShellCheck on those scripts. Each table whose label
-# starts with "Setup " goes with the setup-project skill, and the close of the setup removes it.
-
+# The bash floor .agents/lib/bash.sh, which template release v0.19.0 deletes and the project keeps
+# as its own, since scripts of its own source it. scripts/lib/own.sh counts every file under
+# .agents/ as the template's, so the project's ShellCheck does not read it, and this table does.
 [[check]]
-label = "Repository settings sensor self-test (adapter)"
-run = ["bash", ".github/scripts/test-sensor-repo-settings.sh"]
-
-[[check]]
-label = "ShellCheck"
-run = [
-  "shellcheck", "-x",
-  ".agents/lib/bash.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
-  ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
-]
+label = "ShellCheck of the bash floor"
+run = ["shellcheck", "-x", ".agents/lib/bash.sh"]
 
 # The project's own checks, which nuc gate runs beside the list it carries, each a script of the
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
@@ -262,8 +254,9 @@ label = "Shell rules"
 run = ["bash", "scripts/check-shell-rules.sh", "--adapter", ".github/scripts"]
 
 # ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
-# v0.14.5; the template's table ShellCheck above covers the template's. The script reads the
-# project's own scripts from git, as the shell rules do, so a new one needs no line here.
+# v0.14.5; the table ShellCheck of the bash floor above lints .agents/lib/bash.sh, which
+# scripts/lib/own.sh does not select. The script reads the project's own scripts from git, as the
+# shell rules do, so a new one needs no line here.
 [[check]]
 label = "Project ShellCheck self-test"
 run = ["bash", "scripts/test-check-shellcheck.sh"]

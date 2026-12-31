@@ -42,13 +42,12 @@ same mesh during the mixed operation, the central MySQL database, rrdcached and 
 and its API, Icinga Web 2, ClickHouse, and further clients of the REST interface, such as Grafana.
 
 The host crosses the boundary through its adapter alone: what the host reads and the scripts
-that call it, on GitHub under `.github/`. The core of the template, the git hooks and the scripts
-of the skills with their library, and in a project its own scripts under `scripts/`, needs git
-and bash alone ([NUC-host-is-an-adapter](adr/NUC-host-is-an-adapter.md)). Its hooks hand their
-work to `nuc` where it is installed
-([NUC-hooks-and-index-run-nuc](adr/NUC-hooks-and-index-run-nuc.md)). `nuc` runs the checks and
-sensors of the list it carries for the template release the tree names, and
-beside them the checks `nuc.toml` declares as `[[check]]` tables
+that call it, on GitHub under `.github/`. The core of the template, the git hooks and the skills,
+and in a project its own scripts under `scripts/`, needs git and bash alone
+([NUC-host-is-an-adapter](adr/NUC-host-is-an-adapter.md)). Its hooks hand their work to `nuc`
+where it is installed ([NUC-hooks-and-index-run-nuc](adr/NUC-hooks-and-index-run-nuc.md)).
+`nuc` runs the checks and sensors of the list it carries for the template release the tree
+names, and beside them the checks `nuc.toml` declares as `[[check]]` tables
 ([NUC-checks-run-by-nuc](adr/NUC-checks-run-by-nuc.md)).
 
 ## Building blocks
