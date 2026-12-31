@@ -16,7 +16,7 @@
 #
 # It needs no network. The registry's crates come from the local cache of Cargo, by --offline, which
 # 'cargo fetch --locked' fills: the outside workspace needs no crate the workspace lacks. So a
-# [[check]] table of nuc.toml declares it (OPS-uncached-crate-check-on-instruction §4). In a fresh
+# [[check]] table of nuc.toml declares it (OPS-uncached-crate-check-runs-offline §3). In a fresh
 # clone, run 'cargo fetch --locked' once first, as CI does before nuc gate runs. Cargo refuses to
 # fetch a git dependency in offline mode, even from a file:// URL, unless its cache holds the commit
 # already. So one 'cargo fetch' first copies the commit from the clone into Cargo's git cache, with

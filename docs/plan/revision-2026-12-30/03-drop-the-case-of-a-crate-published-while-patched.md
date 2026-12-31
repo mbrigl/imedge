@@ -11,9 +11,9 @@ workspace's manifest. Since the move to the release,
 case cannot fire on a tree whose structural tests pass, and it prevented nothing since the
 revision of 2026-12-22: no crate was ever made publishable.
 
-The *Enforcement* of OPS-protocol-crates-here-under-mit lists the case, so it stays until ticket 02
-of this revision restates that ADR (NUC-decisions-cite-tests §2). This ticket then removes the
-parameter `patched`, the case, and its fixture in
+The *Enforcement* of the ADR on the protocol crates under MIT listed the case, so it stayed until
+ticket 02 of this revision restated that ADR (NUC-decisions-cite-tests §2). This ticket then
+removes the parameter `patched`, the case, and its fixture in
 `a_protocol_crate_without_its_licence_or_notices_is_found`.
 If the restated ADR keeps a rule on publication, this ticket instead holds that rule as the ADR
 words it.
@@ -44,7 +44,7 @@ in `crates/imedge-adapter-snmp/src/traps.rs`, and "while async-snmp is patched" 
 - Touches: `crates/imedge-node/tests/architecture.rs` (`package_violations`,
   `each_protocol_crate_carries_its_licence_and_notices`,
   `a_protocol_crate_without_its_licence_or_notices_is_found`).
-- OPS-protocol-crates-here-under-mit as ticket 02 leaves it, its clause 3 and its *Enforcement*.
+- OPS-protocol-crates-here-unpublished as ticket 02 leaves it, its clause 3 and its *Enforcement*.
 
 ## Blocked by
 

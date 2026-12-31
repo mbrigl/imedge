@@ -11,7 +11,7 @@
 //!
 //! The receiver keeps one UDP socket for its whole life: the one systemd passed the node, or one it
 //! bound itself; the crate builds each notification receiver of async-snmp on a duplicate of it
-//! (OPS-trap-socket-passed-by-systemd). The node is authoritative for an SNMPv3 inform: its engine
+//! (OPS-systemd-passes-one-trap-socket). The node is authoritative for an SNMPv3 inform: its engine
 //! ID and boots live in `<state dir>/snmp-trap-engine`, which the adapter names to the crate. The
 //! SNMPv3 messages async-snmp refuses before the policy count as traps without the target's
 //! credential. No log line of the receiver names a community, a user, or a key (Q-4).
