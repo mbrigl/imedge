@@ -1973,7 +1973,8 @@ golden path and the test pattern an agent copies from are named here.
   commit of the binary by `--rust-commit`, or names it unknown; the checkout the harness ran in
   stands apart. `--compare-build <report>` holds the last run against a report of another build,
   apart from criterion 2. It judges each figure only in the direction that is worse: worse beyond
-  10 percent fails, and better is reported and never fails. `baseline.py versus <php> <rust>`
+  10 percent fails, and better is reported and never fails. Reports of two kinds of node, or that
+  measured other figures, decide neither comparison. `baseline.py versus <php> <rust>`
   sets a PHP run and a Rust run of one quiet window side by side and decides the figures a ticket
   holds the Rust node to; so far stored measurements per second. With `--node hub` it drives the
   Rust hub of `--hub-binary` in SQLite mode as it ships, its writing connection's settings read

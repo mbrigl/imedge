@@ -93,9 +93,10 @@
 # with `python3 bench/baseline.py versus <php.json> <rust.json>`. The hub needs openssl for the
 # certificates of its run.
 # Exit code 0 when every figure the node measures was measured, every comparison decides
-# criterion 2 as met, no figure of --compare-build got worse beyond 10 percent, and for the hub
-# when it held the scale of Q-6; 1 otherwise (also when a check refuses the run), 2 on an unknown
-# argument.
+# criterion 2 as met, --compare-build decides and finds no figure worse beyond 10 percent and
+# none it cannot compare, and for the hub when it held the scale of Q-6. Exit code 1 otherwise,
+# also when a check refuses the run; 2 on an unknown argument. --rust-commit and --compare-build
+# are refused without --node rust.
 
 set -uo pipefail
 

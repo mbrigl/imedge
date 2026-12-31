@@ -2359,7 +2359,8 @@ def compare_build_reports(base_path, new_path, tolerance, across_boots=False, ma
         return 1
     rows = analysis.compare_builds(base, new, tolerance)
     reasons = analysis.undecided(base, new, QUIET_CORES, tolerance)
-    failed = [row[0] for row in rows if row[4] in analysis.BUILDS_FAIL]
+    worse = [row[0] for row in rows if row[4] == "worse"]
+    apart = [row[0] for row in rows if row[4] == "not comparable"]
     lines = [f"# Two builds: {os.path.basename(new_path)} against {os.path.basename(base_path)}",
              "", f"Base {_build(base)}, new {_build(new)}.", "",
              f"Apart from criterion 2, each figure judged only in the direction that is worse: "
@@ -2374,10 +2375,11 @@ def compare_build_reports(base_path, new_path, tolerance, across_boots=False, ma
     if skipped:
         lines += ["", f"Not measured by a run, so not judged: {', '.join(skipped)}."]
     lines.append("")
-    if failed:
-        lines.append(f"two builds: a figure got worse beyond {tolerance:.0%} or could not be "
-                     f"compared: {', '.join(failed)}")
-    else:
+    if worse:
+        lines.append(f"two builds: worse beyond {tolerance:.0%}: {', '.join(worse)}")
+    if apart:
+        lines.append(f"two builds: not comparable: {', '.join(apart)}")
+    if not worse and not apart:
         lines.append(f"two builds: no figure got worse beyond {tolerance:.0%}")
     if reasons:
         lines.append("two builds: NOT DECIDED: " + "; ".join(reasons))
@@ -2386,7 +2388,7 @@ def compare_build_reports(base_path, new_path, tolerance, across_boots=False, ma
     if markdown:
         with open(markdown, "w", encoding="utf-8") as handle:
             handle.write(text)
-    return 0 if not reasons and not failed else 1
+    return 0 if not reasons and not worse and not apart else 1
 
 
 def _build(report):
@@ -2485,6 +2487,8 @@ def main(argv=None):
     if args.command == "run":
         if args.runs < 1 or args.factor <= 1 or args.resolution <= 0:
             parser.error("--runs must be at least 1, --factor above 1, --resolution above 0")
+        if args.node != "rust" and (args.rust_commit or args.compare_build):
+            parser.error("--rust-commit and --compare-build belong to --node rust")
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
         try:
             return run_series(args)

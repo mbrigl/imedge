@@ -306,39 +306,51 @@ def not_measured(first, second):
     return [f["key"] for f in FIGURES if f["key"] not in judged]
 
 
+def _pairs(first, second):
+    """The figures both reports measured, each as (figure, first value, second value, change,
+    problem, note). `change` is signed and relative to the first value, None when a value is
+    missing. `problem` says why the pair cannot be judged: a missing value, or a figure of a
+    fixed load taken at different loads; else None. `note` joins the problem, a lower bound, and
+    the note of an informative figure."""
+    pairs = []
+    for figure in judged_figures(first, second):
+        key = figure["key"]
+        entry_a, entry_b = first["figures"].get(key, {}), second["figures"].get(key, {})
+        a, b = entry_a.get("value"), entry_b.get("value")
+        load_a, load_b = entry_a.get("targets"), entry_b.get("targets")
+        problem, change = None, None
+        if a is None or b is None:
+            problem = "a value is missing"
+        else:
+            if figure.get("fixed_load") and load_a is not None and load_b is not None \
+                    and load_a != load_b:
+                problem = f"taken at different loads: {load_a} and {load_b} targets"
+            if a == b:
+                change = 0.0
+            elif a == 0:
+                change = math.copysign(math.inf, b - a)
+            else:
+                change = (b - a) / abs(a)
+        parts = [problem] if problem else []
+        bounds = sorted({e["bound"] for e in (entry_a, entry_b) if e.get("bound")})
+        if bounds:
+            parts.append(f"lower bound ({', '.join(bounds)})")
+        if figure.get("informative"):
+            parts.append(INFORMATIVE_NOTE)
+        pairs.append((figure, a, b, change, problem, "; ".join(parts)))
+    return pairs
+
+
 def compare(first, second, tolerance=0.10):
     """Compares the figures of two reports. Returns a list of (key, first, second, deviation,
     within, note) with deviation relative to the first report's value. A figure of a fixed load
     that the two runs took at different loads is not within, whatever its deviation. A figure
     that either report did not measure has no row."""
     rows = []
-    for figure in judged_figures(first, second):
-        key = figure["key"]
-        entry_a = first["figures"].get(key, {})
-        entry_b = second["figures"].get(key, {})
-        a, b = entry_a.get("value"), entry_b.get("value")
-        if a is None or b is None:
-            rows.append((key, a, b, None, False, "a value is missing"))
-            continue
-        load_a, load_b = entry_a.get("targets"), entry_b.get("targets")
-        note = ""
-        if figure.get("fixed_load") and load_a is not None and load_b is not None \
-                and load_a != load_b:
-            note = f"taken at different loads: {load_a} and {load_b} targets"
-        if a == b:
-            deviation = 0.0
-        elif a == 0:
-            deviation = math.inf
-        else:
-            deviation = abs(b - a) / abs(a)
-        bounds = sorted({e["bound"] for e in (entry_a, entry_b) if e.get("bound")})
-        parts = [note] if note else []
-        if bounds:
-            parts.append(f"lower bound ({', '.join(bounds)})")
-        if figure.get("informative"):
-            parts.append(INFORMATIVE_NOTE)
-        shown = "; ".join(parts)
-        rows.append((key, a, b, deviation, deviation <= tolerance and not note, shown))
+    for figure, a, b, change, problem, note in _pairs(first, second):
+        deviation = None if change is None else abs(change)
+        within = problem is None and deviation <= tolerance
+        rows.append((figure["key"], a, b, deviation, within, note))
     return rows
 
 
@@ -346,45 +358,21 @@ def compare_builds(base, new, tolerance=0.10):
     """Compares two builds of one node, apart from criterion 2: each figure is judged only in
     the direction that is worse. Returns a list of (key, base, new, change, judged, note), with
     change signed and relative to the base's value. `judged` is "worse" beyond the tolerance in
-    the direction that is worse, "better" beyond it in the other, "within", "informative", or
-    "not comparable" for a missing value or a figure of a fixed load taken at another load.
-    "worse" and "not comparable" fail the comparison; "better" is reported and never fails."""
+    the direction that is worse, "better" beyond it in the other, "within", "not comparable" for
+    a missing value or a figure of a fixed load taken at another load, or "informative" for an
+    informative figure, which is never judged. "worse" and "not comparable" fail the comparison;
+    "better" is reported and never fails."""
     rows = []
-    for figure in judged_figures(base, new):
-        key = figure["key"]
-        entry_a, entry_b = base["figures"].get(key, {}), new["figures"].get(key, {})
-        a, b = entry_a.get("value"), entry_b.get("value")
-        parts = []
-        bounds = sorted({e["bound"] for e in (entry_a, entry_b) if e.get("bound")})
-        if bounds:
-            parts.append(f"lower bound ({', '.join(bounds)})")
-        if figure.get("informative"):
-            parts.append(INFORMATIVE_NOTE)
-        if a is None or b is None:
-            rows.append((key, a, b, None, "not comparable", "a value is missing"))
-            continue
-        load_a, load_b = entry_a.get("targets"), entry_b.get("targets")
-        if figure.get("fixed_load") and load_a is not None and load_b is not None \
-                and load_a != load_b:
-            parts.insert(0, f"taken at different loads: {load_a} and {load_b} targets")
-            rows.append((key, a, b, None, "not comparable", "; ".join(parts)))
-            continue
-        if a == b:
-            change = 0.0
-        elif a == 0:
-            change = math.copysign(math.inf, b - a)
-        else:
-            change = (b - a) / abs(a)
-        worse = -change if figure["higher_is_better"] else change
+    for figure, a, b, change, problem, note in _pairs(base, new):
         if figure.get("informative"):
             judged = "informative"
-        elif worse > tolerance:
-            judged = "worse"
-        elif -worse > tolerance:
-            judged = "better"
+        elif problem:
+            judged = "not comparable"
         else:
-            judged = "within"
-        rows.append((key, a, b, change, judged, "; ".join(parts)))
+            worse = -change if figure["higher_is_better"] else change
+            judged = ("worse" if worse > tolerance else "better" if -worse > tolerance
+                      else "within")
+        rows.append((figure["key"], a, b, change, judged, note))
     return rows
 
 
@@ -394,12 +382,23 @@ BUILDS_FAIL = ("worse", "not comparable")
 def undecided(first, second, quiet_cores, tolerance=None):
     """Why two reports decide nothing: runs of different boots, an aborted report, which is never
     judged, a run that processes outside the benchmark disturbed, or a capacity search that ended
-    with a bracket wider than the tolerance, such as one that failed at a fixed step. Empty when
-    they decide."""
+    with a bracket wider than the tolerance, such as one that failed at a fixed step. Reports of
+    two kinds of node, or that measured other figures, decide nothing either: a comparison of the
+    figures they share alone would pass on what one never measured. Empty when they decide."""
     reasons = []
     same, why = same_boot(first, second)
     if not same:
         reasons.append(why)
+    kinds = [report.get("node", "php") for report in (first, second)]
+    if kinds[0] != kinds[1]:
+        reasons.append(f"the runs are of two kinds of node, {kinds[0]} and {kinds[1]}")
+    every = {f["key"] for f in FIGURES}
+    keys = [every if measured(r) is None else set(measured(r)) for r in (first, second)]
+    if keys[0] != keys[1]:
+        reasons.append(f"the second run measured other figures than the first: "
+                       f"{', '.join(sorted(keys[0] ^ keys[1]))}")
+    if not judged_figures(first, second):
+        reasons.append("the runs share no figure to judge")
     for name, report in (("the first run", first), ("the second run", second)):
         if report.get("aborted"):
             reasons.append(f"{name} aborted: {report['aborted']}")

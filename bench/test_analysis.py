@@ -1265,7 +1265,7 @@ class TwoBuilds(unittest.TestCase):
         self.assertIn("| cpu_cores_per_1000_targets | 0.035 | 0.048 | +37.1% | WORSE |", text)
         self.assertIn("each figure judged only in the direction that is worse", text)
         self.assertIn("Base unknown binary of an unknown commit", text)
-        self.assertIn("two builds: a figure got worse beyond 10%", text)
+        self.assertIn("two builds: worse beyond 10%: cpu_cores_per_1000_targets", text)
         self.assertNotIn("criterion 2:", text)
 
     def test_a_figure_that_got_better_never_fails(self):
@@ -1285,6 +1285,112 @@ class TwoBuilds(unittest.TestCase):
         for second in (missing, moved):
             rows = {row[0]: row for row in analysis.compare_builds(BASE_2, second)}
             self.assertEqual(rows["cpu_cores_per_1000_targets"][4], "not comparable")
+
+    def run_rust(self, *options):
+        """The software a run of the Rust node hands to its report, with the node, the
+        simulators, and the search left out."""
+        written = {}
+
+        class Quiet(baseline.RustBench):
+            def start_simulators(self, endpoints):
+                return []
+
+            def configure_node(self):
+                pass
+
+        class Stream:
+            stopping = False
+
+            def __init__(self, bench):
+                pass
+
+            def start(self):
+                pass
+
+        def write_report(args, out, workdir, started, php, *rest):
+            written["php"] = php
+            return 0
+
+        names = ("RustBench", "RustStream", "write_report", "fetch_php_node",
+                 "scenario_intervals", "search_capacity")
+        saved = {name: getattr(baseline, name) for name in names}
+        try:
+            baseline.RustBench, baseline.RustStream = Quiet, Stream
+            baseline.write_report = write_report
+            baseline.fetch_php_node = lambda: {}
+            baseline.scenario_intervals = lambda: [{"interval": 10}]
+            baseline.search_capacity = lambda *args: None
+            with tempfile.TemporaryDirectory() as work:
+                args = baseline.build_parser().parse_args(["run", "--node", "rust", *options])
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    baseline.run(args, os.path.join(work, "r.json"), os.path.join(work, "run-1"))
+        finally:
+            for name, value in saved.items():
+                setattr(baseline, name, value)
+        return written["php"]["rust_node"]
+
+    def test_a_run_of_the_rust_node_writes_the_commit_of_its_binary(self):
+        head = baseline.first_line(["git", "-C", REPO, "rev-parse", "HEAD"])
+        self.assertEqual(self.run_rust("--rust-commit", "59ecdc39")["commit"], "59ecdc39")
+        software = self.run_rust()
+        self.assertEqual((software["commit"], software["checkout"]), ("unknown", head))
+
+    def test_the_comparison_of_two_builds_names_the_commit_of_each_binary(self):
+        base, new = json.loads(json.dumps(BASE_2)), json.loads(json.dumps(MAIN_2))
+        for report, binary, commit in ((base, "imedge-base", "59ecdc39"),
+                                       (new, "imedge-main", "5f64ce79")):
+            report["software"] = {"php_node": {"rust_node": {
+                "binary": binary, "commit": commit, "checkout": "5f64ce79"}}}
+        with tempfile.TemporaryDirectory() as work:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                baseline.compare_build_reports(*self.write(work, base, new), 0.10)
+        self.assertIn("Base imedge-base of commit 59ecdc39, the harness in 5f64ce79, new "
+                      "imedge-main of commit 5f64ce79", out.getvalue())
+
+    def test_reports_of_two_kinds_decide_nothing(self):
+        # A Rust node against the Rust hub shares no figure; against the PHP node it shares four.
+        hub = {"node": "hub", "hardware": BASE_2["hardware"], "other_load_max_cores": 0.01,
+               "measured": ["central_db_changes_per_s"],
+               "figures": {"central_db_changes_per_s": {"value": 1.0, "limited_by": "cpu"}}}
+        php = dict(full_report(100.0), hardware=BASE_2["hardware"], other_load_max_cores=0.01)
+        for other in (hub, php):
+            reasons = analysis.undecided(BASE_2, other, baseline.QUIET_CORES)
+            self.assertTrue(any("measured other figures" in r for r in reasons), reasons)
+            with tempfile.TemporaryDirectory() as work:
+                paths = self.write(work, BASE_2, other)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(baseline.compare_reports(*paths, 0.10), 1)
+                    self.assertEqual(baseline.compare_build_reports(*paths, 0.10), 1)
+            self.assertIn("criterion 2: NOT DECIDED", out.getvalue())
+            self.assertIn("two builds: NOT DECIDED", out.getvalue())
+
+    def test_an_informative_figure_never_fails_two_builds(self):
+        base, new = full_report(100.0), full_report(100.0)
+        new["figures"]["end_to_end_latency_p99_ms"]["value"] = None
+        new["figures"]["end_to_end_latency_p50_ms"]["targets"] = 500
+        base["figures"]["end_to_end_latency_p50_ms"]["targets"] = 1000
+        rows = {row[0]: row for row in analysis.compare_builds(base, new)}
+        self.assertEqual(rows["end_to_end_latency_p99_ms"][4], "informative")
+        self.assertEqual(rows["end_to_end_latency_p50_ms"][4], "informative")
+        self.assertIn("different loads", rows["end_to_end_latency_p50_ms"][5])
+
+    def test_worse_and_not_comparable_are_named_apart(self):
+        new = rust_report(1017.1, 280.8, 0.048, None)
+        with tempfile.TemporaryDirectory() as work:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                baseline.compare_build_reports(*self.write(work, BASE_2, new), 0.10)
+        self.assertIn("two builds: worse beyond 10%: cpu_cores_per_1000_targets", out.getvalue())
+        self.assertIn("two builds: not comparable: memory_mib_per_1000_targets", out.getvalue())
+
+    def test_the_options_of_two_builds_belong_to_the_rust_node(self):
+        for option in (["--rust-commit", "abc"], ["--compare-build", "base.json"]):
+            for node in ("php", "hub"):
+                with contextlib.redirect_stderr(io.StringIO()) as err, \
+                        self.assertRaises(SystemExit) as raised:
+                    baseline.main(["run", "--node", node, *option])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("--node rust", err.getvalue())
 
     def test_the_options_of_the_two_builds(self):
         args = baseline.build_parser().parse_args(
