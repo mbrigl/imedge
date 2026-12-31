@@ -1,6 +1,6 @@
 # OPS-protocol-crates-here-unpublished: The protocol crates stay unpublished in this workspace until their move, MIT-licensed with their notices
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-31
 - **Deciders:** Project maintainer
 - **Applies to:** the protocol crates under `crates/`, their entries in `Cargo.toml` and `deny.toml`, their release, the `LICENSE`, `NOTICE.md`, and `license` field of each, and `THIRD-PARTY-NOTICES.md` where it names them

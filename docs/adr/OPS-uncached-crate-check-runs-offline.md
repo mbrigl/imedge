@@ -1,6 +1,6 @@
 # OPS-uncached-crate-check-runs-offline: A check that needs a crate no build of the workspace fetches runs on instruction, offline, and no table declares it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-31
 - **Deciders:** Project maintainer
 - **Applies to:** the comment of `nuc.toml` that names the project's scripts run on instruction, and every check of this project that needs a crate no build of the workspace fetches
