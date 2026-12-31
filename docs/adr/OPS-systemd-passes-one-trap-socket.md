@@ -44,8 +44,8 @@ async-snmp, which [OPS-async-snmp-from-its-release](OPS-async-snmp-from-its-rele
 The maintainer decided on 2026-12-31, for ticket 02 of the design revision of 2026-12-30:
 
 - one superseding ADR per ADR that still decides on the copy, through `propose-adr`;
-- this successor drops the grounding of clause 3's last bullet, the third bullet of clause 4, and
-  clause 5;
+- this successor drops clause 3's last bullet, which OPS-async-snmp-from-its-release §6 decides,
+  the third bullet of clause 4, and clause 5;
 - every other clause carries over unchanged in meaning.
 
 ## Decision

@@ -67,15 +67,17 @@ The maintainer decided on 2026-12-31, for ticket 02 of the design revision of 20
 
 - one superseding ADR per ADR that still decides on the copy, through `propose-adr`;
 - the protocol crates keep `publish = false` until they move to a repository of their own. The
-  reason is no longer the patch. Their release, their names, versions, and tags wait for the move;
+  reason is no longer the patch. Their release, their names, versions, and tags wait for the move.
+  The maintainer confirmed this reason on 2026-12-31;
 - this successor drops the copy from clause 7's third bullet, from the *Out of scope*, and from the
   *Enforcement*. The *Enforcement* lists only cases that can fire;
 - every other clause carries over unchanged in meaning.
 
 ## Decision
 
-We will keep the protocol crates here, unpublished and under MIT with their notices, until a
-second consumer calls for a repository of their own.
+We will keep the protocol crates in this workspace, unpublished, each licensed under MIT with a
+`NOTICE.md` of what it rests on. Once a second consumer builds on them, they move to a repository
+of their own.
 
 **Where the crates stand**
 
@@ -83,8 +85,6 @@ second consumer calls for a repository of their own.
 2. Each protocol crate must carry its own `LICENSE` file and its own `README.md`.
 3. Each protocol crate must keep `publish = false` until the protocol crates move to a repository
    of their own under clause 5.
-   - No protocol crate may be published before the others, so that the protocol crates are
-     released together.
 4. A consumer outside this repository must name a protocol crate by a git dependency on this
    repository. The dependency must pin a tag or a commit.
 5. The maintainer must move the protocol crates to a repository of their own. The move is due
