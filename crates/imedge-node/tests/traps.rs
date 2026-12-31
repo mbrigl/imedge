@@ -403,12 +403,13 @@ fn a_node_without_traps_drops_the_kept_traps_older_than_72_hours_as_it_starts() 
 }
 
 /// Runs the program after it with a UDP socket bound to a free port of 127.0.0.1 at file
-/// descriptor 3, as systemd passes the socket of `packaging/imedge-traps.socket`: `LISTEN_FDS=1`,
-/// `LISTEN_FDNAMES=traps`, and `LISTEN_PID` its own process, which exec keeps, and writes the
-/// address it bound to its standard error.
+/// descriptor 3, as systemd passes the socket of `packaging/imedge-traps.socket`: bound with
+/// `SO_REUSEADDR`, `LISTEN_FDS=1`, `LISTEN_FDNAMES=traps`, and `LISTEN_PID` its own process, which
+/// exec keeps, and writes the address it bound to its standard error.
 const SOCKET_ACTIVATION: &str = "\
 import os, socket, sys
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(('127.0.0.1', 0))
 print('the stand-in of systemd bound %s:%d' % s.getsockname(), file=sys.stderr, flush=True)
 if s.fileno() != 3:
@@ -418,12 +419,12 @@ env = dict(os.environ, LISTEN_FDS='1', LISTEN_FDNAMES='traps', LISTEN_PID=str(os
 os.execve(sys.argv[1], sys.argv[1:], env)
 ";
 
-// OPS-trap-socket-passed-by-systemd: under systemd, imedge-traps.socket binds the trap port and
+// OPS-systemd-passes-one-trap-socket: under systemd, imedge-traps.socket binds the trap port and
 // passes it to the node, which receives on it and binds no address of its own: the address of
 // `listen` is held by the test, so a bind of it would fail the start. The node keeps a trap and
 // acknowledges an inform sent to the passed socket. That its children inherit neither the socket
 // nor LISTEN_FDS and LISTEN_PID is `tests/activation.rs` of the systemd adapter.
-// Verifies: G-10, OPS-trap-socket-passed-by-systemd
+// Verifies: G-10, OPS-systemd-passes-one-trap-socket
 #[tokio::test]
 async fn a_node_receives_traps_on_the_socket_systemd_passes_and_binds_none_itself() {
     if !available() {

@@ -1,0 +1,92 @@
+# The cases of scripts/sensor-sentence-ends.sh, read by scripts/test-sensor-sentence-ends.sh; the
+# sensor itself reads no table.
+#
+# A blank line, or one that starts with '#' after any blanks, is a comment; the self-test stops on
+# any other line of no kind below and names it. Every other line has fields separated by ' | ':
+#
+#   pass | <field> | <name> | <tree>
+#
+# The sensor fails on nothing, so every case passes. The field is '-' or a key and its subjects,
+# as table_holds of scripts/lib/selftest.sh reads it. The tree is a list of steps separated by
+# ' ;; ', run in order in a new repository:
+#
+#   fixture <name> <path>     copies scripts/fixtures/<name> of this repository to <path>, which
+#                             git adds
+#   untracked <path> <line>   appends the line to the file and does not add it
+#   <path> <line>             appends the line to the file, which git adds; a step of the path
+#                             alone appends a blank line
+#
+# A step of no kind above is refused. The rule stands in the header of
+# scripts/sensor-sentence-ends.sh.
+
+# Criterion 1 of ticket 06 of revision-2026-12-30: the README of e91a0330, whose bullet of the
+# outside consumer check lost the end of its sentence, and that bullet alone. Its copy differs from
+# e91a0330 on line 282 alone, which cites the successor of a superseded ADR, as the docs check asks.
+pass | prose/sentence-end:missing @ README.md:102 | the README of e91a0330 names the bullet of the outside consumer check | fixture sensor-sentence-ends-readme-e91a0330.txt README.md
+pass | prose/sensor:counted @ 11 @ 1 | the README of e91a0330 names 11 lines, a pin of the count the sensor gave at its landing | fixture sensor-sentence-ends-readme-e91a0330.txt README.md
+
+# Criterion 2: the cases the ticket names.
+pass | prose/sentence-end:missing @ a.md:2 | a paragraph cut short is named by its last line | a.md One sentence ends here. ;; a.md And the next one stops
+pass | !prose/sentence-end:missing @ a.md | a list item ending in a colon is not named | a.md - The steps: ;; a.md ;; a.md   1. One. ;; a.md   2. Two.
+pass | !prose/sentence-end:missing @ a.md | a fenced block is not read | a.md Code follows: ;; a.md ;; a.md ```bash ;; a.md echo one ;; a.md ;; a.md echo two ;; a.md ```
+pass | !prose/sentence-end:missing @ a.md | a table row is not read | a.md | Key | Value | ;; a.md | --- | --- | ;; a.md | a | b |
+pass | !prose/sentence-end:missing @ a.md | a heading is not read | a.md # A title ;; a.md ;; a.md ## Another title
+pass | !prose/sentence-end:missing @ a.md | a sentence ending in code and a full stop ends | a.md It runs `x`.
+
+# What ends a sentence.
+pass | !prose/sentence-end:missing @ a.md | a question, an exclamation, and a semicolon end one | a.md - Why? ;; a.md - Now! ;; a.md - One;
+pass | !prose/sentence-end:missing @ a.md | a closing parenthesis, star, backtick, quote, or bracket after the stop ends one | a.md - (One.) ;; a.md - **Two.** ;; a.md - `Three.` ;; a.md - "Four." ;; a.md - [Five.] ;; a.md - (*Six.*)
+pass | prose/sentence-end:missing @ a.md:1 | a sentence ending in code alone does not end | a.md It runs `x`
+pass | !prose/sentence-end:missing @ a.md | trailing blanks and a hard break after the stop end one | a.md One.   ;; a.md ;; a.md Two.\
+
+# Blocks and where they end.
+pass | prose/sentence-end:missing @ a.md:2 | a list item cut short is named | a.md - One. ;; a.md - Two stops ;; a.md - Three.
+pass | prose/sentence-end:missing @ a.md:3 | a list item over lines is named by its last line | a.md - One sentence ;; a.md   runs on. ;; a.md   And stops
+pass | !prose/sentence-end:missing @ a.md:1 | a line inside a paragraph is not named | a.md One sentence ;; a.md runs on.
+pass | !prose/sentence-end:missing @ a.md:1 | a number that wraps to the start of a line goes on with the paragraph | a.md It listens on port ;; a.md 162. And it ends.
+pass | !prose/sentence-end:missing @ a.md:1 | a number that wraps inside a list item goes on with it | a.md - The last release came in ;; a.md   2024. It ends.
+pass | prose/sentence-end:missing @ a.md:2 | a sibling item of an ordered list ends the item before it | a.md 1. One. ;; a.md 2. Two stops ;; a.md 3. Three.
+pass | !prose/sentence-end:missing @ a.md:1 | a comment inside a paragraph ends nothing | a.md It requires the ;; a.md <!-- a note --> ;; a.md `checks` job.
+pass | prose/sentence-end:missing @ a.md:1 | a paragraph before a fence is named | a.md It stops ;; a.md ```text ;; a.md x ;; a.md ```
+pass | !prose/sentence-end:missing @ a.md | a fence inside a list item is not read | a.md - Run: ;; a.md ;; a.md   ```bash ;; a.md   echo one ;; a.md   ``` ;; a.md ;; a.md - Done.
+pass | !prose/sentence-end:missing @ a.md | a fence of tildes is not read, nor a backtick fence inside it | a.md ~~~ ;; a.md ``` ;; a.md x ;; a.md ~~~
+pass | !prose/sentence-end:missing @ a.md | a setext heading is not read | a.md A title ;; a.md ======= ;; a.md ;; a.md Another ;; a.md -------
+
+# What the sensor skips.
+pass | !prose/sentence-end:missing @ a.md | an HTML comment is not read, over lines too | a.md <!-- one --> ;; a.md ;; a.md <!-- ;; a.md two ;; a.md -->
+pass | !prose/sentence-end:missing @ a.md | an HTML block is not read | a.md <details> ;; a.md <summary>More</summary> ;; a.md </details>
+pass | !prose/sentence-end:missing @ a.md | a link definition is not read | a.md [one]: https://example.org/one
+pass | !prose/sentence-end:missing @ a.md | a block quote is not read | a.md > A draft that stops ;; a.md > here
+pass | !prose/sentence-end:missing @ a.md | the front matter is not read | a.md --- ;; a.md name: a ;; a.md ;; a.md description: b ;; a.md --- ;; a.md ;; a.md Text.
+pass | !prose/sentence-end:missing @ b.md | a file git does not track is not read | a.md Text. ;; untracked b.md It stops
+pass | !prose/sentence-end:missing @ a.txt | a file other than Markdown is not read | a.txt It stops ;; a.md Text.
+
+# The noise by design it does not name, each skip beside the like line it names.
+pass | !prose/sentence-end:missing @ a.md | a field of an ADR's header is not named | a.md # A title ;; a.md ;; a.md - **Status:** accepted ;; a.md - **Date:** 2026-12-31 ;; a.md ;; a.md ## Context ;; a.md ;; a.md Text.
+pass | prose/sentence-end:missing @ a.md:5 | a field below the first heading of level 2 is named | a.md # A title ;; a.md ;; a.md ## Context ;; a.md ;; a.md - **Status:** accepted
+pass | prose/sentence-end:missing @ a.md:1 | an item that opens with a bold word and no colon is named | a.md - **Status** accepted
+pass | !prose/sentence-end:missing @ a.md | a paragraph wholly in bold is not named | a.md # A title ;; a.md ;; a.md ## Decision ;; a.md ;; a.md **The link** ;; a.md ;; a.md Text.
+pass | prose/sentence-end:missing @ a.md:1 | a paragraph that opens in bold and goes on is named | a.md **The link** stops here
+pass | !prose/sentence-end:missing @ a.md | an item under a heading of sources is not named | a.md ## Sources / Prior art ;; a.md ;; a.md - An analysis, on the measurement path of the node ;; a.md - One release ;; a.md   and its history
+pass | !prose/sentence-end:missing @ a.md | an item under a heading of references or Quellen is not named | a.md ## References ;; a.md ;; a.md - One analysis ;; a.md ;; a.md ### Quellen ;; a.md ;; a.md - Eine Analyse
+pass | prose/sentence-end:missing @ a.md:3 | a paragraph under a heading of sources is named | a.md ## Sources ;; a.md ;; a.md A paragraph stops
+pass | prose/sentence-end:missing @ a.md:5 | an item under the next heading after the sources is named | a.md ## Sources ;; a.md ;; a.md - One analysis ;; a.md ## Next ;; a.md - Two stops
+pass | prose/sentence-end:missing @ a.md:3 | an item under a heading that names references later in its text is named | a.md ## How References resolve ;; a.md ;; a.md - One stops
+pass | !prose/sentence-end:missing @ a.md | a last line with a placeholder of a form is not named | a.md docs(handoff): <the change, in a few words> ;; a.md ;; a.md - Measures: rounds <n> and repeats ;; a.md ;; a.md 1. As a …, I want …
+pass | prose/sentence-end:missing @ a.md:2 | a placeholder above the last line does not spare it | a.md - It runs with <file>; a configuration ;; a.md   comes from init
+pass | prose/sentence-end:missing @ a.md:1 | an address in angle brackets is no placeholder | a.md It reads <https://example.org> and stops
+pass | prose/sentence-end:missing @ a.md:1 | a placeholder in a code span spares no line | a.md - Run `cargo run -- --config <file>` and the
+pass | prose/sentence-end:missing @ a.md:1 | a generic type in a code span is no placeholder | a.md It holds a `Vec<u8>` and
+pass | !prose/sentence-end:missing @ a.md | an item of a name and a commit hash is not named | a.md - inventory-feature 5701d2b0bad4f84d69fb29b79f0ce3b7b4bc09c5 ;; a.md - node 65f829b
+pass | prose/sentence-end:missing @ a.md:1 | an item of a name and a word is named | a.md - inventory-feature stops
+pass | prose/sentence-end:missing @ a.md:1 | an item of two words and a commit hash is named | a.md - the feature 5701d2b
+pass | prose/sentence-end:missing @ a.md:1 | an item of a name and a number without a letter of a hash is named | a.md - release 20261231
+pass | !prose/sentence-end:missing @ a.md | an item of links alone is not named | a.md - [One](https://example.org/one) ;; a.md - [Two](two.md), [Three](three.md) ;; a.md - [![Badge](b.svg)](LICENSE)
+pass | !prose/sentence-end:missing @ a.md | an item of an address or a path alone, with a caption, is not named | a.md - Contact: <someone@example.org> ;; a.md - Code (v3.0): <https://example.org/code> ;; a.md - docs/plan/a.md ;; a.md - `scripts/x.sh` ;; a.md - **Build:** `cargo build`
+pass | !prose/sentence-end:missing @ a.md | a line of navigation and an empty item are not named | a.md [Manual](README.md) · previous: [One](1.md) · next: [Two](2.md) ;; a.md ;; a.md - ;; a.md ;; a.md **Sources:** [one](https://example.org) · ;; a.md [two](https://example.org/two)
+pass | prose/sentence-end:missing @ a.md:1 | an item of a link and words after it is named | a.md - [One](one.md) stops here
+pass | prose/sentence-end:missing @ a.md:1 | a path among words is named | a.md - See docs/plan/a.md for it
+
+# The count.
+pass | prose/sensor:counted @ 3 @ 4 | the count names the lines named and the files read | a.md It stops ;; b.md - One stops ;; b.md - Two. ;; b.md - Three stops ;; c.md Text. ;; d.md Text.
+pass | prose/sensor:counted @ 0 @ 0 | a tree without Markdown reads nothing | a.txt Text.

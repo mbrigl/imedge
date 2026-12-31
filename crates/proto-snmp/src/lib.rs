@@ -7,10 +7,10 @@
 //! of each credential, so that the password-to-key expansion of a megabyte runs once per
 //! credential; the client cache keeps a client per target, so that the localized keys, which
 //! the key extension of Reeder (AES-192C, AES-256C, 3DES) derives with further expansions, are
-//! derived once per target, not per request. A client that meets a changed engine, a wrong
-//! digest, or several timeouts in a row is dropped with its engine, so that a replaced device
-//! recovers on the next request. A tokio runtime of its own drives the requests; `Client::query`
-//! blocks its caller.
+//! derived once per target, not per request. A client that meets a changed engine or a wrong
+//! digest in a Report it can trust, or several timeouts in a row, is dropped with its engine, so
+//! that a replaced device recovers on the next request. A tokio runtime of its own drives the
+//! requests; `Client::query` blocks its caller.
 //!
 //! `Sweep` sends one SNMPv2c get of the objects its caller names to each address the caller hands
 //! it, at the caller's pacing, from a UDP socket of its own that hears every answer, and hands each
@@ -37,14 +37,16 @@ mod words;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::io;
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_snmp::v3::DesSaltState;
-use async_snmp::{Auth, EngineCache, Retry, UdpHandle, UdpTransport, UsmConfig, WalkOptions};
+use async_snmp::{
+    Auth, CommandContext, EngineCache, Retry, RunningUdpEndpoint, TransportKind, UdpEndpoint,
+    UdpHandle, UsmConfig, WalkOptions,
+};
 use tokio::runtime::Runtime;
 use tokio::sync::{Semaphore, watch};
 
@@ -103,7 +105,8 @@ pub struct Client {
 
 struct Inner {
     settings: Settings,
-    transports: Vec<UdpTransport>,
+    /// The running endpoints, one per socket; dropping one ends its socket and its clients.
+    transports: Vec<RunningUdpEndpoint>,
     engines: Arc<EngineCache>,
     keys: KeyCache,
     clients: ClientCache,
@@ -133,7 +136,7 @@ impl Client {
         let transports = runtime.block_on(async {
             let mut transports = Vec::new();
             for _ in 0..settings.sockets.max(1) {
-                transports.push(bind().await?);
+                transports.push(bind(settings.parallel).await?);
             }
             Ok::<_, io::Error>(transports)
         })?;
@@ -212,11 +215,19 @@ impl Client {
     }
 }
 
-/// One socket for IPv4 and IPv6 where the host has IPv6, else one for IPv4.
-async fn bind() -> io::Result<UdpTransport> {
-    match UdpTransport::bind("[::]:0").await {
+/// One socket for IPv4 and IPv6 where the host has IPv6, else one for IPv4. The endpoint admits
+/// as many exchanges as the client queries targets at once, so that the client's own limit is
+/// the one that holds, as with async-snmp 0.18, which had no limit of its own.
+async fn bind(parallel: usize) -> io::Result<RunningUdpEndpoint> {
+    let endpoint = |address: &str| {
+        UdpEndpoint::builder()
+            .bind(address)
+            .max_inflight_requests(parallel.max(1))
+            .spawn()
+    };
+    match endpoint("[::]:0").await {
         Ok(transport) => Ok(transport),
-        Err(_) => UdpTransport::bind("0.0.0.0:0")
+        Err(_) => endpoint("0.0.0.0:0")
             .await
             .map_err(|e| io::Error::other(e.to_string())),
     }
@@ -315,12 +326,8 @@ impl Inner {
         };
         if stale {
             self.clients.remove(key, entry);
-            // A dual-stack socket keeps an IPv4 target under its IPv4-mapped IPv6 address.
-            self.engines.remove(&key.address);
-            if let SocketAddr::V4(v4) = key.address {
-                let mapped = SocketAddr::new(v4.ip().to_ipv6_mapped().into(), v4.port());
-                self.engines.remove(&mapped);
-            }
+            // The cache keeps an IPv4 target and its IPv4-mapped IPv6 address under one entry.
+            self.engines.remove((TransportKind::Udp, key.address));
         }
     }
 
@@ -348,13 +355,8 @@ impl Inner {
         let auth: Auth = match key.credential.as_ref() {
             Credential::V1 { community } => Auth::v1(community.expose()),
             Credential::V2c { community } => Auth::v2c(community.expose()),
-            Credential::V3 {
-                user,
-                context,
-                security,
-            } => {
-                let config = UsmConfig::new(user.clone().into_bytes())
-                    .context_name(context.clone().into_bytes());
+            Credential::V3 { user, security, .. } => {
+                let config = UsmConfig::new(user.clone().into_bytes());
                 match security {
                     Security::NoAuthNoPriv => config.into(),
                     Security::AuthNoPriv { .. } | Security::AuthPriv { .. } => {
@@ -372,6 +374,10 @@ impl Inner {
         let socket = (hasher.finish() % self.transports.len() as u64) as usize;
         let retry = Retry::fixed(key.retries, Duration::ZERO)
             .map_err(|e| async_snmp::Error::Config(e.to_string().into()))?;
+        let context = match key.credential.as_ref() {
+            Credential::V3 { context, .. } => Some(context.clone().into_bytes()),
+            _ => None,
+        };
         let mut builder = async_snmp::Client::builder(key.address, auth)
             .engine_cache(Arc::clone(&self.engines))
             .request_timeout(key.timeout)
@@ -380,6 +386,9 @@ impl Inner {
                 result_limit: Some(self.settings.walk_limit),
                 ..WalkOptions::default()
             });
+        if let Some(context) = context {
+            builder = builder.command_context(CommandContext::authoritative(context));
+        }
         if let Some(des) = des {
             builder = builder.des_salt_state(des);
         }
@@ -409,6 +418,7 @@ async fn operate(
             client
                 .get_bulk(&oids, *non_repeaters, *max_repetitions)
                 .await?
+                .varbinds
         }
         Operation::Walk(root) => client.walk(convert::oid(root))?.collect().await?,
     };

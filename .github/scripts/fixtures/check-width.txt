@@ -10,9 +10,7 @@
 #
 # The rule stands in the header of .github/scripts/check-width.sh.
 
-# A copy of async-snmp with the change of OPS-async-snmp-vendored-and-patched: its comments are
-# upstream's, and the ADR allows it to differ from the published package only in that change.
-exclude | vendor/** | the patched copy of async-snmp, upstream's code
+# The table leaves no path out at present: each file it reads is the project's own.
 
 # Cases of the self-test. One case per line, four fields separated by ' | ':
 #
@@ -81,7 +79,6 @@ fail | width/proto:wide @ crates/x/proto/x.proto:1 | a proto comment of 101 colu
 fail | width/proto:wide @ crates/x/proto/x.proto:2 | an indented proto comment of 101 columns fails | crates/x/proto/x.proto message M {; crates/x/proto/x.proto   // A{words to 101}; crates/x/proto/x.proto }
 pass | - | a proto field of 120 columns is not read and passes | crates/x/proto/x.proto   string a{words to 110} = 1;
 pass | - | a URL alone on a proto comment line passes | crates/x/proto/x.proto // https://example.com/{letters to 120}
-pass | - | a file under vendor/, which the table leaves out, passes | vendor/x/x.py # A{words to 120}
 fail | width/python:wide @ tools/x/new.py:1 | a new file git does not ignore is read before it is added | untracked tools/x/new.py # A{words to 101}
 pass | - | a file git ignores is not read | untracked .gitignore ignored/; untracked ignored/x.py # A{words to 120}
 pass | - | an exclusion of the table leaves its path out | table exclude | tools/old/** | a case of the self-test; tools/old/x.py # A{words to 120}

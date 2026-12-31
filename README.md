@@ -85,6 +85,8 @@ included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml
   figure, in about 3–4 hours and with about 930 GiB free under `/var/tmp`, or under the directory
   `--workdir <dir>` names.
   `--compare <report>` holds the last run against an earlier report of the same boot. With
+  `--node rust --compare-build <report>` it holds a build of the Rust node against another
+  build. A figure worse beyond 10 percent fails, and one that got better is reported. With
   `--node hub` it measures the Rust hub's changes per second and its scale of 100 edge nodes
   instead, against a run of the PHP node's ingest alone (`--only ingest`), in about 10 minutes a
   run: about 20 minutes for the default two runs, about 10 with `--runs 1`. `--hub-store mysql`
@@ -94,11 +96,13 @@ included, and `nuc gate` runs that script by its `[[check]]` table in [`nuc.toml
   ([OPS-baseline-benchmark-on-instruction](docs/adr/OPS-baseline-benchmark-on-instruction.md))
 - **Outside consumer:** `scripts/check-outside-consumer.sh` builds `proto-tcp`, `proto-icmp`, and
   `proto-snmp` in a workspace outside this repository, by a git dependency on this clone at
-  `HEAD` and with the patch entry of [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md),
-  runs the tests of `proto-icmp` and `proto-snmp` there, and holds that the workspace fails
-  without the patch entry (G-13). It runs offline, in about 20 seconds, and needs the release of
-  async-snmp 0.18.1 in Cargo's cache. Each run leaves a checkout of the commit, about 33 MB, in
-  `$CARGO_HOME/git`, which Cargo's automatic gc should trim; on instruction only
+  `HEAD` in the one dependency entry of
+  [`crates/proto-snmp/README.md`](crates/proto-snmp/README.md), with no patch entry, and runs
+  the tests of `proto-icmp` and `proto-snmp` there, the test of the padding of async-snmp among
+  them (G-13). It runs offline, in about 20 seconds, from the crates in Cargo's cache, and
+  `nuc gate` runs it. In a fresh clone, run `cargo fetch --locked` once first, as CI does. Each
+  run leaves a checkout of the commit, about 33 MB, in `$CARGO_HOME/git`, which Cargo's automatic
+  gc should trim.
 - **Mutation testing:** `scripts/sensor-mutants.sh [<base> [<head>]]` runs cargo-mutants
   (`cargo install --locked cargo-mutants`) on the functions the commits from the merge base with
   `main`, or from `<base>`, changed, and lists the mutants that survive; on instruction only.
@@ -278,7 +282,7 @@ configuration holds the section `[traps]`, and keeps the most recent of each tar
 default and none older than 72 hours. Port 162 comes from the socket unit `imedge-traps.socket`,
 which the installation puts beside the service and leaves disabled. systemd binds the port and
 passes it to the node, so the service needs neither a capability nor a redirect of the firewall
-([OPS-trap-socket-passed-by-systemd](docs/adr/OPS-trap-socket-passed-by-systemd.md)):
+([OPS-systemd-passes-one-trap-socket](docs/adr/OPS-systemd-passes-one-trap-socket.md)):
 
 ```toml
 [traps]

@@ -138,9 +138,17 @@ struct Rig {
     log: Log,
 }
 
+/// Hands the node what [`handed`] holds for `user`.
+fn hand_over(known: &KnownTargets, user: SnmpCredential) {
+    let (credentials, targets) = handed(user);
+    known
+        .set_credentials_and_targets(credentials, targets)
+        .unwrap();
+}
+
 /// The credentials and the targets the hub hands the node: the target of a community at 127.0.0.1
 /// and the target of an SNMPv3 user at 127.0.0.2, with `user` as the credential of that user.
-fn hand_over(known: &KnownTargets, user: SnmpCredential) {
+fn handed(user: SnmpCredential) -> (Vec<NamedCredential>, Vec<KnownTarget>) {
     let credentials = vec![
         NamedCredential {
             uuid: Uuid::from_u128(0x10),
@@ -168,9 +176,7 @@ fn hand_over(known: &KnownTargets, user: SnmpCredential) {
         target(COMMUNITY_TARGET, "127.0.0.1", 0x10),
         target(USER_TARGET, "127.0.0.2", 0x20),
     ];
-    known
-        .set_credentials_and_targets(credentials, targets)
-        .unwrap();
+    (credentials, targets)
 }
 
 impl Rig {
@@ -516,7 +522,7 @@ fn an_snmpv3_trap_with_a_wrong_key_is_dropped_and_counted_and_no_key_reaches_a_l
 // the intake queued its trap. The writer stops and drops the queue's end, so the intake judges the
 // inform of the target and its credential right but cannot queue it, and counts it on a closed
 // queue, not a full one (the third review, nit 5).
-// Verifies: G-10
+// Verifies: G-10, OPS-async-snmp-from-its-release
 #[test]
 fn an_inform_the_intake_cannot_queue_is_not_acknowledged() {
     let Some(mut rig) = Rig::start("not-queued") else {
@@ -568,7 +574,7 @@ fn a_trap_from_an_address_that_is_no_target_is_dropped_and_counted() {
 // v3 trap sent to the address the receiver started on are kept for their target, and the inform is
 // acknowledged: the receiver takes the new users on the socket it holds, binding no other, and its
 // engine restarts with the next boots.
-// Verifies: G-10, OPS-trap-socket-passed-by-systemd
+// Verifies: G-10, OPS-systemd-passes-one-trap-socket
 #[test]
 fn snmpv3_traps_reach_the_same_address_once_the_targets_name_their_user() {
     let Some(rig) = Rig::start_with("users-later", false, "127.0.0.1:0") else {
@@ -620,6 +626,10 @@ fn snmpv3_traps_reach_the_same_address_once_the_targets_name_their_user() {
 // The second review of ticket 12 of the hub, nit 4: a build of the receiver that keeps failing,
 // here since the password of an SNMPv3 credential is too short to derive its keys from, raises the
 // engine's boots once, not at every attempt; the build that then succeeds uses that engine.
+// The test orders by the receiver's events. A second credential of the same user, with other keys,
+// makes each attempt tell its user's name clash before it fails, so the lines count the attempts.
+// A trap of SNMPv2c waits in the socket until a build succeeds, so its being kept tells that the
+// processor of the right keys is built before the inform goes out.
 // Verifies: G-10
 #[test]
 fn a_build_that_keeps_failing_raises_the_engines_boots_once() {
@@ -641,33 +651,86 @@ fn a_build_that_keeps_failing_raises_the_engines_boots_once() {
     else {
         unreachable!("the credential of the user is of SNMPv3 with privacy");
     };
-    let short = SnmpCredential::V3 {
-        user,
-        context,
+    let with_auth_password = |password: &str| SnmpCredential::V3 {
+        user: user.clone(),
+        context: context.clone(),
         security: Security::AuthPriv {
             auth,
-            auth_password: Secret::new("short"),
+            auth_password: Secret::new(password),
             privacy,
-            priv_password,
+            priv_password: priv_password.clone(),
         },
     };
-    hand_over(&rig.known, short);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !rig.log.text().contains("cannot be derived") {
-        assert!(Instant::now() < deadline, "the build did not fail");
+    let clash = Uuid::from_u128(0x30);
+    let (mut credentials, mut targets) = handed(with_auth_password("short"));
+    credentials.push(NamedCredential {
+        uuid: clash,
+        name: "clash".into(),
+        credential: Arc::new(with_auth_password(WRONG_PASSWORD)),
+    });
+    targets.push(KnownTarget {
+        uuid: Uuid::from_u128(0x4),
+        target: Target {
+            address: "127.0.0.4".parse().unwrap(),
+            port: Some(161),
+        },
+        credential: clash,
+        health: Health::Pending,
+    });
+    rig.known
+        .set_credentials_and_targets(credentials, targets)
+        .unwrap();
+    // The first attempt and at least two more.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let text = rig.log.text();
+        if text.matches("share an SNMPv3 user name").count() >= 3 {
+            assert!(text.contains("cannot be derived"), "{text}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the builds did not fail: {text}");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The receiver tries again every 2 seconds: at least two more attempts.
-    std::thread::sleep(Duration::from_secs(5));
     assert_eq!(engine_boots(&rig.dir), 2, "{}", rig.log.text());
 
-    // No receiver runs while the builds fail, so the inform waits in the socket for the receiver
+    // No receiver runs while the builds fail, so the trap waits in the socket for the receiver
     // of the user's right keys, which the next attempt builds.
     hand_over(&rig.known, user_credential());
+    let probe = rig.v2c("127.0.0.1", COMMUNITY, &[], "built");
+    assert!(succeeded(&probe), "{}", stderr(&probe));
+    rig.counted(|c| c.kept == 1);
     let inform = rig.v3("127.0.0.2", AUTH_PASSWORD, &["-Ci", "-t", "5"], "v3 inform");
     assert!(succeeded(&inform), "{}", stderr(&inform));
-    rig.counted(|c| c.kept == 1);
+    rig.counted(|c| c.kept == 2);
+    assert_eq!(
+        rig.payloads(),
+        [
+            (
+                COMMUNITY_TARGET,
+                TrapVersion::V2c,
+                TrapKind::Trap,
+                "built".to_owned()
+            ),
+            (
+                USER_TARGET,
+                TrapVersion::V3,
+                TrapKind::Inform,
+                "v3 inform".to_owned()
+            ),
+        ]
+    );
     assert_eq!(engine_boots(&rig.dir), 2);
+    // The clash and the failed builds are logged without a secret of either credential.
+    let text = rig.log.text();
+    for secret in [
+        WRONG_PASSWORD,
+        AUTH_PASSWORD,
+        PRIV_PASSWORD,
+        COMMUNITY,
+        USER,
+    ] {
+        assert!(!text.contains(secret), "a log holds a secret:\n{text}");
+    }
 }
 
 // The second review of ticket 12 of the hub, nit 3: a receiver that binds an IPv6 address itself

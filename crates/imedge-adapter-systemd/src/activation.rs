@@ -1,7 +1,7 @@
 //! The sockets systemd passes a service by socket activation, by the protocol of
 //! `sd_listen_fds(3)`: `LISTEN_PID` names the process, `LISTEN_FDS` counts the sockets from file
 //! descriptor 3 on, and `LISTEN_FDNAMES` names them, `:` between two names
-//! (OPS-trap-socket-passed-by-systemd). `listenfd` takes a socket without unsafe code in this
+//! (OPS-systemd-passes-one-trap-socket). `listenfd` takes a socket without unsafe code in this
 //! project, marks it close-on-exec, and removes `LISTEN_PID` and `LISTEN_FDS` from the
 //! environment, so that no child of the node, such as rrdcached or rrdtool, takes them for its
 //! own. Every other socket passed to the node is closed, so that no child inherits it either.
@@ -33,7 +33,7 @@ const CLOSED_TYPES: [Type; 4] = [Type::STREAM, Type::DGRAM, Type::SEQPACKET, Typ
 /// binds for a socket unit, and `systemd.socket(5)` has no setting that turns it off. On a port
 /// that needs no privilege, such as one a drop-in moves the trap port to, any local socket with the
 /// option could otherwise bind the same port and receive the traps, communities included. Once
-/// cleared, such a bind fails with `EADDRINUSE` (OPS-async-snmp-vendored-and-patched §8).
+/// cleared, such a bind fails with `EADDRINUSE` (OPS-async-snmp-from-its-release §6).
 /// A socket that shared the port before the take keeps receiving the traps while it stays open, a
 /// gap the maintainer accepted.
 ///
@@ -122,7 +122,7 @@ fn chosen(count: usize, names: Option<&str>, name: &str) -> Option<usize> {
 mod tests {
     use super::*;
 
-    // Verifies: OPS-trap-socket-passed-by-systemd
+    // Verifies: OPS-systemd-passes-one-trap-socket
     #[test]
     fn the_socket_of_its_name_is_taken_only_when_systemd_passed_it_to_this_process() {
         assert!(ours(Some("42"), 42));

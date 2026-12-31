@@ -26,9 +26,11 @@
 # and Markdown, <out>-1.json and <out>-2.json, with the kernel and the boot it ran on; the
 # comparison lands in <out>-2-compare.md. It decides criterion 2 only for quiet runs of one
 # boot. --compare holds the last run against an earlier report and refuses one of another boot
-# unless --across-boots is given, which compares without deciding. It costs far more than a run
-# of the checks, so it runs on a human's instruction only, and no [[check]] table declares it
-# (OPS-baseline-benchmark-on-instruction); its self-test is scripts/test-bench-baseline.sh.
+# unless --across-boots is given, which compares without deciding. --compare-build holds it
+# against a report of another build, apart from criterion 2, and judges each figure only in the
+# direction that is worse. A run costs far more than a run of the checks, so it runs on a human's
+# instruction only, and no [[check]] table declares it (OPS-baseline-benchmark-on-instruction);
+# its self-test is scripts/test-bench-baseline.sh.
 #
 # Usage:
 #     scripts/bench-baseline.sh [--root <dir>] [--workdir <dir>] [--runs <n>] [--steps <list>]
@@ -36,11 +38,12 @@
 #                               [--warmup-chunk <targets>] [--warmup <seconds>]
 #                               [--max-warmup <seconds>] [--reference <targets>]
 #                               [--window <seconds>] [--simulators <n>] [--changes <n>]
-#                               [--out <file>] [--compare <report>] [--across-boots]
-#                               [--walk <snmprec>] [--node <php|rust|hub>]
-#                               [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>]
-#                               [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>]
-#                               [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]
+#                               [--out <file>] [--compare <report>] [--compare-build <report>]
+#                               [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>]
+#                               [--rust-binary <path>] [--rust-commit <sha>] [--only <ingest>]
+#                               [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>]
+#                               [--hub-rate <r>] [--hub-seconds <s>]
+#                               [--hub-store <sqlite|mysql>] [--hub-log-bin]
 # --workdir       the working directory of the run, a short path, as rrdcached needs its socket
 #                 path under 108 bytes; it holds the RRD files (default /var/tmp/imedge-bench)
 # --runs          measurement runs back to back, each compared with the first (default 2)
@@ -60,7 +63,10 @@
 # --changes       the changes of the backlog through the ingest (default 200000)
 # --out           the JSON report; with two runs <out>-1.json and <out>-2.json, the Markdown
 #                 reports beside them (default .scratch/bench/baseline.json)
-# --compare       an earlier JSON report to hold the last run against
+# --compare       an earlier JSON report to hold the last run against (criterion 2)
+# --compare-build a report of another build to hold the last run against, apart from criterion
+#                 2: a figure worse beyond 10 percent fails, one that got better is reported and
+#                 never fails; the result lands in <out>-builds.md
 # --across-boots  compare with a report of another boot instead of refusing it, not deciding
 # --walk          a recorded walk to replay instead of the sample data
 # --node          the node measured: php (default); rust, the Rust node of --rust-binary under
@@ -70,6 +76,7 @@
 #                 --hub-nodes nodes at --hub-rate changes per second in total for --hub-seconds
 #                 (Q-6)
 # --rust-binary   an imedge built with the Cargo feature bench (default target/release/imedge)
+# --rust-commit   the commit --rust-binary was built from; without it the report names it unknown
 # --only          ingest: the PHP node measures its ingest alone, for the comparison with the hub
 # --hub-binary    the hub's program (default target/release/imedge-hub)
 # --load-binary   the change sources of the hub (default target/release/imedge-hub-load)
@@ -85,9 +92,11 @@
 # The PHP node and the Rust node or hub are compared from one run of each in one quiet window
 # with `python3 bench/baseline.py versus <php.json> <rust.json>`. The hub needs openssl for the
 # certificates of its run.
-# Exit code 0 when every figure was measured and every comparison decides criterion 2 as met, and
-# for the hub when it held the scale of Q-6; 1 otherwise (also when a check refuses the run), 2
-# on an unknown argument.
+# Exit code 0 when every figure the node measures was measured, every comparison decides
+# criterion 2 as met, --compare-build decides and finds no figure worse beyond 10 percent and
+# none it cannot compare, and for the hub when it held the scale of Q-6. Exit code 1 otherwise,
+# also when a check refuses the run. Exit code 2 on an unknown argument, and on --rust-commit or
+# --compare-build without --node rust.
 
 set -uo pipefail
 
@@ -95,7 +104,7 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/bench-baseline.sh [--root <dir>] [--workdir <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--simulators <n>] [--changes <n>] [--out <file>] [--compare <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>] [--rust-binary <path>] [--only <ingest>] [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>] [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]"
+usage="scripts/bench-baseline.sh [--root <dir>] [--workdir <dir>] [--runs <n>] [--steps <list>] [--factor <f>] [--resolution <share>] [--max-targets <n>] [--warmup-chunk <targets>] [--warmup <seconds>] [--max-warmup <seconds>] [--reference <targets>] [--window <seconds>] [--simulators <n>] [--changes <n>] [--out <file>] [--compare <report>] [--compare-build <report>] [--across-boots] [--walk <snmprec>] [--node <php|rust|hub>] [--rust-binary <path>] [--rust-commit <sha>] [--only <ingest>] [--hub-binary <path>] [--load-binary <path>] [--hub-nodes <n>] [--hub-rate <r>] [--hub-seconds <s>] [--hub-store <sqlite|mysql>] [--hub-log-bin]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 
@@ -104,8 +113,8 @@ while (($#)); do
   case "$1" in
     --workdir | --runs | --steps | --factor | --resolution | --max-targets | --warmup-chunk \
       | --warmup | --max-warmup | --reference | --window | --simulators | --changes | --out \
-      | --compare | --walk | --node | --rust-binary | --only | --hub-binary \
-      | --load-binary | --hub-nodes | --hub-rate | --hub-seconds | --hub-store)
+      | --compare | --compare-build | --walk | --node | --rust-binary | --rust-commit | --only \
+      | --hub-binary | --load-binary | --hub-nodes | --hub-rate | --hub-seconds | --hub-store)
       (($# >= 2)) || { echo "bench-baseline.sh: '$1' needs a value — usage: $usage" >&2; exit 2; }
       pass+=("$1" "$2")
       shift 2

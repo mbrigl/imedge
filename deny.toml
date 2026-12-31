@@ -60,10 +60,8 @@ deny = [
   { name = "mysqlclient-sys", reason = "links libmysqlclient (SEC-no-system-libraries)" },
 ]
 
-# vendor/async-snmp, the patched copy of async-snmp that [patch.crates-io] builds, is a path and
-# no source; its manifest's licence is checked as any other (OPS-async-snmp-vendored-and-patched).
-# A path dependency has no source in Cargo.lock, so cargo deny skips the advisories and yanked
-# checks for async-snmp itself; only its dependencies get them.
+# async-snmp comes from crates.io like every other crate (OPS-async-snmp-from-its-release §1), so
+# it gets the advisories and yanked checks too.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

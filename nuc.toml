@@ -99,10 +99,8 @@ run = [
 # The project's own checks, which nuc gate runs beside the list it carries, each a script of the
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
-# on a human's instruction only: scripts/check-outside-consumer.sh
-# (OPS-uncached-crate-check-on-instruction), scripts/bench-baseline.sh
-# (OPS-baseline-benchmark-on-instruction), and scripts/sensor-mutants.sh, which mutants.yml also
-# runs weekly; their self-tests run here.
+# on a human's instruction only: scripts/bench-baseline.sh (OPS-baseline-benchmark-on-instruction)
+# and scripts/sensor-mutants.sh, which mutants.yml also runs weekly; their self-tests run here.
 
 # The description of the PHP hub's central schema, held to itself; given the clones of the PHP
 # repositories, the same script compares it with them.
@@ -159,6 +157,17 @@ run = ["bash", "scripts/test-sensor-test-hooks.sh"]
 label = "Test hooks sensor"
 run = ["bash", "scripts/sensor-test-hooks.sh"]
 
+# The sentence ends sensor names each paragraph and list item of the tracked Markdown whose last
+# line ends no sentence, as a bullet of the README cut short in an edit did; it reports and fails
+# nothing (NUC-checks-run-by-nuc §4).
+[[check]]
+label = "Sentence ends sensor self-test"
+run = ["bash", "scripts/test-sensor-sentence-ends.sh"]
+
+[[check]]
+label = "Sentence ends sensor"
+run = ["bash", "scripts/sensor-sentence-ends.sh"]
+
 # The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
 # run of a package's tests per mutant, on a human's instruction or where a ticket asks for it, as
 # no clause of NUC-checks-run-by-nuc asks a project to declare a sensor of its own; its self-test
@@ -183,13 +192,18 @@ run = ["bash", "scripts/test-check-install.sh"]
 label = "Release self-test"
 run = ["bash", "scripts/test-release.sh"]
 
-# A workspace outside this repository builds the protocol crates at HEAD, offline from Cargo's
-# cache, which must hold the release of async-snmp that this workspace patches away (G-13). CI's
-# cache lacks it, so the check runs on a human's instruction
-# (OPS-uncached-crate-check-on-instruction). Its self-test runs here.
+# A workspace outside this repository builds the protocol crates at HEAD by the dependency entry
+# of crates/proto-snmp/README.md, with no patch entry, offline from Cargo's cache, and runs the
+# padding test there (G-13, OPS-async-snmp-from-its-release §10). It needs no crate the
+# workspace's build lacks, so it runs here (OPS-uncached-crate-check-runs-offline §3); CI fetches
+# the workspace's crates before nuc gate.
 [[check]]
 label = "Outside consumer self-test"
 run = ["bash", "scripts/test-check-outside-consumer.sh"]
+
+[[check]]
+label = "Outside consumer"
+run = ["bash", "scripts/check-outside-consumer.sh"]
 
 # The baseline benchmark runs for hours against the PHP node, on a human's instruction only
 # (OPS-baseline-benchmark-on-instruction). Its self-test runs here.

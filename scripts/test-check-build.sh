@@ -60,7 +60,7 @@
 # Verifies: SEC-collectors-only-read
 # Verifies: ARC-roles-and-protocol-crates, DAT-central-store-own-schema
 # Verifies: OPS-devcontainer-carries-arm64-musl-headers, DAT-mysql-mode-ends-with-rest
-# Inputs: scripts/check-build.sh scripts/check-install.sh .cargo/ scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt scripts/fixtures/check-build-log.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/ vendor/
+# Inputs: scripts/check-build.sh scripts/check-install.sh .cargo/ scripts/fixtures/check-build.txt scripts/fixtures/check-build-roles.txt scripts/fixtures/check-build-log.txt clippy.toml deny.toml Cargo.toml Cargo.lock rust-toolchain.toml crates/ scenarios/ profiles/
 #
 # Usage:
 #     scripts/test-check-build.sh
@@ -82,13 +82,12 @@ trap 'rm -rf "$work" "$own_target"' EXIT
 export CARGO_TARGET_DIR="$own_target"
 
 # workspace <name> — a copy of the files of the workspace that git tracks or would track, printed
-# as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds,
-# and vendor/, which [patch.crates-io] builds (OPS-async-snmp-vendored-and-patched).
+# as its path; scenarios/ and profiles/ too, which the build script of the domain crate embeds.
 workspace() {
   local dir="$work/$1"
   mkdir -p "$dir"
   (cd "$ROOT" && git ls-files -z -co --exclude-standard -- Cargo.toml Cargo.lock \
-    rust-toolchain.toml deny.toml clippy.toml .cargo crates scenarios profiles scripts vendor) \
+    rust-toolchain.toml deny.toml clippy.toml .cargo crates scenarios profiles scripts) \
     | (cd "$ROOT" && xargs -0 tar -cf -) | tar -xf - -C "$dir"
   echo "$dir"
 }

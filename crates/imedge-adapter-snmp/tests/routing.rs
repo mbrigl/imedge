@@ -25,7 +25,7 @@ use async_snmp::handler::{
     BoxFuture, GetNextResult, GetResult, HandlerResult, MibHandler, RequestContext, SecurityName,
 };
 use async_snmp::v3::AuthoritativeEngine;
-use async_snmp::{Value, VarBind};
+use async_snmp::{ListenerSource, UsmUser, UsmUserEntry, Value, VarBind};
 use common::*;
 use imedge_app::ports::{PollCollector, SnmpPort};
 use imedge_app::snmp::{Secret, Security, SnmpCredential};
@@ -70,7 +70,9 @@ impl MibHandler for Walks {
     fn get_next<'a>(
         &'a self,
         context: &'a RequestContext,
+        prefix: &'a async_snmp::Oid,
         oid: &'a async_snmp::Oid,
+        before: Option<&'a async_snmp::Oid>,
     ) -> BoxFuture<'a, HandlerResult<GetNextResult>> {
         Box::pin(async move {
             let next = self.objects(context).and_then(|objects| {
@@ -79,7 +81,8 @@ impl MibHandler for Walks {
                         std::ops::Bound::Excluded(oid.clone()),
                         std::ops::Bound::Unbounded,
                     ))
-                    .next()
+                    .find(|(next, _)| next.starts_with(prefix))
+                    .filter(|(next, _)| before.is_none_or(|bound| *next < bound))
             });
             Ok(match next {
                 Some((oid, value)) => {
@@ -137,21 +140,24 @@ fn start(runtime: &Runtime, communities: Vec<(&str, String)>) -> SocketAddr {
     let engine_id = format!("imedge-routing-{}", AGENTS.fetch_add(1, Ordering::Relaxed));
     let engine =
         AuthoritativeEngine::install(engine_id.into_bytes(), |_| Ok::<(), Infallible>(())).unwrap();
-    let agent = runtime
-        .block_on(
-            Agent::builder()
-                .bind("127.0.0.1:0")
-                .authoritative_engine(engine)
-                .communities(names)
-                .usm_user(USER.as_bytes().to_vec(), Ok)
-                .unwrap()
-                .handler("1.3.6.1".parse().unwrap(), Arc::new(walks))
-                .allow_all_access()
-                .build(),
-        )
-        .unwrap();
-    let address = agent.local_addr();
-    runtime.spawn(async move { agent.run().await });
+    // Each name is also a context of the SNMPv3 user, which the agent must declare.
+    let mut builder = Agent::builder()
+        .listener(ListenerSource::udp("127.0.0.1:0"))
+        .authoritative_engine(engine)
+        .communities(names.clone())
+        .usm_user(UsmUserEntry::new(UsmUser::new(USER.as_bytes().to_vec())))
+        .read_handler("1.3.6.1".parse().unwrap(), Arc::new(walks))
+        .allow_all_access();
+    for name in names.into_iter().filter(|n| !n.is_empty()) {
+        builder = builder.command_context(name.into_bytes());
+    }
+    let (agent, runner, _) = runtime.block_on(builder.prepare()).unwrap().into_parts();
+    let address = agent.bound_addresses()[0].local_addr;
+    // The runner serves while the handle of the agent lives.
+    runtime.spawn(async move {
+        let _agent = agent;
+        runner.run().await
+    });
     address
 }
 

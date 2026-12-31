@@ -50,8 +50,8 @@ through it asks the caller's `Judgement` with the trap's source and its `Claim`:
 the SNMPv3 user, its level, and the caller's credential of the user whose keys checked it. The
 caller takes the trap, which the receiver builds in the crate's `Trap` only then, or refuses it; an
 inform is acknowledged only where the caller took it. `Judgement::users` names the SNMPv3 users to
-check with; when its `generation` changes and the users differ, the receiver builds the
-notification receiver of async-snmp anew on a duplicate of the same socket. The receiver is the
+check with; when its `generation` changes and the users differ, the receiver builds a new
+notification processor of async-snmp and binds no socket for it. The receiver is the
 authoritative engine of SNMPv3 informs: its engine ID and boots live in the file the caller names,
 and the boots rise with every start and every new build. `Judgement::refused` hears how many
 SNMPv3 messages async-snmp refused before it could ask, such as one of a wrong digest. No line the
@@ -69,34 +69,25 @@ The crate names its threads in its own words: `proto-snmp` for those of the clie
 A sweep reports on standard error, without a priority prefix, the first IPv6 address it skips and
 the first request it cannot send, as `proto-snmp: sweep <number>: ...`.
 
-The crate depends on async-snmp and tokio. It is a protocol crate of the IMEdge Node in Rust: it
-holds no rule of a vendor, a device profile, a scenario, a tenant, or a monitoring system.
+The crate depends on async-snmp 0.20.2 or later from crates.io, tokio, and, on Linux, nix. It is
+a protocol crate of the IMEdge Node in Rust: it holds no rule of a vendor, a device profile, a
+scenario, a tenant, or a monitoring system.
 
 ## Using it from another workspace
 
 The crate is not published. A workspace names it by a git dependency on the repository of the
-IMEdge Node in Rust, pinned to a commit. The crate needs the copy of async-snmp 0.18.1 under
-`vendor/async-snmp` of that repository. The file `vendor/NOTICE.md` of the same repository names
-the three local changes of that copy by their functions: `decode_scoped_pdu` reads DES and 3DES
-answers padded with a whole block, `NotificationReceiverBuilder::socket` hands the receiver's
-`build` a socket the caller bound, and `UdpTransportBuilder::build` binds client sockets without
-`SO_REUSEADDR`. Cargo honours a `[patch]` only in the manifest of the workspace root, so the
-workspace adds the patch entry itself, pinned to the same commit as the crate:
+IMEdge Node in Rust, pinned to a commit. The crate builds on the release of async-snmp from
+crates.io, so the workspace needs no patch entry:
 
 ```toml
 [dependencies]
 proto-snmp = { git = "https://github.com/mbrigl/imedge", rev = "<commit>" }
-
-[patch.crates-io]
-async-snmp = { git = "https://github.com/mbrigl/imedge", rev = "<commit>" }
 ```
 
-`<commit>` is one full commit hash of that repository, the same in both entries. Without the patch
-entry the workspace builds the release of async-snmp, which lacks
-`NotificationReceiverBuilder::socket`, so the crate does not build; the test
-`des_and_3des_answers_with_a_whole_padding_block_are_read` of this crate fails without the
-padding change; `cargo test -p proto-snmp` runs it in the consumer's workspace, since the crate
-has no dev-dependency.
+`<commit>` is one full commit hash of that repository. The test
+`des_and_3des_answers_with_a_whole_padding_block_are_read` of this crate fails when async-snmp
+drops a DES or 3DES answer padded with a whole block, as pysnmp pads; `cargo test -p proto-snmp`
+runs it in the consumer's workspace, since the crate has no dev-dependency.
 
 ## Licence
 

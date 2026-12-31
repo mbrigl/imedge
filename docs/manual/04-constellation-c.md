@@ -379,7 +379,7 @@ of this repository runs Grafana; the interface above is what the hub serves, tes
 ## Traps
 
 An edge node listens for SNMP traps and informs of its targets where its configuration holds
-`[traps]` ([OPS-trap-socket-passed-by-systemd](../adr/OPS-trap-socket-passed-by-systemd.md)).
+`[traps]` ([OPS-systemd-passes-one-trap-socket](../adr/OPS-systemd-passes-one-trap-socket.md)).
 Port 162 comes from the socket unit `imedge-traps.socket`, which systemd binds and passes to the
 node, so the service needs no capability:
 

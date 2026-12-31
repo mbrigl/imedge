@@ -78,6 +78,15 @@ none. Few entries that hold beat many that are skimmed; which go is
   criterion enforces the rules of the real one that the criterion rests on, and a fixture holds
   the real case. In the hub plan the fake hub of ticket 27 renewed any certificate, and the fake
   store and static RRD files of ticket 21 never reached the real path.
+- **A move pins what the old code does at the boundary** — before a dependency or an implementation
+  is replaced, the work reads the old code where it meets the network, the operator, or the caller.
+  It lists under *What must stay* of the spec's *Existing behaviour* what that code does there, such
+  as the source address of an answer, a socket option, a line it reports, or a count it keeps. A
+  test pins each item before the move, since the old suite holds only what someone once asked for.
+  In ticket 02 of the spec `async-snmp-from-its-release`, the trap receiver lost three such items
+  that no test held: the answer from the address an inform reached (4d45c4c6), a unicast source for
+  the answer to a broadcast (afff93af), and the line on a failed authentication (b00790eb). Two
+  rounds of review found them.
 - **A synthetic fixture hangs its case on names of its own** — a test that builds a synthetic
   dependency graph, tree, or set of crates puts the case it asserts on below a crate or a path
   that only the fixture names, never below a real one. The workspace grows, and a real name
@@ -96,7 +105,9 @@ none. Few entries that hold beat many that are skimmed; which go is
   `common::within` of the hub's tests or the retry of `Hub::inventory`, set far beyond the time
   the step needs. The tests of tickets 08, 09, 31, and 36 failed under load or were sent back
   for waiting on a clock. In December 2026 a hub test that took one reply as the last event, and a
-  self-test that asserted a run ended within two seconds, each failed in CI under load. A stress
+  self-test that asserted a run ended within two seconds, each failed in CI under load. A trap test
+  of the SNMP adapter that slept for the attempts of a failing build and sent one inform into a
+  fixed window failed `nuc gate` on the branch of pull request #77 under load. A stress
   run proves a fix of a flaky test only where it fails on the unfixed tree. Where load alone does
   not make it fail, a stall or a collision injected at the suspected step is the evidence. In
   tickets 01 and 02 of backlog-defects-hygiene, twenty runs beside busy loops passed on the unfixed

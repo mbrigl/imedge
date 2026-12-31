@@ -33,7 +33,7 @@ follows.
   [`imedge-contract-tests`](crates/imedge-contract-tests/cases/NOTICE.md).
 - A protocol crate leaves this repository when another workspace builds it, so it carries its
   own `NOTICE.md` with the items that rest on them and the licence text below
-  ([OPS-protocol-crates-here-under-mit](docs/adr/OPS-protocol-crates-here-under-mit.md)):
+  ([OPS-protocol-crates-here-unpublished](docs/adr/OPS-protocol-crates-here-unpublished.md)):
   [`proto-tcp`](crates/proto-tcp/NOTICE.md), [`proto-icmp`](crates/proto-icmp/NOTICE.md), and
   [`proto-snmp`](crates/proto-snmp/NOTICE.md).
 
@@ -66,10 +66,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Vendored crates
+## Crates
 
-A crate this repository builds from a copy of its own stands under [`vendor/`](vendor/NOTICE.md)
-beside its licence files and a notice that says what differs from its release.
+This repository builds every crate it depends on from its release on crates.io, and holds no
+copy of one. Among them, the SNMP protocol crate builds on `async-snmp` 0.20.2 from crates.io,
+under MIT or Apache-2.0, with no patch. The licence files of the crates a release binary links go
+into its archive (`packaging/notices.py`).
 
 ## Other third-party data
 

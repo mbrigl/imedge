@@ -126,7 +126,7 @@ jobs:
       # of the MySQL mode of the hub start a MariaDB server of their own with mariadbd,
       # mariadb-install-db, and mariadb of the package mariadb-server, and fail in CI without them
       # (crates/imedge-adapter-php-mysql/src/testing.rs). The simulator tests of the SNMP adapter,
-      # the test of the patched async-snmp among them (OPS-async-snmp-vendored-and-patched), and the
+      # the test of the padding of async-snmp among them (OPS-async-snmp-from-its-release), and the
       # tests of the hub that poll an agent start snmpsim-command-responder of snmpsim, which pipx
       # installs with the package cryptography as in the Dev Container, and fail in CI without it
       # (crates/imedge-adapter-snmp/tests/common/mod.rs,
@@ -186,6 +186,11 @@ jobs:
       # alone, so the tests poll through the socket a node opens first.
       - name: Admit the runner's user to unprivileged ICMP sockets
         run: sudo sysctl -w net.ipv4.ping_group_range="$(id -g) $(id -g)"
+      # The outside consumer check builds the protocol crates offline from Cargo's cache, and
+      # nuc gate may run it before the build has fetched a crate; the step fills the cache first
+      # (scripts/check-outside-consumer.sh, OPS-async-snmp-from-its-release §10).
+      - name: Fetch the crates of the workspace
+        run: cargo fetch --locked
       # The checkout of a pull request is the merge of its head into the target, which the
       # sensors read as their head; the review binding sensor and the fixups check read the
       # pull request's own head.
