@@ -36,6 +36,11 @@ FIGURES = [
      "unit": "1/s", "higher_is_better": True},
 ]
 
+# The figures of Q-1 the Rust node measures. It offers no discovery and no central database yet,
+# and records no duration per execution, so the others stay without a value in its report.
+RUST_NODE_MEASURED = ("stored_measurements_per_s", "polled_targets_per_s",
+                      "cpu_cores_per_1000_targets", "memory_mib_per_1000_targets")
+
 # What may limit a figure. The ticket names the first four; the last two say that none of them
 # did: the node paced itself, or the ramp ended before the node saturated.
 LIMITS = ("cpu", "disk", "network", "simulator", "node pacing", "not saturated")
@@ -279,12 +284,35 @@ def _covers(walk_oids, oid):
     return any(w == oid or w.startswith(prefix) for w in walk_oids)
 
 
+def measured(report):
+    """The keys of the figures a report measured: those it lists, those of the Rust node for a
+    report of it that lists none, as the reports before 2026-12-31 do, or None for every figure."""
+    if report.get("measured") is not None:
+        return report["measured"]
+    if report.get("node") == "rust":
+        return list(RUST_NODE_MEASURED)
+    return None
+
+
+def judged_figures(first, second):
+    """The figures of Q-1 that both reports measured, in the order of Q-1."""
+    keys = [measured(first), measured(second)]
+    return [f for f in FIGURES if all(k is None or f["key"] in k for k in keys)]
+
+
+def not_measured(first, second):
+    """The keys of the figures of Q-1 that one of two reports did not measure."""
+    judged = {f["key"] for f in judged_figures(first, second)}
+    return [f["key"] for f in FIGURES if f["key"] not in judged]
+
+
 def compare(first, second, tolerance=0.10):
     """Compares the figures of two reports. Returns a list of (key, first, second, deviation,
     within, note) with deviation relative to the first report's value. A figure of a fixed load
-    that the two runs took at different loads is not within, whatever its deviation."""
+    that the two runs took at different loads is not within, whatever its deviation. A figure
+    that either report did not measure has no row."""
     rows = []
-    for figure in FIGURES:
+    for figure in judged_figures(first, second):
         key = figure["key"]
         entry_a = first["figures"].get(key, {})
         entry_b = second["figures"].get(key, {})
@@ -314,12 +342,60 @@ def compare(first, second, tolerance=0.10):
     return rows
 
 
-def verdict(first, second, rows, quiet_cores, tolerance=None):
-    """Whether two reports decide criterion 2: (decided, met, reasons). Runs of different boots,
-    an aborted report, which is never judged, a run that processes outside the benchmark
-    disturbed, or a capacity search that ended with a bracket wider than the tolerance, such as
-    one that failed at a fixed step, do not decide it. `met` covers the decisive figures only;
-    an informative figure is compared but not judged."""
+def compare_builds(base, new, tolerance=0.10):
+    """Compares two builds of one node, apart from criterion 2: each figure is judged only in
+    the direction that is worse. Returns a list of (key, base, new, change, judged, note), with
+    change signed and relative to the base's value. `judged` is "worse" beyond the tolerance in
+    the direction that is worse, "better" beyond it in the other, "within", "informative", or
+    "not comparable" for a missing value or a figure of a fixed load taken at another load.
+    "worse" and "not comparable" fail the comparison; "better" is reported and never fails."""
+    rows = []
+    for figure in judged_figures(base, new):
+        key = figure["key"]
+        entry_a, entry_b = base["figures"].get(key, {}), new["figures"].get(key, {})
+        a, b = entry_a.get("value"), entry_b.get("value")
+        parts = []
+        bounds = sorted({e["bound"] for e in (entry_a, entry_b) if e.get("bound")})
+        if bounds:
+            parts.append(f"lower bound ({', '.join(bounds)})")
+        if figure.get("informative"):
+            parts.append(INFORMATIVE_NOTE)
+        if a is None or b is None:
+            rows.append((key, a, b, None, "not comparable", "a value is missing"))
+            continue
+        load_a, load_b = entry_a.get("targets"), entry_b.get("targets")
+        if figure.get("fixed_load") and load_a is not None and load_b is not None \
+                and load_a != load_b:
+            parts.insert(0, f"taken at different loads: {load_a} and {load_b} targets")
+            rows.append((key, a, b, None, "not comparable", "; ".join(parts)))
+            continue
+        if a == b:
+            change = 0.0
+        elif a == 0:
+            change = math.copysign(math.inf, b - a)
+        else:
+            change = (b - a) / abs(a)
+        worse = -change if figure["higher_is_better"] else change
+        if figure.get("informative"):
+            judged = "informative"
+        elif worse > tolerance:
+            judged = "worse"
+        elif -worse > tolerance:
+            judged = "better"
+        else:
+            judged = "within"
+        rows.append((key, a, b, change, judged, "; ".join(parts)))
+    return rows
+
+
+BUILDS_FAIL = ("worse", "not comparable")
+
+
+def undecided(first, second, quiet_cores, tolerance=None):
+    """Why two reports decide nothing: runs of different boots, an aborted report, which is never
+    judged, a run that processes outside the benchmark disturbed, or a capacity search that ended
+    with a bracket wider than the tolerance, such as one that failed at a fixed step. Empty when
+    they decide."""
     reasons = []
     same, why = same_boot(first, second)
     if not same:
@@ -339,6 +415,16 @@ def verdict(first, second, rows, quiet_cores, tolerance=None):
             if share is not None and share > tolerance:
                 reasons.append(f"{name} bracketed {key} only to {share:.0%}, wider than the "
                                f"tolerance of {tolerance:.0%}")
+    return reasons
+
+
+def verdict(first, second, rows, quiet_cores, tolerance=None):
+    """Whether two reports decide criterion 2: (decided, met, reasons). Runs of different boots,
+    an aborted report, which is never judged, a run that processes outside the benchmark
+    disturbed, or a capacity search that ended with a bracket wider than the tolerance, such as
+    one that failed at a fixed step, do not decide it (`undecided`). `met` covers the decisive
+    figures only; an informative figure is compared but not judged."""
+    reasons = undecided(first, second, quiet_cores, tolerance)
     met = all(row[4] for row in rows if not is_informative(row[0]))
     return not reasons, met, reasons
 
@@ -349,12 +435,13 @@ def is_informative(key):
 
 
 def missing_figures(report):
-    """The keys of Q-1 figures a report lacks a value or a limit for; of a report that lists the
-    figures it measured, such as one of the ingest alone or of the Rust hub, among those."""
+    """The keys of Q-1 figures a report lacks a value or a limit for; of a report that measured
+    only some (`measured`), such as one of the Rust node, of the ingest alone, or of the Rust hub,
+    among those."""
     missing = []
-    measured = report.get("measured")
+    keys = measured(report)
     for figure in FIGURES:
-        if measured is not None and figure["key"] not in measured:
+        if keys is not None and figure["key"] not in keys:
             continue
         entry = report.get("figures", {}).get(figure["key"])
         if not entry or entry.get("value") is None or entry.get("limited_by") not in LIMITS:

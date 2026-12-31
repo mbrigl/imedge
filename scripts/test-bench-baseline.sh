@@ -7,9 +7,10 @@
 # Q-1 reported, two runs compared against 10 percent, the limiting resource named, a scenario
 # without a recorded walk marked as simulated, the capacity search, the working directory, and
 # the foreign load), the comparison of two reports that decides criterion 2 only for quiet runs
-# of one boot, the clock module of the simulator, the arguments the wrapper refuses and those it
-# hands to the harness, and that the wrapper exits with the harness's exit code
-# (OPS-baseline-benchmark-on-instruction §2).
+# of one boot, the comparison of two builds that fails only on a figure that got worse, the clock
+# module of the simulator, the arguments the wrapper refuses and those it hands to the harness,
+# and that the wrapper exits with the harness's exit code (OPS-baseline-benchmark-on-instruction
+# §2).
 #
 # Verifies: Q-1 OPS-baseline-benchmark-on-instruction
 # Inputs: scripts/bench-baseline.sh bench/ docs/SPECIFICATION.md
@@ -115,6 +116,22 @@ other_boot_is_flagged_when_asked() {
   fi
 }
 
+# shellcheck disable=SC2317,SC2329 # run by check
+build_worse_fails_better_passes() {
+  report "$work/a.json" 100 boot-a && report "$work/b.json" 120 boot-a || return 1
+  if python3 -B "$ROOT/bench/baseline.py" compare-build "$work/a.json" "$work/b.json" \
+    > "$work/build.out" 2>&1; then
+    echo "a build whose latency rose 20 percent passed" >&2
+    return 1
+  fi
+  local out="$work/build.out"
+  if ! grep -q "| scenario_latency_p99_ms | 100.0 | 120.0 | +20.0% | WORSE |" "$out" \
+    || ! grep -q "| polled_targets_per_s | 100.0 | 120.0 | +20.0% | better |" "$out"; then
+    cat "$out" >&2
+    return 1
+  fi
+}
+
 check "the analysis passes its unit tests" unit_tests
 check "two quiet reports of one boot within 10 percent meet criterion 2" \
   one_boot_within_tolerance_passes
@@ -122,6 +139,8 @@ check "a disturbed run does not decide criterion 2" disturbed_run_does_not_decid
 check "two reports of different boots are refused" other_boot_is_refused
 check "--across-boots compares them without deciding criterion 2" \
   other_boot_is_flagged_when_asked
+check "a build worse beyond 10 percent fails, one that got better is reported" \
+  build_worse_fails_better_passes
 check "the clock module answers the wall clock in milliseconds" clock_answers_milliseconds
 check "an unknown option is refused" refuses --fast
 check "an option without its value is refused" refuses --steps

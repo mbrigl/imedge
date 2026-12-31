@@ -3,6 +3,7 @@
     python3 bench/baseline.py run [options]      two runs back to back, each with a JSON and a
                                                  Markdown report, and their comparison
     python3 bench/baseline.py compare A B        the deviation of each figure of B from A
+    python3 bench/baseline.py compare-build A B  build B against build A, judged where worse
 
 `scripts/bench-baseline.sh` is the one command an operator runs. A run, all inside the Dev
 Container as processes (OPS-devcontainer-carries-arm64-musl-headers §4, §6):
@@ -2034,6 +2035,10 @@ def run_series(args):
         if args.compare:
             status |= compare_reports(args.compare, outs[-1], args.tolerance,
                                       across_boots=args.across_boots)
+        if args.compare_build:
+            status |= compare_build_reports(
+                args.compare_build, outs[-1], args.tolerance, across_boots=args.across_boots,
+                markdown=os.path.splitext(outs[-1])[0] + "-builds.md")
         return status
     finally:
         lock.close()
@@ -2091,9 +2096,7 @@ def run(args, out, workdir):
     only_ingest = args.only == "ingest"
     php = fetch_php_node()
     if rust:
-        php = {"rust_node": {"binary": os.path.abspath(args.rust_binary),
-                             "commit": first_line(["git", "-C", REPO, "rev-parse", "HEAD"])},
-               "php_node_for_the_intervals": php}
+        php = {"rust_node": rust_node_software(args), "php_node_for_the_intervals": php}
     chosen = scenario_intervals()
     intervals = [s["interval"] for s in chosen]
     bench = RustBench(args, workdir) if rust else Bench(args, workdir)
@@ -2150,6 +2153,15 @@ def run(args, out, workdir):
             remove_tree(data)
     return write_report(args, out, workdir, started, php, chosen, steps, discovery, ingest,
                         warmup, aborted)
+
+
+def rust_node_software(args):
+    """The Rust node's binary, the commit it was built from as `--rust-commit` names it or
+    "unknown", and apart from it the checkout the harness ran in. The binary may come from
+    another checkout, such as a worktree of the base of a comparison of two builds."""
+    return {"binary": os.path.abspath(args.rust_binary),
+            "commit": args.rust_commit or "unknown",
+            "checkout": first_line(["git", "-C", REPO, "rev-parse", "HEAD"])}
 
 
 def binary_build(path):
@@ -2248,6 +2260,7 @@ def write_report(args, out, workdir, started, php, chosen, steps, discovery, ing
                                "for the comparison with the Rust hub in one window.")
     if getattr(args, "node", "php") == "rust":
         report["node"] = "rust"
+        report["measured"] = list(analysis.RUST_NODE_MEASURED)
         report["notes"].insert(0, "The Rust node: its processes are the node and the rrdcached of "
                                "its metric store. It offers no discovery and no central database "
                                "yet, and records no duration per execution, so those figures stay "
@@ -2312,6 +2325,9 @@ def compare_reports(first_path, second_path, tolerance, across_boots=False, mark
         shown = "n/a" if deviation is None else f"{deviation:.1%}"
         judged = "informative" if analysis.is_informative(key) else ("yes" if within else "NO")
         lines.append(f"| {key} | {a} | {b} | {shown} | {judged} | {note} |")
+    skipped = analysis.not_measured(first, second)
+    if skipped:
+        lines += ["", f"Not measured by a run, so not judged: {', '.join(skipped)}."]
     lines += ["", f"every decisive figure within {tolerance:.0%}: {'yes' if met else 'no'} "
               "(informative figures are reported, not judged)"]
     if decided:
@@ -2324,6 +2340,65 @@ def compare_reports(first_path, second_path, tolerance, across_boots=False, mark
         with open(markdown, "w", encoding="utf-8") as handle:
             handle.write(text)
     return 0 if decided and met else 1
+
+
+def compare_build_reports(base_path, new_path, tolerance, across_boots=False, markdown=None):
+    """Prints the change of each figure of a new build of a node against a base build, apart
+    from criterion 2: a figure is judged only in the direction that is worse. 0 only when the
+    reports decide and no figure got worse beyond the tolerance or could not be compared; a
+    figure that got better is reported and never fails. Reports of different boots are refused,
+    or with `across_boots` compared without deciding, as `compare_reports` does."""
+    with open(base_path, encoding="utf-8") as handle:
+        base = json.load(handle)
+    with open(new_path, encoding="utf-8") as handle:
+        new = json.load(handle)
+    same, why = analysis.same_boot(base, new)
+    if not same and not across_boots:
+        print(f"refused: {why}; two builds compare only on one boot of the host (pass "
+              "--across-boots to compare anyway, without deciding)", file=sys.stderr)
+        return 1
+    rows = analysis.compare_builds(base, new, tolerance)
+    reasons = analysis.undecided(base, new, QUIET_CORES, tolerance)
+    failed = [row[0] for row in rows if row[4] in analysis.BUILDS_FAIL]
+    lines = [f"# Two builds: {os.path.basename(new_path)} against {os.path.basename(base_path)}",
+             "", f"Base {_build(base)}, new {_build(new)}.", "",
+             f"Apart from criterion 2, each figure judged only in the direction that is worse: "
+             f"worse beyond {tolerance:.0%} fails, better is reported and never fails.", "",
+             f"| Figure | {os.path.basename(base_path)} | {os.path.basename(new_path)} | Change | "
+             "Judged | Note |", "| --- | ---: | ---: | ---: | --- | --- |"]
+    for key, a, b, change, judged, note in rows:
+        shown = "n/a" if change is None else f"{change:+.1%}"
+        judged = judged.upper() if judged in analysis.BUILDS_FAIL else judged
+        lines.append(f"| {key} | {a} | {b} | {shown} | {judged} | {note} |")
+    skipped = analysis.not_measured(base, new)
+    if skipped:
+        lines += ["", f"Not measured by a run, so not judged: {', '.join(skipped)}."]
+    lines.append("")
+    if failed:
+        lines.append(f"two builds: a figure got worse beyond {tolerance:.0%} or could not be "
+                     f"compared: {', '.join(failed)}")
+    else:
+        lines.append(f"two builds: no figure got worse beyond {tolerance:.0%}")
+    if reasons:
+        lines.append("two builds: NOT DECIDED: " + "; ".join(reasons))
+    text = "\n".join(lines) + "\n"
+    print(text, end="")
+    if markdown:
+        with open(markdown, "w", encoding="utf-8") as handle:
+            handle.write(text)
+    return 0 if not reasons and not failed else 1
+
+
+def _build(report):
+    """The binary and the commit of the build a report measured, as far as it names them. A
+    report before 2026-12-31 names under `commit` the checkout the harness ran in, not the
+    binary's commit, and has no `checkout` beside it."""
+    software = (report.get("software") or {}).get("php_node") or {}
+    node = software.get("rust_node") or {}
+    binary = node.get("binary", "unknown binary")
+    if "checkout" not in node:
+        return f"{binary} of an unknown commit"
+    return f"{binary} of commit {node.get('commit')}, the harness in {node['checkout']}"
 
 
 # The figures a Rust run is held to by a ticket so far, by the kind of its report, with the ticket
@@ -2420,6 +2495,9 @@ def main(argv=None):
         return rebuild(args.report)
     if args.command == "versus":
         return versus(args.php, args.rust, args.markdown)
+    if args.command == "compare-build":
+        return compare_build_reports(args.base, args.new, args.tolerance, args.across_boots,
+                                     args.markdown)
     return compare_reports(args.first, args.second, args.tolerance, args.across_boots)
 
 
@@ -2481,9 +2559,16 @@ def build_parser():
     run_parser.add_argument("--rust-binary", default=os.path.join(REPO, "target", "release",
                                                                   "imedge"),
                             help="an imedge built with the Cargo feature bench")
+    run_parser.add_argument("--rust-commit",
+                            help="the commit --rust-binary was built from, for its report; "
+                                 "without it the report names the commit unknown")
     run_parser.add_argument("--out", default=os.path.join(REPO, ".scratch", "bench",
                                                           "baseline.json"))
     run_parser.add_argument("--compare", help="an earlier report to compare the figures with")
+    run_parser.add_argument("--compare-build",
+                            help="a report of another build to hold the last run against, apart "
+                                 "from criterion 2: a figure worse beyond the tolerance fails, "
+                                 "one that got better is reported")
     run_parser.add_argument("--tolerance", type=float, default=0.10)
     run_parser.add_argument("--across-boots", action="store_true",
                             help="compare with a report of another boot, under a flag")
@@ -2491,6 +2576,15 @@ def build_parser():
     versus_parser.add_argument("php")
     versus_parser.add_argument("rust")
     versus_parser.add_argument("--markdown")
+    builds_parser = sub.add_parser(
+        "compare-build", help="a new build against a base build, each figure judged only in the "
+                              "direction that is worse")
+    builds_parser.add_argument("base")
+    builds_parser.add_argument("new")
+    builds_parser.add_argument("--tolerance", type=float, default=0.10)
+    builds_parser.add_argument("--across-boots", action="store_true",
+                               help="compare reports of different boots, without deciding")
+    builds_parser.add_argument("--markdown")
     rebuild_parser = sub.add_parser("rebuild", help="derive the figures of a report again")
     rebuild_parser.add_argument("report")
     compare_parser = sub.add_parser("compare", help="compare the figures of two reports")
