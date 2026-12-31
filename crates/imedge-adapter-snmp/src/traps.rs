@@ -10,11 +10,12 @@
 //! it refuses is dropped, and an inform it refuses stays unacknowledged.
 //!
 //! The receiver keeps one UDP socket for its whole life: the one systemd passed the node, or one it
-//! bound itself; the crate builds each notification receiver of async-snmp on a duplicate of it
-//! (OPS-systemd-passes-one-trap-socket). The node is authoritative for an SNMPv3 inform: its engine
-//! ID and boots live in `<state dir>/snmp-trap-engine`, which the adapter names to the crate. The
-//! SNMPv3 messages async-snmp refuses before the policy count as traps without the target's
-//! credential. No log line of the receiver names a community, a user, or a key (Q-4).
+//! bound itself; the crate reads each datagram from it and answers on it
+//! (OPS-systemd-passes-one-trap-socket, OPS-async-snmp-from-its-release §7). The node is
+//! authoritative for an SNMPv3 inform: its engine ID and boots live in
+//! `<state dir>/snmp-trap-engine`, which the adapter names to the crate. The SNMPv3 messages
+//! async-snmp refuses before the policy count as traps without the target's credential. No log line
+//! of the receiver names a community, a user, or a key (Q-4).
 
 use std::io;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
