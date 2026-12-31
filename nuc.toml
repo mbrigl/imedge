@@ -157,6 +157,17 @@ run = ["bash", "scripts/test-sensor-test-hooks.sh"]
 label = "Test hooks sensor"
 run = ["bash", "scripts/sensor-test-hooks.sh"]
 
+# The sentence ends sensor names each paragraph and list item of the tracked Markdown whose last
+# line ends no sentence, as a bullet of the README cut short in an edit did; it reports and fails
+# nothing (NUC-checks-run-by-nuc §4).
+[[check]]
+label = "Sentence ends sensor self-test"
+run = ["bash", "scripts/test-sensor-sentence-ends.sh"]
+
+[[check]]
+label = "Sentence ends sensor"
+run = ["bash", "scripts/sensor-sentence-ends.sh"]
+
 # The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
 # run of a package's tests per mutant, on a human's instruction or where a ticket asks for it, as
 # no clause of NUC-checks-run-by-nuc asks a project to declare a sensor of its own; its self-test
