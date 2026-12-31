@@ -2175,15 +2175,25 @@ fn protocol_packages() -> Vec<Package> {
     found
 }
 
-/// Whether the workspace's manifest patches async-snmp from crates.io: a key `async-snmp` in the
-/// table `patch.crates-io`, in any form TOML allows.
-fn async_snmp_patched(manifest: &str) -> bool {
+/// The table of `[patch]` under which the workspace's manifest patches async-snmp, as its header
+/// names it. Any table counts, since cargo takes several spellings of crates.io's index. The entry
+/// is the key `async-snmp`, or another key with `package = "async-snmp"`, in any form TOML allows.
+fn async_snmp_patch(manifest: &str) -> Option<String> {
     let manifest: toml::Table = manifest.parse().expect("Cargo.toml is TOML");
-    manifest
-        .get("patch")
-        .and_then(|patch| patch.get("crates-io"))
-        .and_then(toml::Value::as_table)
-        .is_some_and(|crates_io| crates_io.contains_key("async-snmp"))
+    let patch = manifest.get("patch").and_then(toml::Value::as_table)?;
+    let patches = |table: &toml::Table| {
+        table.iter().any(|(key, entry)| {
+            key == "async-snmp"
+                || entry.get("package").and_then(toml::Value::as_str) == Some("async-snmp")
+        })
+    };
+    patch
+        .iter()
+        .find(|(_, table)| table.as_table().is_some_and(patches))
+        .map(|(key, _)| match key.as_str() {
+            "crates-io" => key.clone(),
+            _ => format!("\"{key}\""),
+        })
 }
 
 /// The repositories of im-edge that the `Mirrors` and `Derived from` markers of a text name.
@@ -2375,8 +2385,10 @@ fn release_violations(lock: &str, manifest: &str, vendor: bool) -> Vec<String> {
             ));
         }
     }
-    if async_snmp_patched(manifest) {
-        found.push("Cargo.toml patches async-snmp under [patch.crates-io]".to_owned());
+    if let Some(table) = async_snmp_patch(manifest) {
+        found.push(format!(
+            "Cargo.toml patches async-snmp under [patch.{table}]"
+        ));
     }
     if vendor {
         found.push("vendor/ exists".to_owned());
@@ -2415,7 +2427,7 @@ fn a_copy_a_patch_or_an_older_release_of_async_snmp_is_found() {
         release_violations(&later, manifest, false),
         Vec::<String>::new()
     );
-    let cases: [(String, &str, bool, &[&str]); 14] = [
+    let cases: [(String, &str, bool, &[&str]); 18] = [
         (
             package("0.18.1", None),
             manifest,
@@ -2499,6 +2511,34 @@ fn a_copy_a_patch_or_an_older_release_of_async_snmp_is_found() {
         (
             release.clone(),
             "[patch.crates-io]\nasync-snmp-derive = { path = \"x\" }\n",
+            false,
+            &[],
+        ),
+        (
+            release.clone(),
+            "[patch.crates-io]\nsnmp = { package = \"async-snmp\", path = \"x\" }\n",
+            false,
+            &["Cargo.toml patches async-snmp under [patch.crates-io]"],
+        ),
+        (
+            release.clone(),
+            "[patch.\"https://github.com/rust-lang/crates.io-index\"]\n\
+             async-snmp = { path = \"x\" }\n",
+            false,
+            &["Cargo.toml patches async-snmp under \
+                 [patch.\"https://github.com/rust-lang/crates.io-index\"]"],
+        ),
+        (
+            release.clone(),
+            "[patch.\"https://github.com/rust-lang/crates.io-index.git\"]\n\
+             async-snmp = { path = \"x\" }\n",
+            false,
+            &["Cargo.toml patches async-snmp under \
+                 [patch.\"https://github.com/rust-lang/crates.io-index.git\"]"],
+        ),
+        (
+            release.clone(),
+            "[patch.crates-io]\nasync-snmp-x = { package = \"async-snmp-derive\", path = \"x\" }\n",
             false,
             &[],
         ),
