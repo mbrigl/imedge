@@ -81,13 +81,6 @@ risky = [
   "crates/imedge-wire/",
 ]
 
-# The bash floor .agents/lib/bash.sh, which template release v0.19.0 deletes and the project keeps
-# as its own, since scripts of its own source it. scripts/lib/own.sh counts every file under
-# .agents/ as the template's, so the project's ShellCheck does not read it, and this table does.
-[[check]]
-label = "ShellCheck of the bash floor"
-run = ["shellcheck", "-x", ".agents/lib/bash.sh"]
-
 # The project's own checks, which nuc gate runs beside the list it carries, each a script of the
 # project under scripts/ or .github/scripts/, run by bash. They were the run lines of the project's
 # own in scripts/check-all.sh up to template release v0.14.5. A script that no table declares runs
@@ -254,9 +247,8 @@ label = "Shell rules"
 run = ["bash", "scripts/check-shell-rules.sh", "--adapter", ".github/scripts"]
 
 # ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
-# v0.14.5; the table ShellCheck of the bash floor above lints .agents/lib/bash.sh, which
-# scripts/lib/own.sh does not select. The script reads the project's own scripts from git, as the
-# shell rules do, so a new one needs no line here.
+# v0.14.5, the bash floor scripts/lib/bash.sh among them. The script reads the project's own
+# scripts from git, as the shell rules do, so a new one needs no line here.
 [[check]]
 label = "Project ShellCheck self-test"
 run = ["bash", "scripts/test-check-shellcheck.sh"]

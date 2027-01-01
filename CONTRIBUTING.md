@@ -28,8 +28,8 @@ Authority runs **specification → accepted ADRs → task**
    ([§5](AGENTS.md#5-quality-bar--definition-of-done)). It runs the same checks CI runs on every
    pull request, and where `nuc` is installed, the repository's git hooks run its list for you
    ([Git hooks](#git-hooks)). Its declared self-tests need bash 4.4 or later and coreutils, already
-   in the Dev Container. The checks `ShellCheck of the bash floor`, `Project ShellCheck self-test`,
-   and `Project ShellCheck` of [`nuc.toml`](nuc.toml) additionally need
+   in the Dev Container. The checks `Project ShellCheck self-test` and `Project ShellCheck` of
+   [`nuc.toml`](nuc.toml) additionally need
    [ShellCheck](https://www.shellcheck.net), which the Dev Container installs and CI's runner
    ships; elsewhere they fail until it is installed.
    On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows the
@@ -119,8 +119,6 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
 .gitignore            # what git leaves out, .scratch/ for session artifacts among it
 .agents/skills/       # the procedures of AGENTS.md as Agent Skills, one directory each,
                       # with their templates (ticket.md)
-.agents/lib/          # bash.sh, the bash floor the project's scripts of .github/scripts/ source
-                      # first; the template deleted it in v0.19.0, and the project keeps it
 .claude/CLAUDE.md     # pointer for Claude Code to read AGENTS.md
 .claude/skills/       # pointers (one symlink per skill) for Claude Code to read .agents/skills/
 .claude/settings.json # Claude Code permissions: deny reading .env files (see SECURITY.md)
@@ -152,12 +150,10 @@ of the project, other than its self-tests, reads its own repository, or another 
 `--root <dir>`, through `enter_root` of `scripts/lib/root.sh`, and `rest_args` refuses an argument
 it does not read. The project's check `scripts/check-shell-rules.sh` holds the rules the template
 held its scripts to up to release v0.14.5 that nuc does not port, on the project's own scripts only:
-a shell script under `.agents/` or `.githooks/`, or one outside `scripts/` that sources
-`.agents/lib/` and not `scripts/lib/`, is the template's. The project's scripts of
-`.github/scripts/` source the floor `.agents/lib/bash.sh` first and `scripts/lib/` after it. The
-template deleted that floor in release v0.19.0, and the project keeps it as its own; the check
-`ShellCheck of the bash floor` lints it. The
-check refuses `sed -i` and a pipe into `grep -q` in each of the project's own shell scripts.
+a shell script under `.agents/` or `.githooks/` is the template's. The project's scripts of
+`.github/scripts/` source the floor `scripts/lib/bash.sh` first and the rest of `scripts/lib/`
+after it, as the scripts under `scripts/` do. The check refuses `sed -i` and a pipe into
+`grep -q` in each of the project's own shell scripts.
 `scripts/check-shellcheck.sh` runs ShellCheck on the same scripts, which both read from git through
 `scripts/lib/own.sh`, so a new script of the project needs no list. The rules `shell/root` and
 `shell/bash-floor` of the shell rules hold `scripts/*.sh` and the own scripts of `.github/scripts/`.

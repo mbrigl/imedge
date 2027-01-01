@@ -20,8 +20,8 @@
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=../../.agents/lib/bash.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/bash.sh"
+# shellcheck source-path=SCRIPTDIR source=../../scripts/lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=../../scripts/lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/selftest.sh"
 

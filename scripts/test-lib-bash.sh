@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Self-test of the project's copy of scripts/lib/bash.sh, the bash floor of the checks.
+# Self-test of the project's copy of scripts/lib/bash.sh, the bash floor of the project's scripts.
 #
 # Up to template release v0.14.5, scripts/test-git-hooks.sh of the template held this library
 # beside the hooks; the release took that self-test with scripts/, and the project's copy stayed.

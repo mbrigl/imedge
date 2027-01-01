@@ -144,24 +144,23 @@ printf '#!/usr/bin/env bash\ntrue\n' | tee "$d/kept.sh" > "$d/gone.sh"
 git -C "${d:?}" add -A && rm "$d/gone.sh"
 expect 0 "a tracked script the working tree lacks is not read" "$d" "passed (1 scripts)"
 
-# The template's scripts are not read: those under .agents/ and .githooks/, and one that sources
-# .agents/lib/; a project's own script elsewhere is, under tools/ or the adapter's directory.
+# The template's scripts are not read: those under .agents/ and .githooks/. A project's own script
+# elsewhere is, under tools/ or the adapter's directory, and so is one of the adapter that sources a
+# file under .agents/, as the template's scripts of the adapter did up to release v0.18.0.
 d="$(repo template-not-read)"
 mkdir -p "$d/.agents/skills/x" "$d/.githooks" "$d/.github/scripts" "$d/tools"
 spelled "SED -i 's/a/b/' f" | tee "$d/.agents/skills/x/run.sh" "$d/.githooks/hook.sh" > /dev/null
-# shellcheck disable=SC2016  # the fixture's lines are its own
-{ printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/root.sh"\n'
-  spelled "SED -i 's/a/b/' f" | tail -n 1; } > "$d/.github/scripts/setup.sh"
 expect 0 "the template's scripts break no rule of the project" "$d" "No shell scripts found"
+# shellcheck disable=SC2016  # the fixture's lines are its own
+{ printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/../../.agents/skills/x/lib.sh"\n'
+  spelled "SED -i 's/a/b/' f" | tail -n 1; } > "$d/.github/scripts/setup.sh"
 spelled "SED -i 's/a/b/' f" | tee "$d/tools/own.sh" > "$d/.github/scripts/own-x.sh"
 out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
 check "a project's own script under tools/ is read" grep -q "^tools/own\.sh:2: GNU sed" <<< "$out"
 check "a project's own script of the adapter is read" \
   grep -q "^\.github/scripts/own-x\.sh:2: GNU sed" <<< "$out"
-mkdir -p "$d/scripts" && cp "$d/.github/scripts/setup.sh" "$d/scripts/own.sh"
-out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
-check "a project's own scripts/*.sh that sources .agents/lib/ is held" \
-  grep -q "^scripts/own\.sh:3: GNU sed" <<< "$out"
+check "an adapter's script that sources a file under .agents/ is the project's" \
+  grep -q "^\.github/scripts/setup\.sh:3: GNU sed" <<< "$out"
 
 # The forms the fixed sites use, under pipefail, against a producer that writes its second line
 # after a delay, after grep has matched the first: each reports the match every time. The pipe
@@ -347,11 +346,7 @@ kind() {
     nameless)
       printf '%b' "$head$src/bash.sh\"\n$src/root.sh\"\n$enter"'[[ "${ARGS[*]}" != *--verbose* ]] || exit 2\n'"$rest" ;;
     selftest) printf '%b' "$head$src/selftest.sh\"\necho ok\n" ;;
-    template) printf '%b' "$head"'source "$(dirname "${BASH_SOURCE[0]}")/'"../${lib}.agents/lib/root.sh\"\necho ok\n" ;;
-    adapter|adaptargs)
-      local floor='source "$(dirname "${BASH_SOURCE[0]}")/'"../${lib}.agents/lib/bash.sh\"\n"
-      [[ "$2" == adapter ]] || rest=""
-      printf '%b' "$head$floor$src/root.sh\"\n$enter$rest"'echo "$ROOT"\n' ;;
+    template) printf '%b' "$head"'source "$(dirname "${BASH_SOURCE[0]}")/'"../${lib}.agents/skills/x/lib.sh\"\necho ok\n" ;;
     *) echo "fixture table: unknown kind '$2'" >&2; exit 2 ;;
   esac
 }
@@ -363,7 +358,6 @@ while IFS= read -r line; do
   IFS=$'\x1f' read -r want needle name tree <<< "${line// | /$'\x1f'}"
   d="$(repo "table-$n")"
   cp -R "$ROOT/scripts/lib" "$d/scripts-lib" && mkdir -p "$d/scripts" && mv "$d/scripts-lib" "$d/scripts/lib"
-  mkdir -p "$d/.agents" && cp -R "$ROOT/.agents/lib" "$d/.agents/lib"
   [[ "$tree" != - ]] || tree=""
   while IFS= read -r s; do
     [[ -n "$s" ]] || continue

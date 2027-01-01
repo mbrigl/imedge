@@ -4,12 +4,11 @@
 #
 # Up to template release v0.14.5 the template's shell lint ran ShellCheck on every script of the
 # tree. From v0.15.0 to v0.18.0 the template's table ShellCheck of nuc.toml linted the template's
-# scripts by name. Since v0.19.0 the template ships none, the table ShellCheck of the bash floor
-# lints the floor .agents/lib/bash.sh the project kept, and this check lints the project's own:
+# scripts by name. Since v0.19.0 the template ships none, and this check lints the project's own:
 # the scripts scripts/lib/own.sh selects, every '*.sh' file git does not ignore but the
-# template's. It reads them from git, so a new script of the project is linted from its first
-# run, and no list of names drifts from the tree. It runs
-# 'shellcheck -x' from the root, so a 'source' with a 'source-path' directive is followed as
+# template's, the bash floor scripts/lib/bash.sh among them. It reads them from git, so a new
+# script of the project is linted from its first run, and no list of names drifts from the tree.
+# It runs 'shellcheck -x' from the root, so a 'source' with a 'source-path' directive is followed as
 # written, and prints each finding on a line of its own, in ShellCheck's gcc format, with the key
 # '[shell/shellcheck:finding]'. Its cases are the table scripts/fixtures/check-shellcheck.txt.
 #
