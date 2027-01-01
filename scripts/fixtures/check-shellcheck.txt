@@ -1,4 +1,4 @@
-# Cases of scripts/check-shellcheck.sh, read by scripts/test-check-shellcheck.sh.
+# Cases of the ShellCheck part of scripts/check-shell.sh, read by scripts/test-check-shell.sh.
 #
 # One case per line, four fields separated by ' | ':
 #

@@ -142,17 +142,6 @@ run = ["bash", "scripts/test-sensor-test-hooks.sh"]
 label = "Test hooks sensor"
 run = ["bash", "scripts/sensor-test-hooks.sh"]
 
-# The sentence ends sensor names each paragraph and list item of the tracked Markdown whose last
-# line ends no sentence, as a bullet of the README cut short in an edit did; it reports and fails
-# nothing (NUC-checks-run-by-nuc §4).
-[[check]]
-label = "Sentence ends sensor self-test"
-run = ["bash", "scripts/test-sensor-sentence-ends.sh"]
-
-[[check]]
-label = "Sentence ends sensor"
-run = ["bash", "scripts/sensor-sentence-ends.sh"]
-
 # The mutants sensor runs cargo-mutants on the functions a range of commits changed, a build and a
 # run of a package's tests per mutant, on a human's instruction or where a ticket asks for it, as
 # no clause of NUC-checks-run-by-nuc asks a project to declare a sensor of its own; its self-test
@@ -206,17 +195,9 @@ run = ["bash", "scripts/test-walks.sh"]
 label = "Library self-test"
 run = ["bash", "scripts/test-lib-selftest.sh"]
 
-# The GitHub adapter's checks of the project: the width of what nuc's rule comments/width does not
-# read, the comments of Python and proto and the lines of the workflows that are no comment, and
-# pipefail on every step of a workflow (NUC-host-is-an-adapter §3).
-[[check]]
-label = "Width self-test"
-run = ["bash", ".github/scripts/test-check-width.sh"]
-
-[[check]]
-label = "Width check"
-run = ["bash", ".github/scripts/check-width.sh"]
-
+# The GitHub adapter's check of the project: pipefail on every step of a workflow
+# (NUC-host-is-an-adapter §3). The width of the comments of Python and proto and of the lines of
+# the workflows is nuc's, by the rules comments/python, comments/proto, and workflows/width.
 [[check]]
 label = "Workflow shell self-test"
 run = ["bash", ".github/scripts/test-check-workflow-shell.sh"]
@@ -225,37 +206,26 @@ run = ["bash", ".github/scripts/test-check-workflow-shell.sh"]
 label = "Workflow shell check"
 run = ["bash", ".github/scripts/check-workflow-shell.sh"]
 
-# The workflows reference every action by its major tag, which Dependabot keeps current
-# (OPS-actions-by-major-tag). nuc's port of the action references sensor decides it.
-[[check]]
-label = "Action references self-test"
-run = ["bash", ".github/scripts/test-action-refs.sh"]
-
+# The workflows reference every action by its major tag, which Dependabot keeps current. nuc's
+# port of the action references sensor decides it, and the tests of nuc test the sensor.
+# Verifies: OPS-actions-pinned-by-major-tag
 [[check]]
 label = "Action references"
 run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
 
-# The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: GNU sed's
-# in-place flag, a pipe into grep -q, the bash floor, and the root of scripts/lib/root.sh
-# (NUC-checks-run-by-nuc §6).
+# The shell check of the project's own scripts: ShellCheck, which the shell lint of the runner
+# covered up to v0.14.5, and the rules of v0.14.5 that nuc does not port, the bash floor and the
+# root of scripts/lib/root.sh (NUC-checks-run-by-nuc §6). It reads the project's own scripts from
+# git, the bash floor scripts/lib/bash.sh among them, so a new one needs no line here. GNU sed's
+# in-place flag and a pipe into grep -q are nuc's rules shell/sed-in-place and
+# shell/grep-q-pipefail.
 [[check]]
-label = "Shell rules self-test"
-run = ["bash", "scripts/test-check-shell-rules.sh"]
+label = "Shell check self-test"
+run = ["bash", "scripts/test-check-shell.sh"]
 
 [[check]]
-label = "Shell rules"
-run = ["bash", "scripts/check-shell-rules.sh", "--adapter", ".github/scripts"]
-
-# ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
-# v0.14.5, the bash floor scripts/lib/bash.sh among them. The script reads the project's own
-# scripts from git, as the shell rules do, so a new one needs no line here.
-[[check]]
-label = "Project ShellCheck self-test"
-run = ["bash", "scripts/test-check-shellcheck.sh"]
-
-[[check]]
-label = "Project ShellCheck"
-run = ["bash", "scripts/check-shellcheck.sh"]
+label = "Shell check"
+run = ["bash", "scripts/check-shell.sh", "--adapter", ".github/scripts"]
 
 # The bash floor of the project's scripts, scripts/lib/bash.sh: it stops below bash 4.4, and it
 # unsets the variables by which a git hook binds git to its repository.

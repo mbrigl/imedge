@@ -28,10 +28,9 @@ Authority runs **specification → accepted ADRs → task**
    ([§5](AGENTS.md#5-quality-bar--definition-of-done)). It runs the same checks CI runs on every
    pull request, and where `nuc` is installed, the repository's git hooks run its list for you
    ([Git hooks](#git-hooks)). Its declared self-tests need bash 4.4 or later and coreutils, already
-   in the Dev Container. The checks `Project ShellCheck self-test` and `Project ShellCheck` of
-   [`nuc.toml`](nuc.toml) additionally need
-   [ShellCheck](https://www.shellcheck.net), which the Dev Container installs and CI's runner
-   ships; elsewhere they fail until it is installed.
+   in the Dev Container. The checks `Shell check self-test` and `Shell check` of
+   [`nuc.toml`](nuc.toml) additionally need [ShellCheck](https://www.shellcheck.net), which the
+   Dev Container installs and CI's runner ships; elsewhere they fail until it is installed.
    On macOS, whose bash is 3.2, install a current one, such as Homebrew's. On Windows the
    project's scripts and `nuc` run under Git Bash in a clone made with
    `git clone -c core.symlinks=true`, so that `.claude/skills/` holds links and not copies; links
@@ -109,9 +108,8 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
                       # mutants.yml runs cargo-mutants on the past week's changes and reports
                       # release.yml builds the release archives of a tag and drafts the release
 .github/              # Dependabot, issue & pull request templates, code owners, and under
-                      # .github/scripts/ the project's checks of the width and of the
-                      # workflows' shell, with their tables in fixtures/, and the self-test of
-                      # the action references
+                      # .github/scripts/ the project's check of the workflows' shell, with
+                      # its table in fixtures/
 .devcontainer/        # Dev Container definition (base image + Features)
 .vscode/              # shared editor settings
 .editorconfig         # editor-neutral formatting baseline
@@ -148,15 +146,16 @@ bound by it, as its Latitude says; `shell/mode` and `boundary/core` still hold t
 This project holds its own scripts to the same duties by checks of its own. A script `scripts/*.sh`
 of the project, other than its self-tests, reads its own repository, or another one only as
 `--root <dir>`, through `enter_root` of `scripts/lib/root.sh`, and `rest_args` refuses an argument
-it does not read. The project's check `scripts/check-shell-rules.sh` holds the rules the template
-held its scripts to up to release v0.14.5 that nuc does not port, on the project's own scripts only:
-a shell script under `.agents/` or `.githooks/` is the template's. The project's scripts of
-`.github/scripts/` source the floor `scripts/lib/bash.sh` first and the rest of `scripts/lib/`
-after it, as the scripts under `scripts/` do. The check refuses `sed -i` and a pipe into
-`grep -q` in each of the project's own shell scripts.
-`scripts/check-shellcheck.sh` runs ShellCheck on the same scripts, which both read from git through
-`scripts/lib/own.sh`, so a new script of the project needs no list. The rules `shell/root` and
-`shell/bash-floor` of the shell rules hold `scripts/*.sh` and the own scripts of `.github/scripts/`.
+it does not read. The project's check `scripts/check-shell.sh` runs ShellCheck and holds the rules
+the template held its scripts to up to release v0.14.5 that nuc does not port, on the project's own
+scripts only: a shell script under `.agents/` or `.githooks/` is the template's. The check reads
+the scripts from git through `scripts/lib/own.sh`, so a new script of the project needs no list.
+Its rules `shell/root` and `shell/bash-floor` hold `scripts/*.sh` and the own scripts of
+`.github/scripts/`. The project's scripts of `.github/scripts/` source the floor
+`scripts/lib/bash.sh` first and the rest of `scripts/lib/` after it, as the scripts under
+`scripts/` do. nuc refuses `sed -i` in each script, and a pipe into `grep -q` in each script that
+sets pipefail, by its rules `shell/sed-in-place` and `shell/grep-q-pipefail`, which `nuc.toml`
+names.
 
 ## Dev Container
 

@@ -1,6 +1,5 @@
 # Cases of the rules shell/root and shell/bash-floor of
-# scripts/check-shell-rules.sh, read by scripts/test-check-shell-rules.sh. The cases of sed and grep
-# stay inline there: their findings carry no key.
+# scripts/check-shell.sh, read by scripts/test-check-shell.sh.
 #
 # One case per line, four fields separated by ' | ':
 #

@@ -77,7 +77,8 @@ by commit SHA instead is the project's decision; the sensor
 `nuc sense action-refs`
 reports the forms in use and a mix of them to the reviewer. Once the project has decided, the same
 sensor run with `--require` fails on every reference outside the decided form. This project keeps
-the major tags ([OPS-actions-by-major-tag](docs/adr/OPS-actions-by-major-tag.md)), and a
+the major tags
+([OPS-actions-pinned-by-major-tag](docs/adr/OPS-actions-pinned-by-major-tag.md)), and a
 `[[check]]` table of [`nuc.toml`](nuc.toml) runs `nuc sense action-refs --require major-tag`.
 
 ## Supported versions
