@@ -2,8 +2,8 @@
 # The project's own shell scripts, the same way for every check that reads them: each '*.sh' file
 # git does not ignore, tracked or not, that the tree holds and that is not the template's. A
 # template release thus brings no file a project check reads, and a new script of the project is
-# read from its first run, with no list to keep. Sourced by scripts/check-shell-rules.sh and
-# scripts/check-shellcheck.sh, after scripts/lib/root.sh has set ROOT.
+# read from its first run, with no list to keep. Sourced by scripts/check-shell.sh, after
+# scripts/lib/root.sh has set ROOT.
 #
 # Usage, from scripts/<name>.sh:
 #     # shellcheck source-path=SCRIPTDIR source=lib/own.sh

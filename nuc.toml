@@ -227,27 +227,19 @@ run = ["bash", ".github/scripts/test-action-refs.sh"]
 label = "Action references"
 run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
 
-# The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: the bash floor
-# and the root of scripts/lib/root.sh (NUC-checks-run-by-nuc §6). GNU sed's in-place flag and a
-# pipe into grep -q are nuc's rules shell/sed-in-place and shell/grep-q-pipefail.
+# The shell check of the project's own scripts: ShellCheck, which the shell lint of the runner
+# covered up to v0.14.5, and the rules of v0.14.5 that nuc does not port, the bash floor and the
+# root of scripts/lib/root.sh (NUC-checks-run-by-nuc §6). It reads the project's own scripts from
+# git, the bash floor scripts/lib/bash.sh among them, so a new one needs no line here. GNU sed's
+# in-place flag and a pipe into grep -q are nuc's rules shell/sed-in-place and
+# shell/grep-q-pipefail.
 [[check]]
-label = "Shell rules self-test"
-run = ["bash", "scripts/test-check-shell-rules.sh"]
+label = "Shell check self-test"
+run = ["bash", "scripts/test-check-shell.sh"]
 
 [[check]]
-label = "Shell rules"
-run = ["bash", "scripts/check-shell-rules.sh", "--adapter", ".github/scripts"]
-
-# ShellCheck on the project's own shell scripts, which the shell lint of the runner covered up to
-# v0.14.5, the bash floor scripts/lib/bash.sh among them. The script reads the project's own
-# scripts from git, as the shell rules do, so a new one needs no line here.
-[[check]]
-label = "Project ShellCheck self-test"
-run = ["bash", "scripts/test-check-shellcheck.sh"]
-
-[[check]]
-label = "Project ShellCheck"
-run = ["bash", "scripts/check-shellcheck.sh"]
+label = "Shell check"
+run = ["bash", "scripts/check-shell.sh", "--adapter", ".github/scripts"]
 
 # The bash floor of the project's scripts, scripts/lib/bash.sh: it stops below bash 4.4, and it
 # unsets the variables by which a git hook binds git to its repository.

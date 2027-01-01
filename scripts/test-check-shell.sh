@@ -1,28 +1,42 @@
 #!/usr/bin/env bash
 #
-# Self-test of scripts/check-shell-rules.sh.
+# Self-test of scripts/check-shell.sh, in two parts, each run with --only on its part.
 #
-# Each case builds a throwaway git repository, runs the check against it, and asserts the exit
-# code. A directory that is no repository fails rather than passing empty, and neither a tracked
-# script the tree lacks nor a script of the template is read. The rules shell/root and
+# The rules. Each case builds a throwaway git repository, runs the check against it, and asserts the
+# exit code. A directory that is no repository fails rather than passing empty, and neither a
+# tracked script the tree lacks nor a script of the template is read. The rules shell/root and
 # shell/bash-floor run the cases of scripts/fixtures/check-shell-rules.txt, which says its format;
 # inline beside them, the root.sh a script reads refuses a --root given twice or standing as the
 # value of an option, a script the rules hold is started only when a line asks for it, and the
 # adapter's directory is the one --adapter names. The rules for GNU sed's in-place flag and a pipe
 # into grep -q are nuc's, shell/sed-in-place and shell/grep-q-pipefail, and nuc tests them.
 #
+# ShellCheck. The cases of scripts/fixtures/check-shellcheck.txt, which says its format, each build
+# a throwaway git repository, run the check against it, and assert the exit code and the line the
+# output names. A clean script passes, and a script with a finding fails, named by file, line, and
+# code, tracked or not, wherever it stands in the tree, so that no new script of the project escapes
+# the lint. A script git ignores is not read, nor a script of the template: one under .agents/ or
+# .githooks/. A script elsewhere that sources a library under .agents/ is the project's and is read.
+# A library that is no input, such as the template's, is followed through a source-path directive,
+# as 'shellcheck -x' does.
+# Inline beside them, a directory git does not know fails rather than passing with nothing read, and
+# so does a PATH that lacks the linter.
+#
 # Verifies: NUC-checks-run-by-nuc
-# Inputs: scripts/check-shell-rules.sh scripts/lib/ scripts/fixtures/check-shell-rules.txt scripts/check-cited-commits.sh scripts/check-host-values.sh scripts/check-install.sh
+# Inputs: scripts/check-shell.sh scripts/lib/ scripts/fixtures/check-shell-rules.txt scripts/check-cited-commits.sh scripts/check-host-values.sh scripts/check-install.sh scripts/fixtures/check-shellcheck.txt
 #
 # Usage:
-#     scripts/test-check-shell-rules.sh
-# Exit code 0 when every case passes, 1 otherwise.
+#     scripts/test-check-shell.sh
+# Exit code 0 when every case passes, 1 otherwise. Without shellcheck on PATH the ShellCheck part
+# fails, as the gate that runs it needs shellcheck too.
 
 set -uo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
-CHECK="$ROOT/scripts/check-shell-rules.sh"
+CHECK="$ROOT/scripts/check-shell.sh"
+
+# --- the rules shell/root and shell/bash-floor ------------------------------------------------
 
 # repo <name> — an empty fixture repository with a .gitignore for build/, printed as its path.
 repo() {
@@ -37,7 +51,7 @@ repo() {
 # the glob pattern, when one is given.
 expect() {
   local want="$1" name="$2" dir="$3" out rc
-  out="$(bash "$CHECK" --adapter .github/scripts --root "${dir:?}" 2>&1)"; rc=$?
+  out="$(bash "$CHECK" --only rules --adapter .github/scripts --root "${dir:?}" 2>&1)"; rc=$?
   if ((rc == want)) && [[ "$out" == *${4:-}* ]]; then
     passed=$((passed + 1))
     return
@@ -65,14 +79,14 @@ expect 0 "a tracked script the working tree lacks is not read" "$d" "passed (1 s
 d="$(repo template-not-read)"
 mkdir -p "$d/.agents/skills/x" "$d/.githooks" "$d/.github/scripts" "$d/tools"
 printf '#!/usr/bin/env bash\ntrue\n' | tee "$d/.agents/skills/x/run.sh" "$d/.githooks/hook.sh" > /dev/null
-expect 0 "the template's scripts break no rule of the project" "$d" "No shell scripts found"
+expect 0 "the template's scripts break no rule of the project" "$d" "[shell/shellcheck:none]"
 printf '#!/usr/bin/env bash\ntrue\n' > "$d/tools/own.sh"
 expect 0 "a project's own script under tools/ is read" "$d" "passed (1 scripts)"
 # shellcheck disable=SC2016  # the fixture's lines are its own
 printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/../../.agents/skills/x/lib.sh"\n' \
   > "$d/.github/scripts/setup.sh"
 printf '#!/usr/bin/env bash\ntrue\n' > "$d/.github/scripts/own-x.sh"
-out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
+out="$(bash "$CHECK" --only rules --adapter .github/scripts --root "$d" 2>&1)"
 check "a project's own script of the adapter is read" \
   grep -q "^\.github/scripts/own-x\.sh: calls no enter_root" <<< "$out"
 check "an adapter's script that sources a file under .agents/ is the project's" \
@@ -95,7 +109,7 @@ out="$(cd "$work" && bash "$ROOT/scripts/check-host-values.sh" "" --root "$work"
 check "an empty argument before --root is no option that takes a value" \
   test "$rc" = 2 -a "${out%% — *}" = "check-host-values.sh: unknown argument ''"
 mkdir -p "$work/dash/-root" && git -C "$work/dash/-root" init -q
-out="$(cd "$work/dash" && bash "$CHECK" --adapter .github/scripts --root -root 2>&1)"; rc=$?
+out="$(cd "$work/dash" && bash "$CHECK" --only rules --adapter .github/scripts --root -root 2>&1)"; rc=$?
 check "a root whose name starts with '-' is read" test "$rc" = 0
 
 # The adapter's directory is the one --adapter names, and none without it: the core names no
@@ -103,15 +117,15 @@ check "a root whose name starts with '-' is read" test "$rc" = 0
 d="$(repo adapter-given)"
 mkdir -p "$d/.github/scripts" "$d/hosts/acme"
 printf '#!/usr/bin/env bash\necho build\n' | tee "$d/.github/scripts/sensor-x.sh" > "$d/hosts/acme/sensor-x.sh"
-out="$(bash "$CHECK" --root "$d" 2>&1)"; rc=$?
+out="$(bash "$CHECK" --only rules --root "$d" 2>&1)"; rc=$?
 check "without --adapter, no script of an adapter is held" test "$rc" = 0
-out="$(bash "$CHECK" --root "$d" --adapter hosts/acme/ 2>&1)"; rc=$?
+out="$(bash "$CHECK" --only rules --root "$d" --adapter hosts/acme/ 2>&1)"; rc=$?
 check "--adapter names the directory the rules hold" \
   test "$rc" = 1 -a -n "$(grep -F "hosts/acme/sensor-x.sh: calls no enter_root" <<< "$out")"
 for bad in "" /tmp ../x a/../../x scripts; do
-  out="$(bash "$CHECK" --root "$d" --adapter "$bad" 2>&1)"; rc=$?
+  out="$(bash "$CHECK" --only rules --root "$d" --adapter "$bad" 2>&1)"; rc=$?
   check "--adapter '$bad' is refused" \
-    test "$rc" = 2 -a "${out%% — *}" = "check-shell-rules.sh: '--adapter' needs a directory below the root, not '$bad'"
+    test "$rc" = 2 -a "${out%% — *}" = "check-shell.sh: '--adapter' needs a directory below the root, not '$bad'"
 done
 
 # A script the rules hold is started only when its own line asks for it: one that sources no
@@ -119,12 +133,12 @@ done
 d="$(repo not-started)"
 mkdir -p "$d/scripts"
 printf '#!/usr/bin/env bash\ntouch "%s/ran"\n' "$d" > "$d/scripts/own.sh"
-bash "$CHECK" --adapter .github/scripts --root "$d" > /dev/null 2>&1
+bash "$CHECK" --only rules --adapter .github/scripts --root "$d" > /dev/null 2>&1
 check "a project's own script without the floor or enter_root is not started" test ! -e "$d/ran"
 # shellcheck disable=SC2016 # the fixture's lines are its own
 printf '#!/usr/bin/env bash\n#     source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"\n# enter_root "${BASH_SOURCE[0]}" "$usage" "$@"\ntouch "%s/ran"\n' \
   "$d" > "$d/scripts/own.sh"
-bash "$CHECK" --adapter .github/scripts --root "$d" > /dev/null 2>&1
+bash "$CHECK" --only rules --adapter .github/scripts --root "$d" > /dev/null 2>&1
 check "a project's own script that names them in a comment is not started" test ! -e "$d/ran"
 
 # A script the root rule holds reads no tree when started, not even its own: one without
@@ -135,14 +149,14 @@ mkdir -p "$d/scripts" && cp -R "$ROOT/scripts/lib" "$d/scripts/"
 # shellcheck disable=SC2016 # the fixture's lines are its own
 printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"\nusage="scripts/own.sh [--root <dir>]"\nenter_root "${BASH_SOURCE[0]}" "$usage" "$@"\ntouch "$ROOT/ran"\n' \
   > "$d/scripts/own.sh"
-out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
+out="$(bash "$CHECK" --only rules --adapter .github/scripts --root "$d" 2>&1)"
 check "a held script without rest_args, started by the rule, marks no file of its own tree" \
   test ! -e "$d/ran" -a -n "$(grep -F "[shell/root:verbose]" <<< "$out")"
 : > "$d/scripts/lib/bash.sh"
 # shellcheck disable=SC2016 # the fixture's lines are its own
 printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"\nsource "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"\nusage="scripts/own.sh [--root <dir>]"\nenter_root "${BASH_SOURCE[0]}" "$usage" "$@"\ntouch "$ROOT/ran"\n' \
   > "$d/scripts/own.sh"
-out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
+out="$(bash "$CHECK" --only rules --adapter .github/scripts --root "$d" 2>&1)"
 check "a held script whose floor does not stop it, started by the rule, marks no file of its own tree" \
   test ! -e "$d/ran" -a -n "$(grep -F "[shell/bash-floor:silent]" <<< "$out")"
 
@@ -249,9 +263,75 @@ while IFS= read -r line; do
       *) echo "fixture table: unknown step '$op'" >&2; exit 2 ;;
     esac
   done <<< "${tree//; /$'\n'}"
-  out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
+  out="$(bash "$CHECK" --only rules --adapter .github/scripts --root "$d" 2>&1)"
   table_case "$name" "$want" "$needle" "$?" "$out"
 done < "$TABLE"
 ((n > 0)) || { echo "FAIL: no case read from $TABLE" >&2; failed=$((failed + 1)); }
 
-summary "Shell rules self-test"
+
+# --- ShellCheck ------------------------------------------------------------------------------
+
+TABLE="$ROOT/scripts/fixtures/check-shellcheck.txt"
+
+# script <dir> <path> <body> — write a bash script at the path below the fixture.
+script() {
+  mkdir -p "$(dirname "$1/$2")"
+  printf '#!/usr/bin/env bash\n%s\n' "$3" > "$1/$2"
+}
+
+# step <dir> <step> — apply one step of a case's tree to the fixture.
+# shellcheck disable=SC2016 # the fixtures' expansions are their own
+step() {
+  local d="$1" verb="${2%% *}" path="${2#* }" up
+  case "$verb" in
+    clean) script "$d" "$path" 'echo "$1"' ;;
+    finding) script "$d" "$path" 'echo $1' ;;
+    sources-template)
+      mkdir -p "$d/.agents/skills/x"
+      printf '# shellcheck shell=bash\n# shellcheck disable=SC2034\ngreeting=hello\n' \
+        > "$d/.agents/skills/x/greet.sh"
+      up="$(dirname "$path")" && up="${up//[^\/]/}" && up="${up//\//../}../"
+      {
+        printf '# shellcheck source-path=SCRIPTDIR source=%s.agents/skills/x/greet.sh\n' "$up"
+        printf 'source "$(dirname "${BASH_SOURCE[0]}")/%s.agents/skills/x/greet.sh"\necho "$greeting"\n' "$up"
+      } >> "$d/$path" ;;
+    track) git -C "${d:?}" add -A ;;
+    *) echo "fixture table ${TABLE#"$ROOT/"}: '$2' is no step" >&2; exit 2 ;;
+  esac
+}
+
+n=0
+while IFS= read -r line; do
+  table_row "$line" "^(pass|fail) \\| " || continue
+  n=$((n + 1))
+  IFS=$'\x1f' read -r want needle name tree <<< "${line// | /$'\x1f'}"
+  d="$work/case-$n"
+  mkdir -p "$d"
+  git -C "$d" init -q -b main
+  fixture "$d"
+  echo "build/" > "$d/.gitignore"
+  if [[ "$tree" != - ]]; then
+    while IFS= read -r s; do [[ -z "$s" ]] || step "$d" "$s"; done <<< "${tree//; /$'\n'}"
+  fi
+  out="$(bash "$CHECK" --only shellcheck --root "$d" 2>&1)"; rc=$?
+  table_case "$name" "$want" "$needle" "$rc" "$out"
+done < "$TABLE"
+((n > 0)) || { echo "FAIL: no case read from $TABLE" >&2; failed=$((failed + 1)); }
+
+d="$work/no-repository"
+mkdir -p "$d"
+step "$d" "finding run.sh"
+out="$(bash "$CHECK" --only shellcheck --root "$d" 2>&1)"; rc=$?
+check "a directory git does not know fails rather than passing with nothing read" \
+  test "$rc:$(output_holds "$out" "[shell/shellcheck:unlisted]" && echo named)" = "1:named"
+
+d="$work/no-shellcheck"
+mkdir -p "$d"
+git -C "$d" init -q -b main
+fixture "$d"
+step "$d" "clean scripts/run.sh"
+out="$(PATH="$(path_without shellcheck)" bash "$CHECK" --only shellcheck --root "$d" 2>&1)"; rc=$?
+check "a PATH without shellcheck fails and says so" \
+  test "$rc:$(output_holds "$out" "[shell/shellcheck:missing]" && echo named)" = "1:named"
+
+summary "Shell check self-test"
