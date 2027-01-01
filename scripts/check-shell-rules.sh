@@ -3,26 +3,12 @@
 # The shell rules of the project's own scripts, beside ShellCheck.
 #
 # Up to template release v0.14.5, scripts/check-shell.sh of the template held every script under
-# scripts/ to these rules. nuc, which runs the checks from v0.15.0 on, ports only its rule
-# shell/mode, so this check ports the rest for the project's own scripts; ShellCheck itself is
-# scripts/check-shellcheck.sh. The rules and their wording are those of v0.14.5 but for
-# what the notes below say.
+# scripts/ to these rules. nuc, which runs the checks from v0.15.0 on, ports its rule shell/mode,
+# and since then its rules shell/sed-in-place and shell/grep-q-pipefail too, which nuc.toml names.
+# This check holds the two rules nuc does not port, on the project's own scripts; ShellCheck
+# itself is scripts/check-shellcheck.sh.
 #
-# It refuses GNU sed's in-place flag, `sed -i`, which BSD sed on macOS reads as taking a suffix:
-# nuc gate, and with it the pre-push hook, runs on any host. Comment lines are not read. The rule
-# reads the options right after `sed`, so it misses a flag after a script (`sed -e S -i f`), and it
-# reads text, so it flags the words inside a quoted string or after a trailing comment; spell
-# those differently.
-#
-# It refuses a pipe into grep with -q (or --quiet, --silent) as well. Under pipefail, grep exits
-# at its first match, and a producer that writes on after that dies of SIGPIPE: the pipeline fails
-# and reads as no match, but only when the scheduler runs grep between two writes, so under load.
-# A here-string, a variable, or grep -c reads the input whole. A script whose shebang names sh and
-# that sets no pipefail is spared: its pipe has grep's status, and sh has no here-string. The same
-# limits as for sed apply: comment lines are not read, the rule reads text, and a pipe on the line
-# before is not seen, nor is pipefail set in a file the script sources.
-#
-# Both read the project's own scripts, as scripts/lib/own.sh selects them: every '*.sh' file git
+# It reads the project's own scripts, as scripts/lib/own.sh selects them: every '*.sh' file git
 # does not ignore, but not one under .agents/ or .githooks/. A template release thus fails no rule
 # on a file the project does not edit.
 #
@@ -107,31 +93,7 @@ if ((${#scripts[@]} == 0)); then
   exit 0
 fi
 
-# GNU-only: sed -i, with or without a suffix argument after it, and sed --in-place.
-IN_PLACE='(^|[;&|(`[:space:]])sed([[:space:]]+-[a-zA-Z]+)*[[:space:]]+(-[a-zA-Z]*i([[:space:]]|$)|--in-place)'
-# A pipe, not '||', into grep with -q among its options, or --quiet or --silent.
-QUIET_PIPE='(^|[^|])[|][[:space:]]*grep([[:space:]]+-[a-zA-Z]+)*[[:space:]]+(-[a-zA-Z]*q|--quiet|--silent)'
-
 failed=0
-
-for f in "${scripts[@]}"; do
-  while IFS=: read -r line text; do
-    echo "${f#"$ROOT"/}:$line: GNU sed's in-place flag does not run on macOS;" \
-      "write through a temporary file instead, in place so FILE keeps its mode:" \
-      "sed 'SCRIPT' FILE > FILE.tmp && cat FILE.tmp > FILE && rm FILE.tmp"
-    echo "    $text"
-    failed=1
-  done < <(grep -nE "$IN_PLACE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#')
-  [[ "$(head -n 1 "$f")" =~ ^#!.*[/[:space:]]sh([[:space:]]|$) ]] \
-    && ! grep -qE '^[^#]*pipefail' "$f" && continue
-  while IFS=: read -r line text; do
-    echo "${f#"$ROOT"/}:$line: a pipe into grep -q fails under pipefail when grep exits at its" \
-      "match before the producer has written its last line; read the input whole instead:" \
-      "grep -q PATTERN <<< \"\$(PRODUCER)\", or count with grep -c"
-    echo "    $text"
-    failed=1
-  done < <(grep -nE "$QUIET_PIPE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#')
-done
 
 # The rules shell/bash-floor and shell/root start the scripts they hold from a directory of their
 # own, and a script the root rule holds with --root on that empty directory: a script that does

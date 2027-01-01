@@ -3,16 +3,13 @@
 # Self-test of scripts/check-shell-rules.sh.
 #
 # Each case builds a throwaway git repository, runs the check against it, and asserts the exit
-# code. GNU sed's in-place flag fails and names the line, while a temporary file and a comment
-# pass. A pipe into grep with -q fails and names the line, while a here-string, a comment, grep -c,
-# grep -q after '||', and a POSIX sh script without pipefail pass; the forms that read the input
-# whole report the match of a producer that writes on after it, where the pipe reads none. A
-# directory that is no repository fails rather than passing empty, and neither a tracked script
-# the tree lacks nor a script of the template is read. The rules shell/root and shell/bash-floor
-# run the cases of scripts/fixtures/check-shell-rules.txt, which says its format; inline beside
-# them, the root.sh a script reads refuses a --root given twice or standing as the value of an
-# option, a script the rules hold is started only when a line asks for it, and the adapter's
-# directory is the one --adapter names.
+# code. A directory that is no repository fails rather than passing empty, and neither a tracked
+# script the tree lacks nor a script of the template is read. The rules shell/root and
+# shell/bash-floor run the cases of scripts/fixtures/check-shell-rules.txt, which says its format;
+# inline beside them, the root.sh a script reads refuses a --root given twice or standing as the
+# value of an option, a script the rules hold is started only when a line asks for it, and the
+# adapter's directory is the one --adapter names. The rules for GNU sed's in-place flag and a pipe
+# into grep -q are nuc's, shell/sed-in-place and shell/grep-q-pipefail, and nuc tests them.
 #
 # Verifies: NUC-checks-run-by-nuc
 # Inputs: scripts/check-shell-rules.sh scripts/lib/ scripts/fixtures/check-shell-rules.txt scripts/check-cited-commits.sh scripts/check-host-values.sh scripts/check-install.sh
@@ -55,89 +52,6 @@ mkdir -p "$d"
 printf '#!/usr/bin/env bash\ntrue\n' > "$d/run.sh"
 expect 1 "a directory git does not know fails rather than passing with nothing to read" "$d"
 
-# GNU sed's in-place flag, spelled without the literal text so this file passes its own lint.
-IN_PLACE="$(printf '%s %s' sed -i)"
-
-d="$(repo sed-in-place)"
-# shellcheck disable=SC2016  # the fixture's "$1" is its own
-printf '#!/usr/bin/env bash\n%s %s "$1"\n' "$IN_PLACE" "'s/a/b/'" > "$d/edit.sh"
-git -C "${d:?}" add edit.sh
-expect 1 "a script that edits in place with sed fails, named by line with a portable spelling" \
-  "$d" "edit.sh:2:*temporary file"
-
-d="$(repo sed-temporary-file)"
-# shellcheck disable=SC2016  # the fixture's "$1" is its own
-printf '#!/usr/bin/env bash\nsed %s "$1" > "$1.tmp" && mv "$1.tmp" "$1"\n' "'s/a/b/'" > "$d/edit.sh"
-git -C "${d:?}" add edit.sh
-expect 0 "a script that writes through a temporary file passes" "$d"
-
-d="$(repo sed-comment)"
-printf '#!/usr/bin/env bash\n# Never %s here.\necho ok\n' "$IN_PLACE" > "$d/edit.sh"
-git -C "${d:?}" add edit.sh
-expect 0 "a comment naming the flag passes" "$d"
-
-# A pipe into grep with -q, spelled without the literal text so this file passes its own lint.
-PIPE_Q="$(printf '%s %s' '|' 'grep -qxF')"
-
-d="$(repo grep-quiet-pipe)"
-printf '#!/usr/bin/env bash\nset -o pipefail\nprintf "%%s\\n" a b %s a && echo found\n' "$PIPE_Q" > "$d/find.sh"
-git -C "${d:?}" add find.sh
-expect 1 "a script that pipes into grep -q fails, its finding names the line and a whole read" \
-  "$d" "find.sh:3:*read the input whole"
-
-d="$(repo grep-quiet-posix-sh)"
-printf '#!/bin/sh\nprintf "%%s\\n" a b %s a && echo found\n' "$PIPE_Q" > "$d/find.sh"
-git -C "${d:?}" add find.sh
-expect 0 "a POSIX sh script without pipefail pipes into grep -q: grep's status is the pipe's" "$d"
-for head in '#!/bin/sh\nset -o pipefail' '#!/usr/bin/env bash'; do  # either condition alone fails
-  d="$(repo "grep-quiet-${head//[^a-z]/}")"
-  printf '%b\nprintf "%%s\\n" a b %s a\n' "$head" "$PIPE_Q" > "$d/find.sh"
-  expect 1 "a pipe into grep -q fails under '$head'" "$d" "*read the input whole"
-done
-
-d="$(repo grep-quiet-whole)"
-# shellcheck disable=SC2016  # the fixture's "$(...)" is its own
-{
-  printf '#!/usr/bin/env bash\nset -o pipefail\n'
-  printf '# Never %s here.\n' "$PIPE_Q"
-  printf 'grep -qxF a <<< "$(printf "%%s\\n" a b)" && echo found\n'
-  printf '(( $(printf "%%s\\n" a b | grep -cxF a) )) && echo found\n'
-  printf 'true || grep -q a /dev/null\n'
-} > "$d/find.sh"
-git -C "${d:?}" add find.sh
-expect 0 "a here-string, a comment, grep -c, and grep -q after || pass" "$d"
-
-# The forms the two rules read, one per line of a fixture, spelled with SED and GREP so that this
-# file passes its own lint. Each line of the first list is named, and no line of the second.
-forms_named=(
-  "SED -n -i 's/a/b/' f" "SED -E -i 's/a/b/' f" "SED -ni 's/a/b/' f" "SED -Ei 's/a/b/' f"
-  "SED --in-place 's/a/b/' f" "echo f | xargs SED -i"
-  "true |GREP -q a" "true | GREP --quiet a" "true | GREP --silent a" "true | GREP -x -q a"
-  "true | GREP -E -q a" "true | GREP -xq a" "true | GREP -Eq a"
-)
-forms_passed=("true" "SED -i.bak 's/a/b/' f" "parSED -i f" "true" "true" "true" "true" "true"
-  "# Never SED -i here." "# Never true | GREP -q a here.")
-# spelled <form...> — a script of the forms, one per line from line 2 on.
-spelled() {
-  local form
-  echo '#!/usr/bin/env bash'
-  for form in "$@"; do form="${form//SED/sed}"; echo "${form//GREP/grep}"; done
-}
-d="$(repo forms-named)"
-spelled "${forms_named[@]}" > "$d/forms.sh"
-out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
-for i in "${!forms_named[@]}"; do
-  check "the form '${forms_named[i]}' is named by its line" grep -qE "^forms\.sh:$((i + 2)): (GNU sed|a pipe into)" <<< "$out"
-done
-d="$(repo forms-passed)"
-spelled "${forms_passed[@]}" > "$d/forms.sh"
-expect 0 "a flag with its suffix, a word that ends in 'sed', and comments on lines 10 and 11 pass" "$d" \
-  "passed (1 scripts)"
-
-d="$(repo grep-quiet-sh-comment)"
-printf '#!/bin/sh\n# Sets no pipefail.\nprintf "%%s\\n" a b %s a\n' "$PIPE_Q" > "$d/find.sh"
-expect 0 "a POSIX sh script that names pipefail in a comment only pipes into grep -q" "$d"
-
 # A tracked script the working tree lacks is no file to read.
 d="$(repo removed)"
 printf '#!/usr/bin/env bash\ntrue\n' | tee "$d/kept.sh" > "$d/gone.sh"
@@ -146,57 +60,23 @@ expect 0 "a tracked script the working tree lacks is not read" "$d" "passed (1 s
 
 # The template's scripts are not read: those under .agents/ and .githooks/. A project's own script
 # elsewhere is, under tools/ or the adapter's directory, and so is one of the adapter that sources a
-# file under .agents/, as the template's scripts of the adapter did up to release v0.18.0.
+# file under .agents/, as the template's scripts of the adapter did up to release v0.18.0. The
+# adapter's scripts are held by the root rule, so the two there that call no enter_root fail.
 d="$(repo template-not-read)"
 mkdir -p "$d/.agents/skills/x" "$d/.githooks" "$d/.github/scripts" "$d/tools"
-spelled "SED -i 's/a/b/' f" | tee "$d/.agents/skills/x/run.sh" "$d/.githooks/hook.sh" > /dev/null
+printf '#!/usr/bin/env bash\ntrue\n' | tee "$d/.agents/skills/x/run.sh" "$d/.githooks/hook.sh" > /dev/null
 expect 0 "the template's scripts break no rule of the project" "$d" "No shell scripts found"
+printf '#!/usr/bin/env bash\ntrue\n' > "$d/tools/own.sh"
+expect 0 "a project's own script under tools/ is read" "$d" "passed (1 scripts)"
 # shellcheck disable=SC2016  # the fixture's lines are its own
-{ printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/../../.agents/skills/x/lib.sh"\n'
-  spelled "SED -i 's/a/b/' f" | tail -n 1; } > "$d/.github/scripts/setup.sh"
-spelled "SED -i 's/a/b/' f" | tee "$d/tools/own.sh" > "$d/.github/scripts/own-x.sh"
+printf '#!/usr/bin/env bash\nsource "$(dirname "${BASH_SOURCE[0]}")/../../.agents/skills/x/lib.sh"\n' \
+  > "$d/.github/scripts/setup.sh"
+printf '#!/usr/bin/env bash\ntrue\n' > "$d/.github/scripts/own-x.sh"
 out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"
-check "a project's own script under tools/ is read" grep -q "^tools/own\.sh:2: GNU sed" <<< "$out"
 check "a project's own script of the adapter is read" \
-  grep -q "^\.github/scripts/own-x\.sh:2: GNU sed" <<< "$out"
+  grep -q "^\.github/scripts/own-x\.sh: calls no enter_root" <<< "$out"
 check "an adapter's script that sources a file under .agents/ is the project's" \
-  grep -q "^\.github/scripts/setup\.sh:3: GNU sed" <<< "$out"
-
-# The forms the fixed sites use, under pipefail, against a producer that writes its second line
-# after a delay, after grep has matched the first: each reports the match every time. The pipe
-# beside them shows the producer does what it is meant to: its last line is longer than a pipe
-# holds, so whenever grep runs, it exits with the rest unwritten, the producer dies of SIGPIPE,
-# and the pipe reads no match.
-# case_line <form> <condition> — one line of the fixture that says whether the form matched.
-case_line() { printf 'if %s; then echo "%s match"; else echo "%s none"; fi\n' "$2" "$1" "$1"; }
-d="$work/forms"
-mkdir -p "$d"
-# shellcheck disable=SC2016  # the fixture's "$(...)" is its own
-{
-  printf '#!/usr/bin/env bash\nset -o pipefail\n'
-  printf 'producer() { echo docs; sleep 0.3; echo shell; printf "%%0200000d\\n" 0; }\n'
-  case_line here-string 'grep -qxF docs <<< "$(producer)"'
-  case_line variable 'text="$(producer)"; grep -qxF docs <<< "$text"'
-  case_line count '(( $(producer | grep -cxF docs) ))'
-  case_line pipe "producer $PIPE_Q docs"
-} > "$d/forms.sh"
-out="$(bash "$d/forms.sh" 2>&1)"
-for form in here-string variable count; do
-  if [[ "$out" == *"$form match"* ]]; then
-    passed=$((passed + 1))
-  else
-    failed=$((failed + 1))
-    echo "FAIL: the $form form misses the match of a producer that writes on after it" >&2
-    printf '    %s\n' "$out" >&2
-  fi
-done
-if [[ "$out" == *"pipe none"* ]]; then
-  passed=$((passed + 1))
-else
-  failed=$((failed + 1))
-  echo "FAIL: the pipe into grep -q reads the match, so the producer does not test the forms" >&2
-  printf '    %s\n' "$out" >&2
-fi
+  grep -q "^\.github/scripts/setup\.sh: calls no enter_root" <<< "$out"
 
 # --- the root a script reads: scripts/lib/root.sh, as the rule shell/root holds it ---------
 

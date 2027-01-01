@@ -206,17 +206,9 @@ run = ["bash", "scripts/test-walks.sh"]
 label = "Library self-test"
 run = ["bash", "scripts/test-lib-selftest.sh"]
 
-# The GitHub adapter's checks of the project: the width of what nuc's rule comments/width does not
-# read, the comments of Python and proto and the lines of the workflows that are no comment, and
-# pipefail on every step of a workflow (NUC-host-is-an-adapter §3).
-[[check]]
-label = "Width self-test"
-run = ["bash", ".github/scripts/test-check-width.sh"]
-
-[[check]]
-label = "Width check"
-run = ["bash", ".github/scripts/check-width.sh"]
-
+# The GitHub adapter's check of the project: pipefail on every step of a workflow
+# (NUC-host-is-an-adapter §3). The width of the comments of Python and proto and of the lines of
+# the workflows is nuc's, by the rules comments/python, comments/proto, and workflows/width.
 [[check]]
 label = "Workflow shell self-test"
 run = ["bash", ".github/scripts/test-check-workflow-shell.sh"]
@@ -235,9 +227,9 @@ run = ["bash", ".github/scripts/test-action-refs.sh"]
 label = "Action references"
 run = ["nuc", "sense", "action-refs", "--require", "major-tag"]
 
-# The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: GNU sed's
-# in-place flag, a pipe into grep -q, the bash floor, and the root of scripts/lib/root.sh
-# (NUC-checks-run-by-nuc §6).
+# The shell rules of v0.14.5 that nuc does not port, on the project's own scripts: the bash floor
+# and the root of scripts/lib/root.sh (NUC-checks-run-by-nuc §6). GNU sed's in-place flag and a
+# pipe into grep -q are nuc's rules shell/sed-in-place and shell/grep-q-pipefail.
 [[check]]
 label = "Shell rules self-test"
 run = ["bash", "scripts/test-check-shell-rules.sh"]

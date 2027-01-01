@@ -109,9 +109,8 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
                       # mutants.yml runs cargo-mutants on the past week's changes and reports
                       # release.yml builds the release archives of a tag and drafts the release
 .github/              # Dependabot, issue & pull request templates, code owners, and under
-                      # .github/scripts/ the project's checks of the width and of the
-                      # workflows' shell, with their tables in fixtures/, and the self-test of
-                      # the action references
+                      # .github/scripts/ the project's check of the workflows' shell, with
+                      # its table in fixtures/, and the self-test of the action references
 .devcontainer/        # Dev Container definition (base image + Features)
 .vscode/              # shared editor settings
 .editorconfig         # editor-neutral formatting baseline
@@ -152,8 +151,8 @@ it does not read. The project's check `scripts/check-shell-rules.sh` holds the r
 held its scripts to up to release v0.14.5 that nuc does not port, on the project's own scripts only:
 a shell script under `.agents/` or `.githooks/` is the template's. The project's scripts of
 `.github/scripts/` source the floor `scripts/lib/bash.sh` first and the rest of `scripts/lib/`
-after it, as the scripts under `scripts/` do. The check refuses `sed -i` and a pipe into
-`grep -q` in each of the project's own shell scripts.
+after it, as the scripts under `scripts/` do. nuc refuses `sed -i` and a pipe into `grep -q` in
+each script by its rules `shell/sed-in-place` and `shell/grep-q-pipefail`, which `nuc.toml` names.
 `scripts/check-shellcheck.sh` runs ShellCheck on the same scripts, which both read from git through
 `scripts/lib/own.sh`, so a new script of the project needs no list. The rules `shell/root` and
 `shell/bash-floor` of the shell rules hold `scripts/*.sh` and the own scripts of `.github/scripts/`.
