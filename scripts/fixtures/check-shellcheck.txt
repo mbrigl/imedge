@@ -30,5 +30,5 @@ fail | shell/shellcheck:finding @ scripts/new.sh:2 @ SC2086 | a new script git d
 pass | shell/shellcheck:none | a script git ignores is not read | finding build/generated.sh
 pass | shell/shellcheck:none | a script under .agents/ is the template's and is not read | finding .agents/skills/x/run.sh; track
 pass | shell/shellcheck:none | a script under .githooks/ is the template's and is not read | finding .githooks/pre-push.sh; track
-fail | shell/shellcheck:finding @ .github/scripts/setup.sh:2 @ SC2086 | a script outside scripts/ that sources the template's library is the project's | finding .github/scripts/setup.sh; sources-template .github/scripts/setup.sh; track
+fail | shell/shellcheck:finding @ .github/scripts/setup.sh:2 @ SC2086 | a script of the adapter that sources a library under .agents/ is the project's | finding .github/scripts/setup.sh; sources-template .github/scripts/setup.sh; track
 pass | shell/shellcheck:passed @ 1 | a library that is no input is followed through its source-path directive | clean scripts/run.sh; sources-template scripts/run.sh; track
