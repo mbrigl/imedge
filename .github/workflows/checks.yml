@@ -127,9 +127,9 @@ jobs:
       # mariadb-install-db, and mariadb of the package mariadb-server, and fail in CI without them
       # (crates/imedge-adapter-php-mysql/src/testing.rs). The simulator tests of the SNMP adapter,
       # the test of the padding of async-snmp among them (OPS-async-snmp-released-unpatched), and
-      # the tests of the hub that poll an agent start snmpsim-command-responder of snmpsim, which pipx
-      # installs with the package cryptography as in the Dev Container, and fail in CI without it
-      # (crates/imedge-adapter-snmp/tests/common/mod.rs,
+      # the tests of the hub that poll an agent start snmpsim-command-responder of snmpsim, which
+      # pipx installs with the package cryptography as in the Dev Container, and fail in CI without
+      # it (crates/imedge-adapter-snmp/tests/common/mod.rs,
       # crates/imedge-hub/tests/common/processes.rs).
       # clang cross-compiles the C code of ring and SQLite for the aarch64 release binary; musl-gcc
       # of musl-tools compiles it for the x86_64 one, as in the Dev Container.
