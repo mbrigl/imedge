@@ -7,10 +7,9 @@
 # output names. A clean script passes, and a script with a finding fails, named by file, line, and
 # code, tracked or not, wherever it stands in the tree, so that no new script of the project escapes
 # the lint. A script git ignores is not read, nor a script of the template: one under .agents/ or
-# .githooks/, or one outside scripts/ that sources .agents/lib/ and not scripts/lib/. A script under
-# scripts/, or one that sources scripts/lib/ too, is the project's and is read. A library that is no
-# input, such as the template's, is followed through a source-path directive, as 'shellcheck -x'
-# does.
+# .githooks/. A script elsewhere that sources a library under .agents/ is the project's and is
+# read. A library that is no input, such as the template's, is followed through a source-path
+# directive, as 'shellcheck -x' does.
 # Inline beside them, a directory git does not know fails rather than passing with nothing read,
 # and so does a PATH that lacks the linter.
 #
@@ -43,22 +42,13 @@ step() {
     clean) script "$d" "$path" 'echo "$1"' ;;
     finding) script "$d" "$path" 'echo $1' ;;
     sources-template)
-      mkdir -p "$d/.agents/lib"
+      mkdir -p "$d/.agents/skills/x"
       printf '# shellcheck shell=bash\n# shellcheck disable=SC2034\ngreeting=hello\n' \
-        > "$d/.agents/lib/greet.sh"
+        > "$d/.agents/skills/x/greet.sh"
       up="$(dirname "$path")" && up="${up//[^\/]/}" && up="${up//\//../}../"
       {
-        printf '# shellcheck source-path=SCRIPTDIR source=%s.agents/lib/greet.sh\n' "$up"
-        printf 'source "$(dirname "${BASH_SOURCE[0]}")/%s.agents/lib/greet.sh"\necho "$greeting"\n' "$up"
-      } >> "$d/$path" ;;
-    sources-project)
-      mkdir -p "$d/scripts/lib"
-      printf '# shellcheck shell=bash\n# shellcheck disable=SC2034\nfarewell=bye\n' \
-        > "$d/scripts/lib/part.sh"
-      up="$(dirname "$path")" && up="${up//[^\/]/}" && up="${up//\//../}../"
-      {
-        printf '# shellcheck source-path=SCRIPTDIR source=%sscripts/lib/part.sh\n' "$up"
-        printf 'source "$(dirname "${BASH_SOURCE[0]}")/%sscripts/lib/part.sh"\necho "$farewell"\n' "$up"
+        printf '# shellcheck source-path=SCRIPTDIR source=%s.agents/skills/x/greet.sh\n' "$up"
+        printf 'source "$(dirname "${BASH_SOURCE[0]}")/%s.agents/skills/x/greet.sh"\necho "$greeting"\n' "$up"
       } >> "$d/$path" ;;
     track) git -C "${d:?}" add -A ;;
     *) echo "fixture table ${TABLE#"$ROOT/"}: '$2' is no step" >&2; exit 2 ;;
