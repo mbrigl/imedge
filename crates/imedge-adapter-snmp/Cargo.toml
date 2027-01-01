@@ -22,7 +22,7 @@ testing = ["proto-snmp/testing"]
 imedge-adapter-snmp = { workspace = true, features = ["testing"] }
 bytes.workspace = true
 uuid.workspace = true
-# The release proto-snmp runs on (OPS-async-snmp-from-its-release §1), with the RustCrypto
+# The release proto-snmp runs on (OPS-async-snmp-released-unpatched §1), with the RustCrypto
 # backend and without the mib and crypto-fips features (OPS-one-crate-per-port §1); the tests
 # build the agent and the messages of async-snmp.
 async-snmp = { version = "0.20.2", default-features = false, features = ["crypto-rustcrypto", "agent"] }

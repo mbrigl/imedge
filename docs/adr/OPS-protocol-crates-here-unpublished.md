@@ -4,7 +4,6 @@
 - **Date:** 2026-12-31
 - **Deciders:** Project maintainer
 - **Applies to:** the protocol crates under `crates/`, their entries in `Cargo.toml` and `deny.toml`, their release, the `LICENSE`, `NOTICE.md`, and `license` field of each, and `THIRD-PARTY-NOTICES.md` where it names them
-- **Supersedes:** [OPS-protocol-crates-here-under-mit](OPS-protocol-crates-here-under-mit.md)
 
 ## Context
 
@@ -19,9 +18,14 @@ crate.
 The forces:
 
 - The workspace sets `publish = false` for every crate (Cargo.toml, `[workspace.package]`).
-- The SNMP crate builds on the release of async-snmp from crates.io, with no copy and no patch
-  ([OPS-async-snmp-from-its-release](OPS-async-snmp-from-its-release.md)). Nothing in the build
-  bars the publication of the protocol crates any longer.
+- The SNMP crate builds on async-snmp 0.20.2 from crates.io, with no copy and no patch
+  ([OPS-async-snmp-released-unpatched §1](OPS-async-snmp-released-unpatched.md) and
+  [OPS-async-snmp-released-unpatched §2](OPS-async-snmp-released-unpatched.md)). Nothing in the
+  build bars the publication of the protocol crates.
+- Up to 2026-12-30 the SNMP crate built on a patched copy of async-snmp under `vendor/`. Cargo
+  applies a `[patch]` entry only in the workspace that builds. A crate on crates.io cannot depend
+  on a path. While the copy stood, the crates could not be published. The copy is gone since
+  2026-12-30.
 - `deny.toml` denies unknown git sources (`unknown-git = "deny"`) and unknown registries. A
   consumer that takes a crate from a git repository must allow that repository.
 - The node's tests of the protocols run against simulators and agents of this repository: the
@@ -31,6 +35,8 @@ The forces:
 - The maintainer's sibling project `mbrigl/opamp-fleet` keeps its shared crates `hivevm-*` in its
   own workspace with `publish = true`, under Apache-2.0. None of them is on crates.io (the
   crates.io API answered on 2026-12-22 that `hivevm-pki` and `hivevm-tls` do not exist).
+- The maintainer confirmed on 2026-12-31 that the crates stay unpublished until their move. The
+  reason is no longer the patch: their release, names, versions, and tags wait for the move.
 
 The licences:
 
@@ -50,28 +56,6 @@ The licences:
   - async-snmp is MIT or Apache-2.0 (`crates/proto-snmp/NOTICE.md`).
 - `THIRD-PARTY-NOTICES.md` says that a `Mirrors` item rebuilds a format or a method in own words
   and copies no file; a `Derived from` item is redistributed under the MIT licence of im-edge.
-
-OPS-protocol-crates-here-under-mit decided this first. It also decided on the patched copy of
-async-snmp, which OPS-async-snmp-from-its-release removed:
-
-- its clause 3 kept `publish = false` "while the SNMP crate needs a patched async-snmp". That
-  condition has ended;
-- its clause 7, third bullet, named the crate's vendored or patched dependencies, async-snmp among
-  them. The crate has none now;
-- its *Out of scope* left the reach of the patch to the ADR on the copy;
-- its *Enforcement* failed where a protocol crate may be published while `[patch.crates-io]`
-  names async-snmp. That case cannot fire now: the structural test of
-  OPS-async-snmp-from-its-release fails first on every such patch entry.
-
-The maintainer decided on 2026-12-31, for ticket 02 of the design revision of 2026-12-30:
-
-- one superseding ADR per ADR that still decides on the copy, through `propose-adr`;
-- the protocol crates keep `publish = false` until they move to a repository of their own. The
-  reason is no longer the patch. Their release, their names, versions, and tags wait for the move.
-  The maintainer confirmed this reason on 2026-12-31;
-- this successor drops the copy from clause 7's third bullet, from the *Out of scope*, and from the
-  *Enforcement*. The *Enforcement* lists only cases that can fire;
-- every other clause carries over unchanged in meaning.
 
 ## Decision
 
@@ -129,13 +113,17 @@ of their own.
 - **Published on crates.io now.** Every consumer gets it by version, and Cargo's resolver shares
   one copy. The patch no longer bars it. The maintainer chose on 2026-12-31 to wait for the move:
   a release from here would fix names, versions, and tags before the move decides them.
-- **Drop clause 3 with the patch.** The workspace's `publish = false` would then stand without a
-  decision, and a reader would take it for a leftover of the patch.
-- **The ADR of the move as the successor.** It supersedes this decision anyway (clause 5). It
-  waits for the discovery solution, and the clauses on the copy would stay in force until then.
-- **A normalization by the skill `normalize`.** It restates the whole specification and every ADR
-  in force, and may start only once `docs/plan/` holds no ticket. The maintainer chose one
-  successor per ADR.
+- **Unpublished only while the SNMP crate needs a patched async-snmp.** The first form of this
+  decision, from 2026-12-23. The crates of TCP and ICMP followed the SNMP crate, so that the
+  protocol crates were released together. The `NOTICE.md` of the SNMP crate named async-snmp as a
+  patched dependency. How the patch reached a consumer was left to the decision on the copy. It
+  did not stand: since 2026-12-30 the SNMP crate builds on the release, and no crate vendors or
+  patches a dependency.
+- **Drop the rule of `publish = false` with the patch.** The workspace's `publish = false` would
+  then stand without a decision, and a reader would take it for a leftover of the patch.
+- **Keep the clauses on the copy until the ADR of the move.** That ADR replaces this decision
+  anyway (clause 5). It waits for the discovery solution, and until then the record would name a
+  copy that is gone.
 - **MIT OR Apache-2.0.** The custom of Rust crates, and it fits `mbrigl/opamp-fleet` under
   Apache-2.0 too. Content derived from im-edge is MIT alone, so a crate holding such content
   could offer Apache-2.0 only for its own part. Two licences per crate to explain.
@@ -147,6 +135,8 @@ of their own.
 
 ## Sources / Prior art
 
+- The Cargo Book, "Overriding Dependencies": a `[patch]` section is honoured only in the manifest
+  of the workspace root, <https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html>.
 - The Cargo Book, "Specifying Dependencies", git dependencies and their `rev` and `tag` keys,
   <https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html>.
 - `Cargo.toml`, `deny.toml`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `docs/reference/README.md` (the
@@ -157,9 +147,9 @@ of their own.
 - The GitHub API, `GET /repos/im-edge/<repo>/license` for the five repositories, 2026-12-22.
 - The MIT License, <https://opensource.org/license/mit>: the notice is kept in all copies or
   substantial portions.
-- OPS-protocol-crates-here-under-mit, and the *Consequences* of OPS-async-snmp-from-its-release on
-  its clause 3.
-- Ticket 02 of the design revision of 2026-12-30, which lists the clauses that decide on the copy.
+- [OPS-async-snmp-released-unpatched](OPS-async-snmp-released-unpatched.md), whose *Context*
+  records the move of the SNMP crate to the release on 2026-12-30.
+- The design revision of 2026-12-30, which listed the clauses that decided on the copy.
 
 ## Consequences
 
