@@ -60,7 +60,7 @@ deny = [
   { name = "mysqlclient-sys", reason = "links libmysqlclient (SEC-no-system-libraries)" },
 ]
 
-# async-snmp comes from crates.io like every other crate (OPS-async-snmp-from-its-release §1), so
+# async-snmp comes from crates.io like every other crate (OPS-async-snmp-released-unpatched §1), so
 # it gets the advisories and yanked checks too.
 [sources]
 unknown-registry = "deny"

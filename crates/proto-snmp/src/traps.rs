@@ -3,7 +3,7 @@
 //! request to a device.
 //!
 //! The receiver keeps one UDP socket for its whole life, the one its caller bound or was passed,
-//! and reads each datagram itself (OPS-async-snmp-from-its-release §7). It hands the datagram to
+//! and reads each datagram itself (OPS-async-snmp-released-unpatched §7). It hands the datagram to
 //! the notification processor of async-snmp and sends on that socket what the processor answers:
 //! a Report, such as one of the discovery of an SNMPv3 inform's sender, at once; the response to
 //! an inform only once the caller's [`Judgement`] has taken its trap, and none to an inform whose
@@ -753,7 +753,7 @@ fn trap(version: TrapVersion, kind: TrapKind, source: IpAddr, notification: &Not
 }
 
 /// The address each datagram reached, which the receiver answers from
-/// (OPS-async-snmp-from-its-release §7): on Linux, the packet information of `IP_PKTINFO` and
+/// (OPS-async-snmp-released-unpatched §7): on Linux, the packet information of `IP_PKTINFO` and
 /// `IPV6_RECVPKTINFO`, which each answer carries back as its source, so that a receiver on a
 /// wildcard address answers from the address the sender sent to, not from one the kernel picks.
 #[cfg(target_os = "linux")]

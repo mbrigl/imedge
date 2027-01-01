@@ -3,9 +3,9 @@
 # Shows G-13 for the protocol crates: a workspace outside this repository builds proto-tcp,
 # proto-icmp, and proto-snmp by a git dependency on this repository at the commit HEAD, by the
 # dependency entry that crates/proto-snmp/README.md states and with no patch entry, and runs the
-# tests of proto-icmp and proto-snmp there (OPS-async-snmp-from-its-release §8, §10). The test of
-# the padding, des_and_3des_answers_with_a_whole_padding_block_are_read, must pass among them
-# (OPS-async-snmp-from-its-release §9), and the workspace's lock file must name async-snmp from
+# tests of proto-icmp and proto-snmp there (OPS-async-snmp-released-unpatched §8, §10). The test
+# of the padding, des_and_3des_answers_with_a_whole_padding_block_are_read, must pass among them
+# (OPS-async-snmp-released-unpatched §9), and the workspace's lock file must name async-snmp from
 # crates.io. Cargo tests no crate outside its own workspace that has a dev-dependency, so the
 # workspace only builds proto-tcp, whose tests use socket2.
 #
@@ -27,7 +27,7 @@
 # where the crates and their dependencies build in about 20 seconds in the Dev Container, live in a
 # temporary directory, which the script removes on exit.
 #
-# Verifies: G-13, OPS-async-snmp-from-its-release
+# Verifies: G-13, OPS-async-snmp-released-unpatched
 #
 # Usage:
 #     scripts/check-outside-consumer.sh [--root <dir>] [--print-manifest]
@@ -69,7 +69,7 @@ dep_line="$(grep -m1 -E '^proto-snmp = \{ git = "[^"]+", rev = "<commit>" \}$' <
     "in its section 'Using it from another workspace'"
 if grep -q -E '^\[patch' <<< "$section"; then
   fail "$readme names a patch entry in its section 'Using it from another workspace':" \
-    "a consumer needs none (OPS-async-snmp-from-its-release §8)"
+    "a consumer needs none (OPS-async-snmp-released-unpatched §8)"
 fi
 
 # local_entry <line> — the README's line with the clone's URL and HEAD's hash in place of its own.

@@ -200,7 +200,7 @@ fn an_inform_the_judgement_takes_is_acknowledged_and_handed_over_in_the_crates_w
     std::fs::remove_dir_all(engine.parent().unwrap()).unwrap();
 }
 
-// Verifies: G-10, Q-4, OPS-async-snmp-from-its-release
+// Verifies: G-10, Q-4, OPS-async-snmp-released-unpatched
 #[test]
 fn an_inform_the_judgement_refuses_stays_unacknowledged() {
     let (receiver, judge, engine, reported) = receiver("refuses", false);
@@ -331,7 +331,7 @@ fn assert_answered_from_the_address_reached(name: &str, listen: &str) {
 // finding 1: a receiver on a wildcard address answers a unicast datagram from the address it
 // reached, as the copy did by IP_PKTINFO, so that a sender that checks the source takes the
 // acknowledgement; a broadcast it answers from a unicast address of the interface.
-// Verifies: G-10, OPS-async-snmp-from-its-release
+// Verifies: G-10, OPS-async-snmp-released-unpatched
 #[cfg(target_os = "linux")]
 #[test]
 fn a_receiver_on_the_ipv4_wildcard_answers_from_the_address_the_inform_reached() {
@@ -340,7 +340,7 @@ fn a_receiver_on_the_ipv4_wildcard_answers_from_the_address_the_inform_reached()
 
 // As the test before, on the dual-stack wildcard, where IP_PKTINFO names the address an IPv4
 // datagram reached. A host without an IPv6 loopback cannot bind `[::]`, and the test says so.
-// Verifies: G-10, OPS-async-snmp-from-its-release
+// Verifies: G-10, OPS-async-snmp-released-unpatched
 #[cfg(target_os = "linux")]
 #[test]
 fn a_receiver_on_the_dual_stack_wildcard_answers_from_the_address_the_inform_reached() {

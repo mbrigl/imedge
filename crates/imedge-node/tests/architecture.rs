@@ -63,7 +63,7 @@
 //! - The workspace builds async-snmp from its release on crates.io: Cargo.lock names crates.io as
 //!   the source of every package `async-snmp` and a version of at least 0.20.2, the `Cargo.toml` of
 //!   the workspace has no `[patch.crates-io]` entry of it, and no `vendor/` exists
-//!   (OPS-async-snmp-from-its-release §1, §2).
+//!   (OPS-async-snmp-released-unpatched §1, §2).
 //! - No workspace crate depends, directly or transitively, on a crate of flow records, one whose
 //!   name holds netflow, ipfix, sflow, or flow-record (DAT-flows-only-aggregated §4): a pin while
 //!   no flow receiver exists. A crate of flow records under another name escapes it.
@@ -2314,10 +2314,10 @@ fn a_protocol_crate_without_its_licence_or_notices_is_found() {
     assert_eq!(package_violations(&package), ["proto-y lacks NOTICE.md"]);
 }
 
-/// The source of async-snmp that OPS-async-snmp-from-its-release §1 asks Cargo.lock to name.
+/// The source of async-snmp that OPS-async-snmp-released-unpatched §1 asks Cargo.lock to name.
 const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 
-/// The lowest release of async-snmp that OPS-async-snmp-from-its-release §1 allows.
+/// The lowest release of async-snmp that OPS-async-snmp-released-unpatched §1 allows.
 const ASYNC_SNMP_FLOOR: (u64, u64, u64) = (0, 20, 2);
 
 /// The version and the source of each package `async-snmp` of a lock file, in its order; a
@@ -2358,8 +2358,8 @@ fn version_numbers(version: &str) -> Option<((u64, u64, u64), bool)> {
     }
 }
 
-/// The workspace against OPS-async-snmp-from-its-release §1 and §2, as a sentence each: its lock
-/// file, its manifest, and whether `vendor/` exists.
+/// The workspace against OPS-async-snmp-released-unpatched §1 and §2, as a sentence each: its
+/// lock file, its manifest, and whether `vendor/` exists.
 fn release_violations(lock: &str, manifest: &str, vendor: bool) -> Vec<String> {
     let mut found = Vec::new();
     let locked = locked_async_snmp(lock);
@@ -2396,7 +2396,7 @@ fn release_violations(lock: &str, manifest: &str, vendor: bool) -> Vec<String> {
     found
 }
 
-// Verifies: OPS-async-snmp-from-its-release
+// Verifies: OPS-async-snmp-released-unpatched
 #[test]
 fn async_snmp_is_built_from_its_release_on_crates_io() {
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
@@ -2408,7 +2408,7 @@ fn async_snmp_is_built_from_its_release_on_crates_io() {
     );
 }
 
-// Verifies: OPS-async-snmp-from-its-release
+// Verifies: OPS-async-snmp-released-unpatched
 #[test]
 fn a_copy_a_patch_or_an_older_release_of_async_snmp_is_found() {
     let package = |version: &str, source: Option<&str>| {

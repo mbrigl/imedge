@@ -1,6 +1,6 @@
 # OPS-async-snmp-released-unpatched: async-snmp is built from its release on crates.io with no patch under any table, and the SNMP sockets keep SO_REUSEADDR off
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2027-01-01
 - **Deciders:** Project maintainer
 - **Applies to:** `vendor/`, the `[patch]` tables and the `exclude` entry of `Cargo.toml`, the async-snmp entry of `Cargo.lock`, the SNMP protocol crate `crates/proto-snmp/` with its README and its test of the padding, the dependency entry by which a workspace outside this repository builds it, `scripts/check-outside-consumer.sh`, every UDP socket that `proto-snmp` or `imedge-adapter-snmp` binds or takes, and the option `SO_REUSEADDR` on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
