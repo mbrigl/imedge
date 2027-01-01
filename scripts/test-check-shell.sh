@@ -334,4 +334,21 @@ out="$(PATH="$(path_without shellcheck)" bash "$CHECK" --only shellcheck --root 
 check "a PATH without shellcheck fails and says so" \
   test "$rc:$(output_holds "$out" "[shell/shellcheck:missing]" && echo named)" = "1:named"
 
+# --- both parts, as nuc.toml runs the check -------------------------------------------------
+
+# Without --only both parts run: a ShellCheck finding does not skip the rules, and the run fails
+# with both keys and the line of the whole check.
+d="$work/both-parts"
+mkdir -p "$d"
+git -C "$d" init -q -b main
+fixture "$d"
+step "$d" "finding scripts/run.sh"
+out="$(bash "$CHECK" --adapter .github/scripts --root "$d" 2>&1)"; rc=$?
+check "without --only a ShellCheck finding and a rule's finding are both named, and the run fails" \
+  test "$rc:$(output_holds "$out" "[shell/shellcheck:finding]" && output_holds "$out" \
+    "[shell/root:unrooted]" && output_holds "$out" "Shell check FAILED" && echo named)" = "1:named"
+out="$(bash "$CHECK" --only lint --root "$d" 2>&1)"; rc=$?
+check "--only refuses a part it does not know" \
+  test "$rc:${out%% — *}" = "2:check-shell.sh: '--only' needs shellcheck or rules, not 'lint'"
+
 summary "Shell check self-test"

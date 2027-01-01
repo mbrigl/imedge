@@ -16,21 +16,19 @@
 # and no list of names drifts from the tree. A template release thus fails no rule on a file the
 # project does not edit.
 #
-# ShellCheck
-#   It runs 'shellcheck -x' from the root on every script it reads, so a 'source' with a
-#   'source-path' directive is followed as written. It prints each finding on a line of its own, in
-#   ShellCheck's gcc format, with the key '[shell/shellcheck:finding]'. Its cases are the table
-#   scripts/fixtures/check-shellcheck.txt.
+# ShellCheck. The check runs 'shellcheck -x' from the root on every script it reads, so a
+# 'source' with a 'source-path' directive is followed as written. It prints each finding on a line
+# of its own, in ShellCheck's gcc format, with the key '[shell/shellcheck:finding]'. Its cases are
+# the table scripts/fixtures/check-shellcheck.txt.
 #
-# The rules
-#   Two rules carry rule keys; their cases are the table scripts/fixtures/check-shell-rules.txt.
-# They hold the project's own scripts: each scripts/*.sh, and with --adapter <dir>, the directory
-# of the host's adapter below the root, each <dir>/*.sh of the project's own. The core names no
-# adapter (NUC-host-is-an-adapter §5); nuc.toml passes it. The rules shell/bash-floor and
-# shell/root start the scripts they hold, from an empty directory of their own and, for a script
-# the root rule holds, with --root on it. A script is held only by a line of its own that asks for
-# it, so a script without one is never started. One whose floor does not stop it, and that the
-# root rule does not hold, such as a self-test, runs in full.
+# The rules. Two rules carry rule keys; their cases are the table
+# scripts/fixtures/check-shell-rules.txt. They hold the project's own scripts: each scripts/*.sh,
+# and with --adapter <dir>, the directory of the host's adapter below the root, each <dir>/*.sh of
+# the project's own. The core names no adapter (NUC-host-is-an-adapter §5); nuc.toml passes it. The
+# rules shell/bash-floor and shell/root start the scripts they hold, from an empty directory of
+# their own and, for a script the root rule holds, with --root on it. A script is held only by a
+# line of its own that asks for it, so a script without one is never started. One whose floor does
+# not stop it, and that the root rule does not hold, such as a self-test, runs in full.
 #
 #   shell/bash-floor
 #      A held script with a line that sources lib/bash.sh or lib/selftest.sh stops below bash 4.4
@@ -117,6 +115,9 @@ if ((${#OWN_SCRIPTS[@]} == 0)); then
 fi
 count="${#OWN_SCRIPTS[@]}"
 failed=0
+# The empty directory the rules start the scripts from; removed on every exit, an interrupt too.
+away=""
+trap 'rm -rf "${away:-}"' EXIT
 
 # part_shellcheck — ShellCheck on the scripts, as the header says; returns 1 on a finding.
 part_shellcheck() {
@@ -146,8 +147,8 @@ part_shellcheck() {
 # part_rules — the rules shell/bash-floor and shell/root, as the header says; returns 1 on a
 # finding.
 part_rules() {
-  local away bad=0 f rel name held out rc valued opt
-  away="$(mktemp -d)" || { echo "Shell rules: no temporary directory." >&2; return 1; }
+  local bad=0 f rel name held out rc valued opt
+  away="$(mktemp -d)" || { echo "Shell check: no temporary directory." >&2; return 1; }
   # The rules shell/bash-floor and shell/root start the scripts they hold from a directory of their
   # own, and a script the root rule holds with --root on that empty directory: a script that does
   # not stop where it should reads no tree past its enter_root line, not even its own, and
@@ -218,7 +219,6 @@ part_rules() {
       bad=1
     fi
   done
-  rm -rf "$away"
   if ((bad)); then
     return 1
   fi
