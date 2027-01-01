@@ -60,7 +60,7 @@ table declares.
 **Out of scope:**
 
 - what the benchmark measures, and how it decides criterion 2, which `bench/` holds;
-- the outside consumer check, which OPS-uncached-crate-check-on-instruction decides;
+- a check that needs a crate no build fetches, which OPS-uncached-crate-check-runs-offline decides;
 - the project's sensors that cost a full run, which no clause of NUC-checks-run-by-nuc asks to
   declare;
 - the hardware and the quiet window of a run.
@@ -79,8 +79,8 @@ None.
   by its own judgement of the cost, without a decision.
 - **The exception of the README.** The benchmark stands as a bullet of the README's Build, Test &
   Run section, so it would need no table. That reading gives any check a way out of the gate by a
-  bullet, and OPS-uncached-crate-check-on-instruction reads clause 2 otherwise for a bullet of the
-  same section.
+  bullet. The decision that held the outside consumer check on instruction up to 2026-12-30 read
+  clause 2 otherwise for a bullet of the same section.
 - **A table with a guard.** A `[[check]]` table runs the script, which exits 0 at once unless a
   variable asks for a run. The gate then runs a check that decides nothing, and the table claims a
   check the gate does not make.
@@ -91,8 +91,8 @@ None.
 
 - [NUC-checks-run-by-nuc](NUC-checks-run-by-nuc.md) and
   [NUC-base-is-fixed §1](NUC-base-is-fixed.md).
-- [OPS-uncached-crate-check-on-instruction](OPS-uncached-crate-check-on-instruction.md), which
-  narrows the same clause for the outside consumer check.
+- [OPS-uncached-crate-check-runs-offline](OPS-uncached-crate-check-runs-offline.md), which
+  narrows the same clause for a check that needs a crate no build fetches.
 - The header of `scripts/bench-baseline.sh` and the run commands of `bench/baseline.py`, which
   give the cost of a run and the exit codes.
 - The gate runs of 2026-12-26: about 9 minutes locally with a warm cache, about 45 minutes in CI.
@@ -105,7 +105,7 @@ None.
 - Negative: the benchmark runs only when a human asks for it. A change that slows the node down can
   reach `main` green.
 - Negative: one more ADR narrows NUC-checks-run-by-nuc §2 beside
-  OPS-uncached-crate-check-on-instruction.
+  OPS-uncached-crate-check-runs-offline.
 - Follow-ups: whether a smaller run of the benchmark can decide a part of Q-1 within the gate.
 
 ## Enforcement

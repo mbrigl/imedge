@@ -4,7 +4,6 @@
 - **Date:** 2026-12-31
 - **Deciders:** Project maintainer
 - **Applies to:** `packaging/imedge-traps.socket` and its installation, the capabilities of `packaging/imedge.service`, `activation.rs` of `imedge-adapter-systemd` and its crate `listenfd`, the socket of the trap receiver in `imedge-adapter-snmp`, and the stop of the node in `packaging/imedge-rollback-php.sh`
-- **Supersedes:** [OPS-trap-socket-passed-by-systemd](OPS-trap-socket-passed-by-systemd.md)
 
 ## Context
 
@@ -28,25 +27,19 @@ The protocol of socket activation is `sd_listen_fds(3)`. `LISTEN_PID` must name 
 [API-mysql-hub-serves-local-socket §4](API-mysql-hub-serves-local-socket.md) already requires the
 hub to take its local socket by that protocol, without a system library.
 
-OPS-trap-socket-passed-by-systemd decided this first. It also decided on the patched copy of
-async-snmp, which [OPS-async-snmp-from-its-release](OPS-async-snmp-from-its-release.md) removed:
+The workspace builds on async-snmp 0.20.2 from crates.io, with no copy and no patch. The copy
+under `vendor/` is gone since 2026-12-30. The trap receiver reads each datagram itself and hands
+it to the socketless notification processor of the release
+([OPS-async-snmp-released-unpatched §7](OPS-async-snmp-released-unpatched.md)). It builds no
+notification receiver of async-snmp. The clear of `SO_REUSEADDR` on the taken socket stands in
+[OPS-async-snmp-released-unpatched §6](OPS-async-snmp-released-unpatched.md).
 
-- its clause 3, last bullet, grounded the clear of `SO_REUSEADDR` on the taken socket in the ADR
-  on the copy. [OPS-async-snmp-from-its-release §6](OPS-async-snmp-from-its-release.md) decides
-  that clear now;
-- its clause 4, third bullet, built each notification receiver of async-snmp on a duplicate of
-  the one socket. Under
-  [OPS-async-snmp-from-its-release §7](OPS-async-snmp-from-its-release.md) the trap receiver
-  reads each datagram itself and builds no notification receiver, so the bullet binds nothing;
-- its clause 5 allowed the second local change of the copy under `vendor/async-snmp`, and named
-  `vendor/NOTICE.md`. Neither exists now.
-
-The maintainer decided on 2026-12-31, for ticket 02 of the design revision of 2026-12-30:
-
-- one superseding ADR per ADR that still decides on the copy, through `propose-adr`;
-- this successor drops clause 3's last bullet, which OPS-async-snmp-from-its-release §6 decides,
-  the third bullet of clause 4, and clause 5;
-- every other clause carries over unchanged in meaning.
+Up to 2026-12-30 the workspace built on a patched copy of async-snmp 0.18.1. Its notification
+receiver held the SNMPv3 users and bound its socket itself. The first form of this decision, from
+2026-12-12, fitted that copy. The node built a new receiver at each change of the users, on a
+duplicate of the one socket. A local change of the copy let the receiver take that socket. That
+form also grounded the clear of `SO_REUSEADDR` in the decision on the copy. The maintainer dropped
+these parts on 2026-12-31, once the copy was gone.
 
 ## Decision
 
@@ -81,9 +74,9 @@ socket.
 - the socket of the hub, which
   [API-mysql-hub-serves-local-socket](API-mysql-hub-serves-local-socket.md) decides;
 - the option `SO_REUSEADDR` on the taken socket, which
-  [OPS-async-snmp-from-its-release §6](OPS-async-snmp-from-its-release.md) decides;
+  [OPS-async-snmp-released-unpatched §6](OPS-async-snmp-released-unpatched.md) decides;
 - how the trap receiver reads its socket, which
-  [OPS-async-snmp-from-its-release §7](OPS-async-snmp-from-its-release.md) decides.
+  [OPS-async-snmp-released-unpatched §7](OPS-async-snmp-released-unpatched.md) decides.
 
 ## Latitude
 
@@ -102,11 +95,19 @@ socket.
   unsafe code, which the workspace forbids.
 - **The crate `sd-notify`** — it returns raw file descriptors, which need unsafe code again.
 - **The crate `libsystemd`** — it brings more dependencies than the one socket needs.
-- **Keep the last bullet of clause 3, grounded in OPS-async-snmp-from-its-release §6** — two
-  ADRs in force would then state the same rule, and a change of one would leave the other stale.
-- **A normalization by the skill `normalize`** — it restates the whole specification and every ADR
-  in force, and may start only once `docs/plan/` holds no ticket. The maintainer chose one
-  successor per ADR.
+- **A notification receiver of async-snmp per change of the users, each on a duplicate of the one
+  socket** — the first form of this decision, on the copy of 0.18.1. That copy held the users per
+  receiver and bound the receiver's socket itself. Changing the users of a running receiver in
+  place would have needed a larger patch: every handler read them without a lock. It did not
+  stand: since 2026-12-30 the trap receiver builds no notification receiver.
+- **A local change of the copy by which the receiver takes a socket the caller bound** — the first
+  form of this decision allowed it as a second change of the copy. It carried the comments of a
+  local patch, and the notice of the copy named it. The maintainer was to drop it once a release
+  took a caller's socket, and to decide on its report upstream. The copy could go only once a
+  release made every local change unneeded, so the notice, not a count, listed them. It did not
+  stand: release 0.20.2 made the change unneeded, and the copy is gone since 2026-12-30.
+- **The clear of `SO_REUSEADDR` as a clause here too** — two ADRs in force would then state the
+  same rule, and a change of one would leave the other stale.
 - **Leave the clauses on the copy in force** — they name files that do not exist and a receiver
   that the trap receiver no longer builds, and a reader would take them for a rule.
 
@@ -115,11 +116,11 @@ socket.
 - `sd_listen_fds(3)`: <https://www.freedesktop.org/software/systemd/man/latest/sd_listen_fds.html>
 - `systemd.socket(5)`, `ListenDatagram=`, `FileDescriptorName=`, `Service=`:
   <https://www.freedesktop.org/software/systemd/man/latest/systemd.socket.html>
-- `listenfd` 1.0.2, `src/unix.rs`, read before OPS-trap-socket-passed-by-systemd chose it: it
-  validates the socket's type, marks it close-on-exec, and removes `LISTEN_PID` and `LISTEN_FDS`.
-- OPS-trap-socket-passed-by-systemd, and the *Consequences* of OPS-async-snmp-from-its-release on
-  its clause 4.
-- Ticket 02 of the design revision of 2026-12-30, which lists the clauses that decide on the copy.
+- `listenfd` 1.0.2, `src/unix.rs`, read before it was chosen: it validates the socket's type,
+  marks it close-on-exec, and removes `LISTEN_PID` and `LISTEN_FDS`.
+- [OPS-async-snmp-released-unpatched](OPS-async-snmp-released-unpatched.md), whose *Context*
+  records the move to the release on 2026-12-30 and the socketless notification processor.
+- The design revision of 2026-12-30, which listed the clauses that decided on the copy.
 
 ## Consequences
 

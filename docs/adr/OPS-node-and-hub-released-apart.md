@@ -100,8 +100,8 @@ archives that a workflow drafts.
 - packages of a distribution, such as RPM or deb;
 - signatures of the archives beyond their checksums;
 - a release of the Icinga Web 2 module or of the PHP programs;
-- the release of the template, which [NUC-releases-are-semver-tags](NUC-releases-are-semver-tags.md)
-  decides for the template repository alone.
+- the release of the template, which `OPS-template-cuts-its-releases` of hivevm/nuc-tools decides
+  for the template's own repository.
 
 ## Latitude
 

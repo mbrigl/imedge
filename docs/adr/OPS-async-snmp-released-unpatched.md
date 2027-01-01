@@ -4,21 +4,74 @@
 - **Date:** 2027-01-01
 - **Deciders:** Project maintainer
 - **Applies to:** `vendor/`, the `[patch]` tables and the `exclude` entry of `Cargo.toml`, the async-snmp entry of `Cargo.lock`, the SNMP protocol crate `crates/proto-snmp/` with its README and its test of the padding, the dependency entry by which a workspace outside this repository builds it, `scripts/check-outside-consumer.sh`, every UDP socket that `proto-snmp` or `imedge-adapter-snmp` binds or takes, and the option `SO_REUSEADDR` on the trap socket that `passed_udp_socket` of `imedge-adapter-systemd` takes
-- **Supersedes:** [OPS-async-snmp-from-its-release](OPS-async-snmp-from-its-release.md)
 
 ## Context
 
 [OPS-one-crate-per-port §1](OPS-one-crate-per-port.md) chose `async-snmp` from crates.io for the
-SNMP port of G-2. Up to 2026-12-30 the workspace built it from a patched copy of its release
-0.18.1 under `vendor/async-snmp/`, with three local changes:
+SNMP port of G-2. Its release 0.18.1 fell short of this project in three places.
 
-- DES and 3DES accepted a whole block of padding after the scoped PDU, as pysnmp pads;
+**The padding of DES.** 0.18.1 accepted at most 7 octets after the decrypted scoped PDU of DES and
+3DES. pysnmp pads the plain text of DES and 3DES by `8 - len % 8` octets. So it appends a whole
+block of 8 octets to a scoped PDU whose length is a multiple of 8. 0.18.1 dropped such an answer,
+and the request timed out. Against an agent that pads so, the edge node lost about one DES or 3DES
+answer in eight. Section 8.1.1.2 of RFC 3414 pads "as necessary", and the value of the padding is
+irrelevant to it.
+
+**The client sockets.** The SNMP side binds one client socket per core on an ephemeral port. 0.18.1
+bound every such socket with `SO_REUSEADDR`. A UDP socket has no state after its close, so a
+restart gains nothing from the option. On Linux, an ephemeral bind with the option may be handed a
+port that another socket with the option holds. A unicast datagram to that port then reaches the
+later socket alone. Measured on 2026-12-12 in the Dev Container, Linux 7.3:
+
+- Of 3000 ephemeral binds with the option in one process, 135 and, in a second run, 150 ports
+  were handed out more than once.
+- Of two sockets on one such port, the later one received 4 of 4 datagrams, the earlier one none.
+- A bind with the option on the port of a socket without it failed with `EADDRINUSE`.
+
+A test of the hub met the effect: edge nodes of parallel tests shared a port, and every poll of one
+of them timed out. A process may also take such a port on purpose:
+
+- Any local user reads the ports of the node's sockets from `/proc/net/udp6`.
+- A second socket with `SO_REUSEADDR` binds such a port and from then on receives every answer to
+  it.
+- Linux compares the users of the two sockets only for `SO_REUSEPORT` (`udp_lib_lport_inuse` of
+  `net/ipv4/udp.c`). So a process of another, unprivileged user can likely take the port too. That
+  case was not tested.
+
+An answer of SNMP v1 or v2c carries the community and the data in plain text. So does an answer
+of SNMPv3 without privacy (Q-4). No UDP socket of the workspace needs `SO_REUSEADDR`. The TCP
+listeners carry it from `std::net::TcpListener::bind`, and this decision leaves them alone.
+
+**The trap socket.** The trap receiver keeps the one socket that systemd passes it
+([OPS-systemd-passes-one-trap-socket](OPS-systemd-passes-one-trap-socket.md)). That socket carries
+`SO_REUSEADDR`:
+
+- systemd sets the option on every socket it binds for a socket unit, in `socket_address_listen`
+  of `src/shared/socket-label.c`. `systemd.socket(5)` has no setting that turns it off.
+- On port 162 a process needs `CAP_NET_BIND_SERVICE` to bind at all.
+- A drop-in that moves the port to 1024 or above lets any local process with the option share the
+  port. The later socket then receives the traps.
+- Clearing the option on the bound socket ends that: a later bind with the option then fails with
+  `EADDRINUSE`, measured on 2026-12-12.
+
+Clearing the option does not end a share that began before it. A socket that bound the port while
+systemd held it keeps receiving the datagrams sent to the port while it stays open. The maintainer
+accepted that gap on 2026-12-12.
+
+**The consumers.** Cargo honours a `[patch]` section only in the root manifest of the workspace
+that builds. While the copy stood, a consumer in its own workspace got the unpatched release
+unless it carried the patch entry itself, and lost the DES answers with a whole block of padding
+(G-2).
+
+**The history.** Up to 2026-12-30 the workspace built async-snmp from a patched copy of 0.18.1
+under `vendor/async-snmp/`, wired through `[patch.crates-io]`. The copy had three local changes:
+
+- DES and 3DES accepted a whole block of padding after the scoped PDU;
 - the trap receiver took the socket systemd passes;
-- client sockets were bound without `SO_REUSEADDR`, since an ephemeral bind with the option may
-  share a port with another socket, which then receives the answers.
+- client sockets were bound without `SO_REUSEADDR`.
 
-The release 0.20.2 of 2026-12-27 made all three unneeded. The package on crates.io, built from
-the tag `v0.20.2` (`49026fb`), shows:
+Every consumer named the copy by a patch entry of its own. The release 0.20.2 of 2026-12-27 made all
+three changes unneeded. The package on crates.io, built from the tag `v0.20.2` (`49026fb`), shows:
 
 - **The padding.** `accepts_nonstandard_padding` in `src/message/v3.rs` accepts eight octets
   after an 8-octet-aligned scoped PDU for DES and 3DES. The default decode configuration turns
@@ -32,16 +85,17 @@ the tag `v0.20.2` (`49026fb`), shows:
   has taken the trap. A standalone notification receiver of the release takes a configured socket
   too, but it sends the response to an Inform before it delivers the Inform.
 
+The releases 0.19 and 0.20 changed the interface in 39 places that the changelog marks as breaking.
 Since 2026-12-30 the workspace builds `proto-snmp` on 0.20.2 from crates.io, and `vendor/` is
 gone. The throughput of Q-1 was measured again before that move merged: the CPU per 1,000 targets
 rose from 0.035 to 0.048, and the maintainer accepted it.
 
-The decision that moved the workspace to the release forbade a patch entry of async-snmp only
-under `[patch.crates-io]`. Cargo applies a patch of crates.io under more keys. On cargo 1.100.0,
-on 2026-12-31, it applied a patch under the URL of the index of crates.io, also with `.git`, a
-trailing `/`, `http`, or other letter case, and a patch under another key that names the crate by
-`package`. It did not apply one under the sparse URL `sparse+https://index.crates.io/`. Since then
-the test of the release reads every table of `[patch]`.
+The move first forbade a patch entry of async-snmp only under `[patch.crates-io]`. Cargo applies a
+patch of crates.io under more keys. On cargo 1.100.0, on 2026-12-31, it applied a patch under the
+URL of the index of crates.io, also with `.git`, a trailing `/`, `http`, or other letter case. It
+applied one under another key that names the crate by `package`. It did not apply one under the
+sparse URL `sparse+https://index.crates.io/`. So the test of the release reads every table of
+`[patch]`, and clause 2 forbids an entry under any of them.
 
 The forces:
 
@@ -112,6 +166,7 @@ keep `SO_REUSEADDR` and `SO_REUSEPORT` off every SNMP UDP socket.
 - the move of the protocol crates to a repository of their own, and their publication;
 - how the discovery solution moves off the patch entry;
 - the public interface of `proto-snmp`, which this decision leaves as it is;
+- the upstream reports of the three changes of the old copy, which the release has made moot;
 - `.cargo/config.toml`: a patch there changes the source that Cargo.lock names, which clause 1
   catches. A source replacement there keeps crates.io in the lock and is left to review;
 - the TCP sockets of the workspace.
@@ -125,8 +180,8 @@ keep `SO_REUSEADDR` and `SO_REUSEPORT` off every SNMP UDP socket.
 
 ## Alternatives considered
 
-- **Forbid a patch entry only under `[patch.crates-io]`.** The wording of the decision this one
-  supersedes. Rejected: cargo applies a patch of crates.io under other keys too, and the test
+- **Forbid a patch entry only under `[patch.crates-io]`.** The first wording of the move to the
+  release. Rejected: cargo applies a patch of crates.io under other keys too, and the test
   already reads every table.
 - **Forbid only the keys cargo applies to crates.io.** The URL of the index in its spellings, and
   the registry names of `.cargo/config.toml`. Rejected: the list depends on the version of cargo
@@ -138,19 +193,58 @@ keep `SO_REUSEADDR` and `SO_REUSEPORT` off every SNMP UDP socket.
 - **Keep the copy and move it to 0.20.2 with no change.** It keeps `vendor/` and the patch entry
   for every consumer, and holds nothing the release lacks. Rejected: the copy costs 107,000 lines
   in the tree, the patch entry in every consumer, and a review of each move against the release.
-- **Stay on the copy of 0.18.1, with its three changes.** The workspace did so up to 2026-12-30,
-  since no release held the three changes until 0.20.2. Every fix upstream after 0.18.1 stays out,
-  among them the replies heard during the backoff of a retry and the limits of `msgMaxSize`. The
-  protocol crates stay unpublishable, and every consumer keeps the patch entry. The gap to the
-  release grows with each release.
+- **Stay on the patched copy of 0.18.1.** The workspace did so up to 2026-12-30, since no release
+  held the three changes until 0.20.2. Its rules:
+  - `Cargo.toml` wired the copy through `[patch.crates-io]` and excluded `vendor/`.
+  - The copy was the published package of the version in Cargo.lock, with its licence files.
+    `vendor/NOTICE.md` named the files it left out.
+  - It differed from that package only in the three changes. Each changed place named this
+    project's reason and the upstream issue. A further change needed a new ADR.
+  - The third change bound `UdpTransportBuilder::build` without `SO_REUSEADDR`. It also covered
+    the agent's sender of notifications, and left the listening sockets as they were. It carried
+    the comment `Local patch of imedge-rs`, and `vendor/NOTICE.md` named it and its test.
+  - The third change could pass `false` to `bind_udp_socket` or add a builder option that is off
+    by default. The copy could gain a unit test of the bind.
+  - The README stated the patch entry a consumer adds. A consumer pinned the patch entry and the
+    crate to one revision of this repository.
+  - The maintainer could move the copy to a newer release that still lacked the fixes, with the
+    same changes, without an ADR.
+  - Each change was to go once a release made it unneeded. The third could also go once the
+    adapter handed its own sockets to a release that took them. The copy was to go once a release
+    made all three unneeded, and only then. The release of the padding was to end the patch entry
+    of the consumers.
+
+  It did not stand: every fix upstream after 0.18.1 stayed out, among them the replies heard
+  during the backoff of a retry and the limits of `msgMaxSize`. The protocol crates stayed
+  unpublishable, and every consumer carried a line it did not own. A path dependency has no source
+  in Cargo.lock, so `cargo deny` skipped async-snmp itself. The gap to the release grew with each
+  release, and 0.20.2 made all three changes unneeded.
+- **Wait for upstream, with no copy.** Rejected then: the node would have kept dropping about one
+  DES or 3DES answer in eight, and losing answers to whoever shared its port.
+- **A git dependency on a fork, named in the SNMP protocol crate.** It reaches every consumer,
+  unlike a patch. Rejected: the fork needs a repository, an account, and its upkeep. Each
+  consumer's `deny.toml` must allow it, and a crate with a git dependency cannot be published.
+- **A fork of async-snmp on crates.io.** It would let the crates be published without the
+  release. It is a second SNMP library to keep, and its name competes with the original. The
+  release has made it unneeded.
 - **Move to 0.19.1, which takes a configured socket already.** It still lacks the whole block of
   padding of DES and 3DES, and the bind without the option. The copy would stay for two changes.
 - **Move after the protocol crates leave this repository.** The new repository would start with
   the copy and the patch entry. Its first release could not be published. The tests that hold the
   sockets, the traps, and the simulator walks would stay here, and a defect of the move would show
   only when this workspace takes the crate up.
-- **A fork of async-snmp on crates.io.** It would let the crates be published without the
-  release. The release has made it unneeded.
+- **No test of the padding; the consumer learns it.** The discovery solution would lose the
+  answers of the devices that pad a whole block, silently.
+- **Change the length of the simulated data in the tests.** It hides the defect and fixes nothing
+  for real agents.
+- **Leave the option and retry on a timeout with a fresh socket.** The node loses its answers
+  until it notices, and another process still receives them, communities included.
+- **Clear the option on each client socket after its bind.** It comes too late for a bind that
+  already shared a port: both sockets carried the option at the bind.
+- **Fixed ports per socket from the configuration.** An operator has to keep a port range free,
+  and a fixed port with `SO_REUSEADDR` can still be shared.
+- **Fix only the test that met the shared port.** The defect lies in the node. A host with other
+  programs that bind this way meets it too.
 
 ## Sources / Prior art
 
@@ -166,16 +260,36 @@ keep `SO_REUSEADDR` and `SO_REUSEPORT` off every SNMP UDP socket.
   targets.
 - RFC 3414, section 8.1.1.2: the padding of DES "as necessary",
   <https://www.rfc-editor.org/rfc/rfc3414#section-8.1.1.2>.
-- The measurements of `SO_REUSEADDR` on Linux of 2026-12-12: an ephemeral bind with the option
-  shares its port with another socket bound with it.
+- pysnmp, `pysnmp/proto/secmod/rfc3414/priv/des.py`, `encrypt_data`.
+- async-snmp 0.18.1: `src/message/v3.rs` (`decode_scoped_pdu`), `src/util.rs` (`bind_udp_socket`
+  and its comment), and `src/transport/udp.rs` (`UdpTransportBuilder::build`).
+- The Cargo Book, "Overriding Dependencies", the `[patch]` section and the workspace root,
+  <https://doc.rust-lang.org/cargo/reference/overriding-dependencies.html>.
+- `socket(7)` of the Linux man pages, `SO_REUSEADDR`; Linux, `net/ipv4/udp.c`,
+  `udp_lib_lport_inuse`.
+- systemd, `src/shared/socket-label.c`, `socket_address_listen`; `systemd.socket(5)`,
+  `ReusePort=`.
+- The measurements of `SO_REUSEADDR` on Linux of 2026-12-12: a script of Python bound 3000
+  dual-stack UDP sockets with the option to port 0 and counted the ports handed out twice.
 
 ## Consequences
 
+- Positive: DES and 3DES answers with a whole block of padding reach the collector (G-2).
+- Positive: no other socket shares a port of the adapter, so the node gets the answers to its
+  polls (G-2). No other process takes a client port of the node and reads its answers,
+  communities included (Q-4).
 - Positive: a consumer builds the protocol crates by one dependency entry, with no patch entry.
+  A consumer that runs the crate's tests sees a failing test where async-snmp drops the padding.
 - Positive: the outside consumer check needs no crate the build lacks, and runs in `nuc gate`.
 - Positive: a patch of async-snmp fails the test under any key, whichever spelling cargo takes.
 - Negative / trade-offs: in `nuc gate` the outside consumer check builds `HEAD`, not the working
   tree, and each run leaves a checkout of about 33 MB in Cargo's git cache.
+- Negative / trade-offs: the node clears `SO_REUSEADDR` on the trap socket only once it takes it.
+  Where the port is moved to 1024 or above, a socket that shared the port before the take keeps
+  receiving the traps sent to it while it stays open. The maintainer accepted that gap. On port
+  162 no unprivileged process can bind.
+- Negative / trade-offs: the test of clause 9 runs only where a consumer runs the crate's tests.
+  A consumer that runs only its own tests is not warned.
 - Negative / trade-offs: the CPU per 1,000 targets of the Rust node is 37 % higher on 0.20.2 than
   on the copy of 0.18.1.
 - Negative / trade-offs: 0.20 rejects an answer with an INTEGER or Unsigned32 out of its range,

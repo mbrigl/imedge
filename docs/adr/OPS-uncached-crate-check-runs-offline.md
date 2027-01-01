@@ -4,7 +4,6 @@
 - **Date:** 2026-12-31
 - **Deciders:** Project maintainer
 - **Applies to:** the comment of `nuc.toml` that names the project's scripts run on instruction, and every check of this project that needs a crate no build of the workspace fetches
-- **Supersedes:** [OPS-uncached-crate-check-on-instruction](OPS-uncached-crate-check-on-instruction.md)
 - **Narrows:** NUC-checks-run-by-nuc §2, NUC-checks-run-by-nuc §3
 
 ## Context
@@ -21,22 +20,25 @@ run. In the gate with the network, a run without a network fails, and so does ev
 the gate then. A project ADR may narrow a `NUC-` clause and must name it in its `Narrows:` field
 ([NUC-base-is-fixed §1](NUC-base-is-fixed.md)).
 
-OPS-uncached-crate-check-on-instruction decided this exception for one such check,
-`scripts/check-outside-consumer.sh`. Its leg without the patch entry needed the release
-async-snmp 0.18.1, which the workspace patched away. Since
-[OPS-async-snmp-from-its-release](OPS-async-snmp-from-its-release.md), the workspace builds on the
-release with no patch. The outside consumer check needs no crate the build lacks, so its exception
-ended under clause 4 of OPS-uncached-crate-check-on-instruction, and a `[[check]]` table declares
-it. The exception covers no check of this project today. The old ADR still names the outside
-consumer check as such a check in its clause 3, and the end of the patch in its *Out of scope*.
+The exception was first made for one check, `scripts/check-outside-consumer.sh`. G-13 asks that a
+workspace outside this repository builds the protocol crates at a pinned revision. The script
+builds them in such a workspace. While this workspace patched async-snmp with a copy of its own,
+the script also held that the outside workspace fails without the patch entry. That leg needed the
+release async-snmp 0.18.1 in Cargo's cache, which no build of this workspace fetched.
 
-The maintainer decided on 2026-12-31, for ticket 02 of the design revision of 2026-12-30:
+The first record of the exception placed that check as a fourth kind beside three kinds of script
+that the template's earlier ADR on the checks ran on instruction. The template replaced that ADR
+by [NUC-checks-run-by-nuc](NUC-checks-run-by-nuc.md), which does not carry those kinds. The
+exception was then grounded on the clauses it narrows, with no change to its decision.
 
-- one superseding ADR per ADR that still decides on the copy, through `propose-adr`;
-- the exception stays, for a later check that needs a crate no build of the workspace fetches;
-- this successor names neither `scripts/check-outside-consumer.sh` as such a check nor the end of
-  the patch;
-- no other decision changes.
+Since [OPS-async-snmp-released-unpatched](OPS-async-snmp-released-unpatched.md), the workspace
+builds on the release of async-snmp with no patch. The outside consumer check needs no crate the
+build lacks. Its exception ended under clause 3, and a `[[check]]` table declares it. The exception
+covers no check of this project today.
+
+On 2026-12-31, for ticket 02 of the design revision of 2026-12-30, the maintainer kept the
+exception for a later check that needs such a crate. No clause names the outside consumer check or
+the patch of async-snmp any more.
 
 ## Decision
 
@@ -77,9 +79,26 @@ None.
   check fetches its crate. A run without a network fails, and so does every hook that runs the
   gate then.
 - **A sensor.** The script reports and never fails. It loses the failure that makes it a check.
-- **A normalization by the skill `normalize`.** It restates the whole specification and every ADR
-  in force, and may delete an ADR whose exception covers nothing. It may start only once
-  `docs/plan/` holds no ticket. The maintainer chose one successor per ADR.
+- **Name the outside consumer check as such a check.** An earlier record named
+  `scripts/check-outside-consumer.sh` as a check under the exception. It needed the release of
+  async-snmp that the workspace then patched away. The patch ended, the check needs no crate the
+  build lacks, and a `[[check]]` table declares it under clause 3.
+- **Leave the end of the patch out of scope.** An earlier record left the end of the patch of
+  async-snmp to the ADR on the copy. With the patch gone, this decision needs no word on it.
+  [OPS-async-snmp-released-unpatched](OPS-async-snmp-released-unpatched.md) decides the release.
+- **A fourth kind of script run on instruction.** The first record placed the check beside three
+  kinds that the template's earlier ADR on the checks ran on instruction. Its other kinds stayed
+  with that ADR. [NUC-checks-run-by-nuc](NUC-checks-run-by-nuc.md) does not carry those kinds, so
+  the exception narrows its clauses 2 and 3 instead.
+- **Move the citations of the first record in place.** Its context and its first clause rested on
+  the three kinds, which no clause of NUC-checks-run-by-nuc carries. The notes of template release
+  v0.16.0 ask a project to supersede such an ADR.
+- **No decision.** The header of the check would cite a template clause that does not allow it, and
+  each review would send it back.
+- **Split the outside consumer check.** Its leg with the patch entry might have run offline in
+  `nuc gate` from the cache the workspace's build fills. Nobody tried that. The leg without the
+  patch entry still needed an ADR like this one, and one script would have run in two places. The
+  end of the patch made the question moot.
 
 ## Sources / Prior art
 
@@ -87,8 +106,10 @@ None.
   [NUC-base-is-fixed §1](NUC-base-is-fixed.md).
 - Cargo's `--offline` flag, which refuses to fetch from the network
   (<https://doc.rust-lang.org/cargo/commands/cargo-build.html>, recalled, not fetched).
-- OPS-uncached-crate-check-on-instruction, and the *Consequences* of
-  OPS-async-snmp-from-its-release on its clause 4.
+- The notes of NUC v0.16.0 and v0.17.0, their map from the removed ADR on the checks to
+  NUC-checks-run-by-nuc (`git cat-file tag refs/template/v0.17.0`).
+- The *Consequences* of [OPS-async-snmp-released-unpatched](OPS-async-snmp-released-unpatched.md)
+  on the outside consumer check.
 - `nuc.toml`, the tables `Outside consumer self-test` and `Outside consumer`.
 
 ## Consequences
