@@ -1,6 +1,6 @@
 # OPS-actions-pinned-by-major-tag: Workflows keep referencing actions by major version tag, held by the sensor of nuc
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2027-01-01
 - **Deciders:** Project maintainer
 - **Applies to:** `.github/workflows/`, the table Action references of `nuc.toml`

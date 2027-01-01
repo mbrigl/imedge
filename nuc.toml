@@ -206,12 +206,9 @@ run = ["bash", ".github/scripts/test-check-workflow-shell.sh"]
 label = "Workflow shell check"
 run = ["bash", ".github/scripts/check-workflow-shell.sh"]
 
-# The workflows reference every action by its major tag, which Dependabot keeps current
-# (OPS-actions-by-major-tag). nuc's port of the action references sensor decides it.
-[[check]]
-label = "Action references self-test"
-run = ["bash", ".github/scripts/test-action-refs.sh"]
-
+# The workflows reference every action by its major tag, which Dependabot keeps current. nuc's
+# port of the action references sensor decides it, and the tests of nuc test the sensor.
+# Verifies: OPS-actions-pinned-by-major-tag
 [[check]]
 label = "Action references"
 run = ["nuc", "sense", "action-refs", "--require", "major-tag"]

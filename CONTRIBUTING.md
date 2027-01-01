@@ -109,7 +109,7 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
                       # release.yml builds the release archives of a tag and drafts the release
 .github/              # Dependabot, issue & pull request templates, code owners, and under
                       # .github/scripts/ the project's check of the workflows' shell, with
-                      # its table in fixtures/, and the self-test of the action references
+                      # its table in fixtures/
 .devcontainer/        # Dev Container definition (base image + Features)
 .vscode/              # shared editor settings
 .editorconfig         # editor-neutral formatting baseline
